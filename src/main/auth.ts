@@ -86,12 +86,18 @@ export class Auth {
     });
   }
 
-  /** Login interattivo. Se il tenant non ha ancora dato il consenso → AuthError consent-required. */
+  /**
+   * Login interattivo. Se il tenant non ha ancora dato il consenso → AuthError consent-required.
+   * Per un cliente già collegato il login passa dall'endpoint del SUO tenant: Entra rifiuta da solo
+   * gli account di altre aziende (chi chiama verifica comunque il tenant del risultato).
+   */
   async login(client: ClientRecord): Promise<LoginResult> {
     const { verifier, challenge } = await new CryptoProvider().generatePkceCodes();
+    const authority = client.tenantId ? `https://login.microsoftonline.com/${client.tenantId}` : undefined;
     const url = await this.pca.getAuthCodeUrl({
       scopes: GRAPH_SCOPES,
       redirectUri: REDIRECT_URI,
+      authority,
       codeChallenge: challenge,
       codeChallengeMethod: 'S256',
       prompt: 'select_account',
@@ -111,6 +117,7 @@ export class Auth {
       code: params.get('code') ?? '',
       scopes: GRAPH_SCOPES,
       redirectUri: REDIRECT_URI,
+      authority,
       codeVerifier: verifier,
     });
     if (!res.account) throw new AuthError('Nessun account restituito dal login', 'other');
@@ -163,9 +170,14 @@ export class Auth {
     }
   }
 
-  async forget(client: ClientRecord) {
-    if (client.homeAccountId) {
-      const acc = await this.pca.getTokenCache().getAccountByHomeId(client.homeAccountId);
+  /**
+   * Cancella i cookie della partizione del cliente e, se indicato, un account dalla cache dei token.
+   * Serve a rimuovere un cliente e ad annullare un login finito sul tenant sbagliato.
+   * L'account NON va indicato se lo usa anche un altro cliente (stesso admin ospite in più tenant).
+   */
+  async forget(client: ClientRecord, homeAccountId?: string) {
+    if (homeAccountId) {
+      const acc = await this.pca.getTokenCache().getAccountByHomeId(homeAccountId);
       if (acc) await this.pca.getTokenCache().removeAccount(acc);
     }
     await session.fromPartition(client.partition).clearData();

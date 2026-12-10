@@ -1,7 +1,8 @@
-import type { Api, AppInfo, Client, ClientSummary, MailboxReport, Portal, PortalKey, Result, SyncProgress, Theme } from '@shared/types';
-import type { MailboxSnapshot } from '@core/raw';
+import type { Api, AppInfo, Client, ClientSummary, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
+import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { evaluate } from '@core/mailboxes';
-import { sampleSnapshot } from '@core/sample';
+import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
 declare global {
   interface Window {
@@ -71,6 +72,16 @@ function createMockApi(): Api {
   const reportOf = (id: string): MailboxReport | null => (snaps.has(id) ? evaluate(snaps.get(id)!) : null);
   const listeners = new Set<(p: SyncProgress) => void>();
   const running = new Set<string>();
+
+  // licenze e tenant: gli stessi due clienti già aggiornati; prezzi d'esempio, uguali per tutti
+  const tenantSnaps = new Map<string, TenantSnapshot>();
+  const sampleTenantFor = (c: Client, minutesAgo: number) => sampleTenantSnapshot(Date.now() - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
+  tenantSnaps.set('a', sampleTenantFor(find('a'), 80));
+  tenantSnaps.set('c', sampleTenantFor(find('c'), 60 * 30));
+  const prices: Record<string, number> = { O365_BUSINESS_PREMIUM: 11.7, EXCHANGEENTERPRISE: 7.5 };
+  const tenantOf = (id: string): TenantData | null => (tenantSnaps.has(id) ? evaluateTenantData(tenantSnaps.get(id)!, { prices, mailboxes: reportOf(id) }) : null);
+  const tenantListeners = new Set<(p: TenantProgress) => void>();
+  const tenantRunning = new Set<string>();
 
   return {
     app: {
@@ -144,10 +155,44 @@ function createMockApi(): Api {
       exportCsv: async () => (await wait(300), ok('~/Downloads/esempio — caselle.csv')),
       exportPdf: async () => (await wait(900), ok('~/Downloads/esempio — report caselle.pdf')),
     },
+    tenant: {
+      get: async (id) => (await wait(150), ok(tenantOf(id))),
+      sync: async (id) => {
+        const c = find(id);
+        if (c.status !== 'collegato') return { ok: false, error: 'Cliente non ancora collegato' };
+        tenantRunning.add(id);
+        for (const [phase, ms] of [['token', 500], ['lettura', 1800], ['dns', 1000], ['salvataggio', 300]] as const) {
+          if (!tenantRunning.has(id)) return { ok: false, error: 'Aggiornamento annullato' };
+          tenantListeners.forEach((l) => l({ clientId: id, phase }));
+          await wait(ms);
+        }
+        if (!tenantRunning.delete(id)) return { ok: false, error: 'Aggiornamento annullato' };
+        tenantSnaps.set(id, { ...sampleTenantFor(c, 0), durationMs: 3600 });
+        return ok(tenantOf(id)!);
+      },
+      cancel: async (id) => (tenantRunning.delete(id), ok(true as const)),
+      summaries: async () => {
+        const out: Record<string, TenantSummary> = {};
+        for (const id of tenantSnaps.keys()) {
+          const d = tenantOf(id);
+          if (d && clients.some((c) => c.id === id)) out[id] = summarizeTenant(d);
+        }
+        return ok(out);
+      },
+      setPrice: async (part, price) => {
+        if (price == null) delete prices[part];
+        else prices[part] = price;
+        return ok(true as const);
+      },
+    },
     events: {
       onSyncProgress(cb) {
         listeners.add(cb);
         return () => listeners.delete(cb);
+      },
+      onTenantProgress(cb) {
+        tenantListeners.add(cb);
+        return () => tenantListeners.delete(cb);
       },
     },
   };

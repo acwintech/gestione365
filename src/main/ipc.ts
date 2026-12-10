@@ -2,16 +2,20 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, Theme, PortalKey } from '@shared/types';
-import type { MailboxSnapshot } from '@core/raw';
+import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme, PortalKey } from '@shared/types';
+import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { evaluate } from '@core/mailboxes';
+import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { tenantConflict } from '@core/clients';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
 import { htmlToPdf } from './pdf';
 import { Store, toPublic, type ClientRecord } from './db';
 import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './auth';
 import { collectGraph, getOrganization } from './graph';
-import { pwshPaths, runMailboxScript } from './exchange';
+import { collectTenantGraph } from './graph-tenant';
+import { checkDomains } from './dns';
+import { pwshPaths, runScript } from './exchange';
 import { openPortal, portalsFor } from './portals';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,8 +51,19 @@ export function registerIpc(store: Store, dataDir: string) {
       }
     });
 
-  /** Dopo un login riuscito: legge nome e dominio del tenant e segna il cliente come collegato. */
+  /**
+   * Dopo un login riuscito: controlla che il tenant sia quello giusto, poi legge nome e dominio
+   * e segna il cliente come collegato.
+   */
   async function afterLogin(c: ClientRecord, r: LoginResult, consent: boolean): Promise<Client> {
+    const all = store.listClients();
+    const conflict = tenantConflict(c, r.tenantId, r.upn, all);
+    if (conflict) {
+      // Token e cookie appena ottenuti sono di un altro tenant: via entrambi, così né le letture né i
+      // portali di questo cliente possono finire lì. L'account resta se è quello di un cliente esistente.
+      await getAuth().forget(c, all.some((x) => x.homeAccountId === r.homeAccountId) ? undefined : r.homeAccountId);
+      throw new Error(conflict);
+    }
     let updated = store.updateClient(c.id, {
       homeAccountId: r.homeAccountId,
       tenantId: r.tenantId,
@@ -108,7 +123,10 @@ export function registerIpc(store: Store, dataDir: string) {
   });
   handle('clients:remove', async (id: string) => {
     const c = store.getClient(id);
-    if (store.getSetting('clientId')) await getAuth().forget(c);
+    if (store.getSetting('clientId')) {
+      const shared = store.listClients().some((x) => x.id !== c.id && x.homeAccountId === c.homeAccountId);
+      await getAuth().forget(c, shared ? undefined : c.homeAccountId);
+    }
     store.removeClient(id);
     return true as const;
   });
@@ -157,8 +175,8 @@ export function registerIpc(store: Store, dataDir: string) {
       send({ phase: 'token', done: 0, total: 0, current: '' });
       const [exoToken, graphToken] = await withAuthErrors(c, () => Promise.all([getAuth().token(c, EXO_SCOPES), getAuth().token(c, GRAPH_SCOPES)]));
       const [exo, graph] = await Promise.all([
-        runMailboxScript(paths, exoToken, c.upn, (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
-        collectGraph(graphToken),
+        runScript<ExoRaw>(paths, 'mailboxes.ps1', exoToken, c.upn, (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
+        collectGraph(graphToken, ac.signal),
       ]);
       send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
       const snap: MailboxSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, exo, graph };
@@ -215,6 +233,84 @@ export function registerIpc(store: Store, dataDir: string) {
     await writeFile(res.filePath, pdf);
     shell.showItemInFolder(res.filePath);
     return res.filePath;
+  });
+
+  // ---------- Licenze e tenant ----------
+  // Un aggiornamento solo per entrambe le sezioni, separato dalle caselle: Graph + pwsh/tenant.ps1 + DNS.
+  // La valutazione si rifà a ogni lettura: dipende anche dai prezzi e dall'ultimo report delle caselle.
+  const runningTenant = new Map<string, AbortController>();
+
+  function tenantData(clientId: string): TenantData | null {
+    const snap = store.latestSnapshot<TenantSnapshot>(clientId, 'tenant');
+    return snap ? evaluateTenantData(snap.data, { prices: store.prices(), mailboxes: latestReport(clientId) }) : null;
+  }
+
+  handle('tenant:get', (id: string) => tenantData(id));
+
+  handle('tenant:sync', async function (id: string) {
+    if (runningTenant.has(id)) throw new Error('Aggiornamento già in corso per questo cliente');
+    const c = store.getClient(id);
+    const { upn } = c;
+    if (!upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
+    const sender = this;
+    const send = (phase: TenantProgress['phase']) => {
+      if (!sender.isDestroyed()) sender.send('tenant:progress', { clientId: id, phase } satisfies TenantProgress);
+    };
+    const ac = new AbortController();
+    runningTenant.set(id, ac);
+    const started = Date.now();
+    try {
+      send('token');
+      const graphToken = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES));
+      send('lettura');
+      // Exchange è facoltativo: se non risponde (PowerShell mancante, ruolo insufficiente) restano Graph e DNS.
+      const exoRun = getAuth()
+        .token(c, EXO_SCOPES)
+        .then((token) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', token, upn, () => {}, ac.signal))
+        .then(
+          (exo) => ({ exo, error: null }),
+          (e: Error) => ({ exo: null, error: e.message }),
+        );
+      const [graph, { exo, error: exoError }] = await Promise.all([collectTenantGraph(graphToken, ac.signal), exoRun]);
+      if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
+      // Niente da nessuna fonte (rete assente): meglio l'errore che sostituire l'ultimo aggiornamento buono con uno vuoto.
+      if (!exo && !graph.org && !graph.users && !graph.skus) throw new Error(`Nessun dato letto: ${graph.errors[0]?.message ?? exoError ?? 'errore sconosciuto'}`);
+
+      send('dns');
+      const technical = /\.onmicrosoft\.com$/i;
+      const domains = graph.domains ? graph.domains.filter((d) => d.verified && d.email).map((d) => d.name) : (exo?.acceptedDomains ?? []);
+      const dns = await checkDomains(domains.filter((d) => !technical.test(d)));
+      if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
+
+      send('salvataggio');
+      const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
+      store.addSnapshot(id, 'tenant', snap.takenAt, snap.durationMs, snap);
+      if (c.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
+      return evaluateTenantData(snap, { prices: store.prices(), mailboxes: latestReport(id) });
+    } finally {
+      runningTenant.delete(id);
+    }
+  });
+
+  handle('tenant:cancel', (id: string) => {
+    runningTenant.get(id)?.abort();
+    return true as const;
+  });
+
+  handle('tenant:summaries', () => {
+    const out: Record<string, TenantSummary> = {};
+    for (const c of store.listClients()) {
+      const d = tenantData(c.id);
+      if (d) out[c.id] = summarizeTenant(d);
+    }
+    return out;
+  });
+
+  handle('tenant:setPrice', (part: string, price: number | null) => {
+    if (typeof part !== 'string' || !part.trim()) throw new Error('Abbonamento non valido');
+    if (price !== null && !(typeof price === 'number' && Number.isFinite(price) && price >= 0)) throw new Error('Il prezzo deve essere un numero, zero o più');
+    store.setPrice(part, price);
+    return true as const;
   });
 
   // ---------- Portali ----------

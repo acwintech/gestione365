@@ -25,14 +25,25 @@ il login lo fa sempre una persona.
 | Permesso | A cosa serve |
 |---|---|
 | `User.Read.All` | utenti, stato account, licenze assegnate |
-| `Directory.Read.All` | ruoli admin, gruppi, domini |
-| `Organization.Read.All` | dati del tenant, abbonamenti e licenze (`subscribedSkus`) |
-| `Reports.Read.All` | report di utilizzo caselle (ultima attività) |
+| `Directory.Read.All` | ruoli admin, domini, app di terze parti e loro permessi, segreti in scadenza |
+| `Organization.Read.All` | dati del tenant, abbonamenti (`subscribedSkus`) e loro rinnovo (`directory/subscriptions`) |
+| `Reports.Read.All` | report di utilizzo: ultima attività delle caselle, spazio OneDrive e SharePoint |
 | `ReportSettings.Read.All` | sapere se i report sono anonimizzati |
 | `Policy.Read.All` | Security Defaults, Conditional Access |
-| `AuditLog.Read.All` | ultimo accesso degli utenti (`signInActivity`) |
+| `AuditLog.Read.All` | ultimo accesso degli utenti (`signInActivity`), stato MFA di tutti gli utenti |
 | `SecurityEvents.Read.All` | Secure Score |
-| `UserAuthenticationMethod.Read.All` | metodi MFA registrati |
+| `UserAuthenticationMethod.Read.All` | metodi MFA registrati (ripiego, utente per utente) |
+| `ServiceHealth.Read.All` | incidenti e avvisi aperti di Microsoft 365 |
+| `DeviceManagementManagedDevices.Read.All` | dispositivi Intune — **controllo futuro**, non ancora usato |
+| `IdentityRiskyUser.Read.All` | utenti a rischio (Entra ID P2) — **controllo futuro**, non ancora usato |
+
+> **L'elenco va completato adesso.** L'app chiede sempre tutti i permessi configurati qui (`.default`):
+> ogni permesso aggiunto in seguito costringe a **ripetere il consenso amministratore su ogni cliente**
+> già collegato. Gli ultimi due servono a controlli non ancora scritti: se preferisci non chiederli in
+> anticipo lasciali fuori, sapendo che aggiungerli dopo significa un nuovo giro di consensi.
+>
+> Dopo aver aggiunto un permesso: su ogni cliente già collegato, menu **⋯ → Ripeti consenso admin**.
+> Finché non lo fai, il dato corrispondente compare come «non letto» con il motivo; il resto funziona.
 
 Poi **Aggiungi un'autorizzazione** → scheda **API usate dall'organizzazione** → cerca
 **Office 365 Exchange Online** → **Autorizzazioni delegate** → spunta:

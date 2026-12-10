@@ -2058,3 +2058,362 @@ button {
     padding: 26px 30px 56px;
   }
 }
+
+/* ═════════════ Licenze e Tenant (Fase 4) ═════════════ */
+.txt-crit {
+  color: var(--crit-text);
+}
+/* «non letto»: grigio, non è un verdetto */
+.sev-ico--nd {
+  color: var(--ink-3);
+}
+
+/* sei indicatori: numeri più piccoli, e le due colonne in euro non si stringono mai sotto il loro contenuto */
+.stats--lic {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) repeat(2, minmax(max-content, 1.35fr));
+}
+.stats--lic .stat {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.stats--lic .stat__value {
+  font-size: 28px;
+  white-space: nowrap;
+}
+.spark {
+  display: block;
+  margin-top: 7px;
+  color: var(--accent);
+  overflow: visible;
+}
+
+/* righe che non si aprono: niente mano, niente evidenza al passaggio */
+.ledger--static tbody tr,
+.ledger tbody tr.is-static {
+  cursor: default;
+}
+.ledger--static tbody tr:hover,
+.ledger tbody tr.is-static:hover {
+  background: none;
+}
+.ledger--static tbody tr:hover td:first-child::before,
+.ledger tbody tr.is-static:hover td:first-child::before {
+  content: none;
+}
+.ledger-wrap--scroll {
+  overflow-x: auto;
+}
+.ledger tr.ledger__group td {
+  padding: 9px 12px 8px 18px;
+  background: var(--surface-2);
+  font: 500 10.5px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.ledger th.th-wrap {
+  white-space: normal;
+  line-height: 1.35;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* tabelle delle licenze: molte colonne, margini più stretti */
+.lic th,
+.lic td {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.lic--skus {
+  min-width: 860px;
+}
+.lic--users {
+  min-width: 780px;
+}
+.lic tr.has-issues td {
+  border-bottom: 0;
+  padding-bottom: 5px;
+}
+.lic tr.issues-row td {
+  padding-top: 0;
+  padding-bottom: 13px;
+}
+.renewal {
+  flex-wrap: wrap;
+  row-gap: 3px;
+  margin-bottom: 2px;
+}
+.row-issues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.row-issues li {
+  position: relative;
+  padding-left: 13px;
+}
+.row-issues li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.48em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.row-issues__i--crit {
+  color: var(--crit-text);
+}
+.row-issues__i--warn {
+  color: var(--warn-text);
+}
+.row-issues__i--info::before {
+  background: var(--accent-2);
+}
+
+/* prezzo per licenza, modificabile */
+.price {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/1 var(--font-mono);
+  color: var(--ink-3);
+}
+.price input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  font: 500 12.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.price input::placeholder {
+  color: var(--ink-3);
+}
+.price input:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+}
+.price input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+.price input:disabled {
+  opacity: 0.55;
+}
+
+/* controlli del tenant: stato · controllo · valore e spiegazione */
+.check-group {
+  margin-top: 36px;
+}
+.stats + .check-group {
+  margin-top: 0;
+}
+.check-group .section-head {
+  margin-bottom: 12px;
+}
+.check-group__sub {
+  margin: 24px 0 10px;
+}
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.check {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 0.8fr) minmax(0, 1.5fr);
+  gap: 14px;
+  align-items: start;
+  padding: 13px 18px 14px;
+  font-size: 13px;
+}
+.check + .check {
+  border-top: 1px solid var(--rule-2);
+}
+.check > svg {
+  margin-top: 2px;
+}
+.check__title {
+  font-weight: 600;
+  line-height: 1.4;
+}
+.check__value {
+  font: 600 13px/1.4 var(--font-mono);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.check--crit .check__value {
+  color: var(--crit-text);
+  text-shadow: var(--neon-text);
+}
+.check--warn .check__value {
+  color: var(--warn-text);
+}
+.check--nd .check__title,
+.check--nd .check__value {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.check__detail {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.check__items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--rule);
+  display: grid;
+  gap: 3px;
+  font: 400 11.5px/1.5 var(--font-mono);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.link-btn {
+  margin-top: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 11.5px/1.4 var(--font-mono);
+  color: var(--accent);
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+/* domini e DNS della posta */
+.dns-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  font: 500 12px/1.4 var(--font-mono);
+}
+.dns-cell .dot {
+  width: 7px;
+  height: 7px;
+}
+.dns-cell--crit {
+  color: var(--crit-text);
+}
+.dns-cell--warn {
+  color: var(--warn-text);
+}
+.dns-cell--ok {
+  color: var(--ok-text);
+}
+.dns-cell--info {
+  color: var(--ink-2);
+}
+.dns-cell--nd {
+  color: var(--ink-3);
+}
+.row-toggle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-3);
+}
+.row-toggle svg {
+  transition: transform 0.2s var(--ease);
+}
+.row-toggle[aria-expanded='true'] {
+  color: var(--accent);
+}
+.row-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.dns tr.is-open td {
+  border-bottom-color: transparent;
+}
+.dns__skipped {
+  padding-left: 25px;
+}
+.dns-detail dl {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 12px 14px;
+  margin: 0;
+  padding: 0 0 6px 25px;
+}
+.dns-detail dt {
+  font: 500 10.5px/1.6 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.dns-detail dd {
+  margin: 0;
+  min-width: 0;
+}
+.dns-detail code {
+  display: block;
+  margin-top: 5px;
+  font: 400 11.5px/1.5 var(--font-mono);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* panoramica: riga del tenant sotto «Da guardare» */
+.tenant-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 16px;
+  padding: 13px 4px 0;
+  border: 0;
+  border-top: 1px solid var(--rule-2);
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.tenant-line b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.tenant-line svg:last-child {
+  margin-left: auto;
+  color: var(--ink-3);
+  transition: transform 0.2s var(--ease), color 0.15s;
+}
+.tenant-line:hover svg:last-child {
+  color: var(--accent);
+  transform: translateX(3px);
+}
+
+@media (max-width: 1120px) {
+  .stats--lic {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stats--lic .stat:nth-child(n + 4) {
+    border-top: 1px solid var(--rule-2);
+  }
+  .stats--lic .stat:nth-child(3n + 1) {
+    border-left: 0;
+  }
+}

@@ -1,43 +1,12 @@
 // Nomi leggibili degli abbonamenti e piani di servizio Exchange.
-// Elenco minimo per la Fase 3; la Fase 4 (Licenze) lo completa. Un codice sconosciuto si mostra com'è.
+// I nomi vengono dall'elenco ufficiale Microsoft (sku-names.ts, generato). Un codice sconosciuto si mostra com'è.
 import type { GraphSku, GraphUser } from './raw';
-
-const SKU_NAMES: Record<string, string> = {
-  O365_BUSINESS_ESSENTIALS: 'Microsoft 365 Business Basic',
-  O365_BUSINESS_PREMIUM: 'Microsoft 365 Business Standard',
-  SPB: 'Microsoft 365 Business Premium',
-  O365_BUSINESS: 'Microsoft 365 Apps for business',
-  OFFICESUBSCRIPTION: 'Microsoft 365 Apps for enterprise',
-  EXCHANGESTANDARD: 'Exchange Online (Piano 1)',
-  EXCHANGEENTERPRISE: 'Exchange Online (Piano 2)',
-  EXCHANGEESSENTIALS: 'Exchange Online Essentials',
-  EXCHANGEDESKLESS: 'Exchange Online Kiosk',
-  EXCHANGEARCHIVE_ADDON: 'Exchange Online Archiving',
-  EXCHANGEARCHIVE: 'Exchange Online Archiving (per Exchange Server)',
-  STANDARDPACK: 'Office 365 E1',
-  ENTERPRISEPACK: 'Office 365 E3',
-  ENTERPRISEPREMIUM: 'Office 365 E5',
-  SPE_E3: 'Microsoft 365 E3',
-  SPE_E5: 'Microsoft 365 E5',
-  SPE_F1: 'Microsoft 365 F3',
-  DESKLESSPACK: 'Office 365 F3',
-  FLOW_FREE: 'Power Automate (gratuito)',
-  POWER_BI_STANDARD: 'Power BI (gratuito)',
-  POWER_BI_PRO: 'Power BI Pro',
-  TEAMS_EXPLORATORY: 'Teams Exploratory',
-  Microsoft_Teams_Essentials: 'Teams Essentials',
-  AAD_PREMIUM: 'Entra ID P1',
-  AAD_PREMIUM_P2: 'Entra ID P2',
-  INTUNE_A: 'Intune Plan 1',
-  ATP_ENTERPRISE: 'Defender per Office 365 (Piano 1)',
-  VISIOCLIENT: 'Visio Plan 2',
-  PROJECTPROFESSIONAL: 'Project Plan 3',
-};
+import { SKU_NAMES } from './sku-names';
 
 export const skuName = (part: string) => SKU_NAMES[part] ?? part.replace(/_/g, ' ');
 
 /** Piani di servizio Exchange che danno una casella, dal più completo. */
-const EXO_PLANS = {
+export const EXO_PLANS = {
   EXCHANGE_S_ENTERPRISE: 'plan2',
   EXCHANGE_S_STANDARD: 'plan1',
   EXCHANGE_S_ESSENTIALS: 'plan1',

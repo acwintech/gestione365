@@ -1,6 +1,10 @@
 // Contratto tra main process e interfaccia. Unica fonte dei tipi condivisi.
 import type { MailboxReport, MailboxSummary } from '@core/mailboxes';
+import type { TenantData, TenantSummary } from '@core/tenant';
 export type { Issue, MailboxReport, MailboxRow, MailboxSummary, PolicyView, Severity, TagView } from '@core/mailboxes';
+export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionView } from '@core/license-report';
+export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
+export type { Check, CheckGroup, DomainRow, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 
 export type ClientStatus =
   | 'nuovo' //           mai collegato
@@ -56,6 +60,12 @@ export interface ClientSummary extends MailboxSummary {
   takenAt: string;
 }
 
+/** Avanzamento di tenant.sync: token → lettura (Graph ed Exchange insieme) → dns → salvataggio. */
+export interface TenantProgress {
+  clientId: string;
+  phase: 'token' | 'lettura' | 'dns' | 'salvataggio';
+}
+
 export interface Api {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -91,7 +101,18 @@ export interface Api {
     /** Report PDF del cliente (stile del vecchio report HTML). null = annullato. */
     exportPdf(id: string): Promise<Result<string | null>>;
   };
+  /** Licenze e impostazioni del tenant: un solo aggiornamento (Graph + Exchange + DNS), separato dalle caselle. */
+  tenant: {
+    /** Ultimo aggiornamento salvato, valutato con le regole e i prezzi correnti. null = mai aggiornato. */
+    get(id: string): Promise<Result<TenantData | null>>;
+    sync(id: string): Promise<Result<TenantData>>;
+    cancel(id: string): Promise<Result<true>>;
+    summaries(): Promise<Result<Record<string, TenantSummary>>>;
+    /** Prezzo al mese per licenza di un abbonamento (skuPartNumber), uguale per tutti i clienti. null = toglie il prezzo. */
+    setPrice(part: string, price: number | null): Promise<Result<true>>;
+  };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;
+    onTenantProgress(cb: (p: TenantProgress) => void): () => void;
   };
 }

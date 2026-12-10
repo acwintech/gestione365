@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Api, SyncProgress } from '@shared/types';
+import type { Api, SyncProgress, TenantProgress } from '@shared/types';
 
 const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
@@ -31,11 +31,23 @@ const api: Api = {
     exportCsv: call('mailboxes:exportCsv') as Api['mailboxes']['exportCsv'],
     exportPdf: call('mailboxes:exportPdf') as Api['mailboxes']['exportPdf'],
   },
+  tenant: {
+    get: call('tenant:get') as Api['tenant']['get'],
+    sync: call('tenant:sync') as Api['tenant']['sync'],
+    cancel: call('tenant:cancel') as Api['tenant']['cancel'],
+    summaries: call('tenant:summaries') as Api['tenant']['summaries'],
+    setPrice: call('tenant:setPrice') as Api['tenant']['setPrice'],
+  },
   events: {
     onSyncProgress(cb) {
       const fn = (_e: Electron.IpcRendererEvent, p: SyncProgress) => cb(p);
       ipcRenderer.on('sync:progress', fn);
       return () => ipcRenderer.removeListener('sync:progress', fn);
+    },
+    onTenantProgress(cb) {
+      const fn = (_e: Electron.IpcRendererEvent, p: TenantProgress) => cb(p);
+      ipcRenderer.on('tenant:progress', fn);
+      return () => ipcRenderer.removeListener('tenant:progress', fn);
     },
   },
 };

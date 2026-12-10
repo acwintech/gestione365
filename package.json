@@ -10,6 +10,7 @@
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "fetch-pwsh": "bash scripts/fetch-pwsh.sh",
+    "fetch-sku-names": "node scripts/fetch-sku-names.mjs",
     "report": "bash scripts/report.sh",
     "spike": "electron spike/main.mjs",
     "spike:selftest": "electron spike/main.mjs --selftest",

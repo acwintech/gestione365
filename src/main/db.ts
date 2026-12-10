@@ -32,9 +32,11 @@ const MIGRATIONS: string[] = [
      data        TEXT NOT NULL
    );
    CREATE INDEX snapshots_latest ON snapshots (client_id, kind, taken_at DESC);`,
+  // v3 — prezzo al mese per licenza, per abbonamento (skuPartNumber): un listino unico per tutti i clienti
+  `CREATE TABLE sku_prices (part TEXT PRIMARY KEY, price REAL NOT NULL);`,
 ];
 
-export type SnapshotKind = 'mailboxes';
+export type SnapshotKind = 'mailboxes' | 'tenant';
 
 interface ClientRow {
   id: string;
@@ -179,5 +181,15 @@ export class Store {
 
   setSetting(key: string, value: string) {
     this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  prices(): Record<string, number> {
+    const rows = this.db.prepare('SELECT part, price FROM sku_prices').all() as unknown as { part: string; price: number }[];
+    return Object.fromEntries(rows.map((r) => [r.part, r.price]));
+  }
+
+  setPrice(part: string, price: number | null) {
+    if (price == null) this.db.prepare('DELETE FROM sku_prices WHERE part = ?').run(part);
+    else this.db.prepare('INSERT INTO sku_prices (part, price) VALUES (?, ?) ON CONFLICT(part) DO UPDATE SET price = excluded.price').run(part, price);
   }
 }

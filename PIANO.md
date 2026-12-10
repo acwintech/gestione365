@@ -105,11 +105,15 @@ Report HTML/PDF da consegnare al cliente (stesso stile dello script attuale) e C
 | caselle, statistiche e archivio, retention policy/tag, diagnostica MFA, OrganizationConfig, DKIM, TransportConfig, policy anti-spam in uscita, AdminAuditLogConfig | Exchange (PowerShell portatile) |
 | MX, SPF, DMARC, record DKIM | DNS diretto (`node:dns`) |
 
-**Permessi delegati dell'app** (solo lettura, da confermare nello spike):
+**Permessi delegati dell'app** (solo lettura; elenco definitivo, vedi `docs/registrazione-app-entra.md`):
 Graph `User.Read.All`, `Directory.Read.All`, `Organization.Read.All`, `Reports.Read.All`,
 `ReportSettings.Read.All`, `Policy.Read.All`, `AuditLog.Read.All`, `SecurityEvents.Read.All`,
-`UserAuthenticationMethod.Read.All` · Office 365 Exchange Online: lo scope delegato accettato da
-`Connect-ExchangeOnline -AccessToken` (da verificare: `Exchange.Manage` o il nuovo `Exchange.AdminAPI.Manage`).
+`UserAuthenticationMethod.Read.All`, `ServiceHealth.Read.All`, e per i controlli futuri
+`DeviceManagementManagedDevices.Read.All`, `IdentityRiskyUser.Read.All` · Office 365 Exchange Online:
+lo scope delegato accettato da `Connect-ExchangeOnline -AccessToken`.
+
+L'app chiede `.default`: **ogni permesso aggiunto dopo richiede di ripetere il consenso amministratore su
+ogni cliente**. Per questo l'elenco comprende già quelli dei controlli non ancora scritti.
 
 **Ruolo dell'admin del cliente**: Global Reader + Exchange Administrator, oppure Global Admin.
 Con la sola lettura `Export-MailboxDiagnosticLogs` può essere negato → "Ultima elaborazione" = n/d.
@@ -183,8 +187,28 @@ Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditi
 - Export **PDF** per il cliente (`src/core/report-html.ts` → `printToPDF`) e **CSV** per Excel.
 - Resta: trend e stima di riempimento (servono più snapshot: Fase 5).
 
-### Fase 4 — Licenze e impostazioni del tenant
-Sezioni Licenze e Tenant come sopra, con i controlli DNS.
+### Fase 4 — Licenze e impostazioni del tenant ✅ (10/12/2026, da provare su un tenant reale)
+- **Un aggiornamento solo per le due sezioni, separato dalle caselle** (secondi, non minuti): Graph
+  (`src/main/graph-tenant.ts`) + `pwsh/tenant.ps1` + DNS (`src/main/dns.ts`), salvato come snapshot `tenant`.
+  Ogni fonte e ogni singolo dato può mancare da solo: il controllo diventa «non letto» con il motivo.
+- Regole in `src/core/license-report.ts`, `src/core/tenant.ts`, `src/core/dns.ts`, testate sul tenant di esempio.
+- **Licenze**: abbonamenti con nome leggibile (elenco ufficiale Microsoft, `npm run fetch-sku-names`), totali /
+  assegnate / libere, rinnovo o scadenza, abbonamenti in tolleranza o sospesi; licenze su account disattivati,
+  inattivi da 90 giorni (ultimo accesso con Entra ID P1, altrimenti attività della casella), mai entrati;
+  doppia casella Exchange; assegnazioni da gruppo in errore; condivise che richiedono una licenza.
+  **Prezzi inseriti a mano** (un listino unico per tutti i clienti) → spesa e spreco al mese.
+- **Tenant**: Security Defaults o accesso condizionale — contano solo le policy **attive**: MFA per tutti su tutte
+  le app, blocco dell'autenticazione legacy; quelle in sola segnalazione sono elencate a parte — Global Admin e
+  loro MFA, utenti senza MFA, sincronizzazione con Active Directory ferma, Secure Score con variazione a 30 giorni;
+  SMTP AUTH, inoltro esterno, audit log; auto-expanding, soglia, policy di conservazione con le caselle assegnate;
+  spazio OneDrive e SharePoint; nomi anonimizzati nei report; app di terze parti con accesso a posta e file;
+  segreti e certificati in scadenza; incidenti aperti di Microsoft 365.
+- **DNS** per ogni dominio di posta: MX, SPF (assente, doppio, `+all`/`?all`, oltre 10 ricerche, include di
+  Microsoft mancante), DKIM (CNAME confrontati con quelli di Exchange), DMARC. Resolver pubblici (1.1.1.1, 8.8.8.8),
+  non quello di sistema: cache, VPN e DNS interni possono rispondere diversamente da chi riceve la posta.
+- Sistemato prima: un login sul tenant sbagliato o su un tenant già collegato viene rifiutato (lo storico non si
+  mescola); Graph ritenta da solo su 429/503 e l'annullamento ferma anche le letture Graph.
+- Resta: report PDF di Licenze e Tenant per il cliente; i due permessi «futuri» non sono ancora usati.
 
 ### Fase 5 — Panoramica e storico
 Snapshot a ogni aggiornamento, panoramica multi-cliente col semaforo, trend e stima di riempimento.
@@ -192,8 +216,8 @@ Snapshot a ogni aggiornamento, panoramica multi-cliente col semaforo, trend e st
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
-- altri controlli: regole di posta in arrivo con inoltro esterno, app OAuth di terze parti con permessi ampi,
-  dispositivi Intune, OneDrive/SharePoint (spazio e condivisioni esterne)
+- altri controlli: regole di posta in arrivo con inoltro esterno, dispositivi Intune, utenti a rischio,
+  condivisioni esterne di OneDrive/SharePoint
 - versione condivisa per un team (backend + accesso con il nostro Entra)
 
 ---
@@ -207,3 +231,5 @@ Snapshot a ogni aggiornamento, panoramica multi-cliente col semaforo, trend e st
 | il report Graph di utilizzo ha 1–2 giorni di ritardo | i dati "veri" delle caselle arrivano da Exchange; Graph serve per l'ultima attività |
 | firma e notarizzazione dell'app con .NET dentro | per uso personale non servono (build locale); da affrontare solo se l'app va distribuita |
 | token admin di molti clienti sul Mac | Portachiavi, solo permessi di lettura, rimozione del cliente = cancellazione di token e partizione |
+| un login finisce sul tenant sbagliato e mescola lo storico di due clienti | il login di un cliente collegato passa dall'endpoint del suo tenant; il tenant del risultato viene comunque verificato, e un tenant non può essere collegato a due clienti |
+| manca un permesso su un cliente collegato prima che venisse aggiunto | il dato è «non letto» con il motivo; basta «Ripeti consenso admin» su quel cliente |

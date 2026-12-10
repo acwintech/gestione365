@@ -1,9 +1,10 @@
-// Exchange tramite PowerShell portatile: un processo per aggiornamento, lanciato su pwsh/mailboxes.ps1.
+// Exchange tramite PowerShell portatile: un processo per aggiornamento, lanciato su uno script di pwsh/.
 // Il token passa su stdin (mai in argomenti o variabili d'ambiente, visibili ad altri processi).
+// Protocollo degli script: righe «@@p {json}» su stderr per l'avanzamento, una riga «@@result {json}»
+// su stdout alla fine, con `ok` e, se false, `error`.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { ExoRaw } from '@core/raw';
 
 export interface PwshPaths {
   pwsh: string;
@@ -28,17 +29,19 @@ export interface ScriptProgress {
 
 const TIMEOUT_MS = 30 * 60_000;
 
-export function runMailboxScript(
+/** Lancia `pwsh/<script>` e restituisce il suo risultato (senza `ok`). */
+export function runScript<T>(
   paths: PwshPaths,
+  script: string,
   token: string,
   upn: string,
   onProgress: (p: ScriptProgress) => void,
   signal: AbortSignal,
-): Promise<ExoRaw> {
+): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!existsSync(paths.pwsh)) return reject(new Error('PowerShell portatile non trovato: esegui npm run fetch-pwsh'));
 
-    const child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'mailboxes.ps1')], {
+    const child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, script)], {
       env: {
         ...process.env,
         EXO_UPN: upn,
@@ -82,7 +85,13 @@ export function runMailboxScript(
         const why = sig === 'SIGTERM' ? 'tempo scaduto' : `codice ${code}`;
         return reject(new Error(`PowerShell terminato senza risultato (${why})${errTail ? `: ${errTail.trim().split('\n').pop()}` : ''}`));
       }
-      const res = JSON.parse(line.slice(9)) as ExoRaw & { ok: boolean; error?: string };
+      // Un'eccezione qui dentro lascerebbe la promise aperta e l'aggiornamento «in corso» per sempre.
+      let res: (T & { ok: true }) | { ok: false; error?: string };
+      try {
+        res = JSON.parse(line.slice(9));
+      } catch {
+        return reject(new Error('PowerShell ha restituito un risultato illeggibile (uscita troncata): riprova'));
+      }
       if (!res.ok) return reject(new Error(`Exchange: ${explain(res.error ?? 'errore sconosciuto')}`));
       resolve(res);
     });

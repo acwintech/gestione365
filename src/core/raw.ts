@@ -94,3 +94,196 @@ export interface MailboxSnapshot {
   exo: ExoRaw;
   graph: GraphRaw;
 }
+
+// ---------- Fase 4: licenze e impostazioni del tenant ----------
+// Uno snapshot «tenant» per aggiornamento: Graph + Exchange (pwsh/tenant.ps1) + DNS.
+// Ogni parte può mancare da sola (permesso negato, Exchange non raggiungibile, DNS in errore).
+
+export interface DirUser extends GraphUser {
+  name: string;
+  guest: boolean;
+  created: string | null;
+  /** Sincronizzato da Active Directory (onPremisesSyncEnabled). */
+  synced: boolean;
+  /** Assegnazioni di licenza in errore (licenseAssignmentStates con state=Error). */
+  licenseErrors: { skuId: string; error: string; byGroup: boolean }[];
+  /** Ultimo accesso riuscito (signInActivity). Assente = non letto: serve Entra ID P1. */
+  lastSignIn?: string | null;
+}
+
+export interface DirSku extends GraphSku {
+  /** Unità in periodo di tolleranza (abbonamento scaduto, ancora utilizzabili). */
+  warning: number;
+  suspended: number;
+  /** capabilityStatus: Enabled, Warning, Suspended, Deleted, LockedOut */
+  status: string;
+}
+
+/** Abbonamento commerciale (/directory/subscriptions): più abbonamenti possono dare lo stesso prodotto. */
+export interface RawSubscription {
+  id: string;
+  skuId: string;
+  part: string;
+  total: number;
+  status: string;
+  trial: boolean;
+  created: string | null;
+  /** Prossimo rinnovo o scadenza (nextLifecycleDateTime). */
+  next: string | null;
+}
+
+export interface RawDomain {
+  name: string;
+  verified: boolean;
+  isDefault: boolean;
+  isInitial: boolean;
+  /** Usato per la posta (supportedServices contiene Email). */
+  email: boolean;
+}
+
+export interface RawCaPolicy {
+  id: string;
+  name: string;
+  state: 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
+  allUsers: boolean;
+  includeRoles: string[];
+  /** Utenti, gruppi e ruoli esclusi, in totale. */
+  exclusions: number;
+  allApps: boolean;
+  clientAppTypes: string[];
+  /** builtInControls: mfa, block, compliantDevice... */
+  controls: string[];
+  authStrength: string | null;
+}
+
+export interface RawAdmin {
+  id: string;
+  upn: string;
+  name: string;
+  enabled: boolean;
+  synced: boolean;
+}
+
+export interface RawMfaUser {
+  id: string;
+  upn: string;
+  /** Almeno un metodo forte registrato (password ed email non contano). */
+  registered: boolean;
+  methods: string[];
+}
+
+/** Account OneDrive o sito SharePoint dai report di utilizzo. */
+export interface RawStorage {
+  /** UPN del proprietario o URL del sito (anonimizzati se il tenant nasconde i nomi nei report). */
+  owner: string;
+  used: number;
+  allocated: number | null;
+  lastActivity: string | null;
+}
+
+/** App di terze parti con permessi delegati (quelle di Microsoft sono escluse alla raccolta). */
+export interface RawApp {
+  appId: string;
+  name: string;
+  publisher: string | null;
+  verified: boolean;
+  /** Permessi concessi per tutta l'organizzazione (consenso amministratore). */
+  adminScopes: string[];
+  /** Permessi concessi da singoli utenti, e quanti. */
+  userScopes: string[];
+  users: number;
+}
+
+export interface RawCredential {
+  appId: string;
+  app: string;
+  kind: 'secret' | 'certificate';
+  name: string | null;
+  expires: string;
+}
+
+export interface RawServiceIssue {
+  id: string;
+  title: string;
+  service: string;
+  /** incident | advisory */
+  classification: string;
+  status: string;
+  started: string | null;
+}
+
+export interface TenantGraphRaw {
+  org: { name: string; dirSync: boolean; lastDirSync: string | null } | null;
+  users: DirUser[] | null;
+  /** signInActivity letto. false = negato: il tenant non ha Entra ID P1. */
+  signIns: boolean;
+  skus: DirSku[] | null;
+  subscriptions: RawSubscription[] | null;
+  usage: GraphRaw['usage'];
+  concealed: boolean | null;
+  domains: RawDomain[] | null;
+  securityDefaults: boolean | null;
+  caPolicies: RawCaPolicy[] | null;
+  /** Global Admin (solo utenti). */
+  admins: RawAdmin[] | null;
+  mfa: RawMfaUser[] | null;
+  /** Secure Score giornaliero, dal più recente. */
+  secureScores: { date: string; current: number; max: number }[] | null;
+  oneDrive: RawStorage[] | null;
+  sites: RawStorage[] | null;
+  apps: RawApp[] | null;
+  credentials: RawCredential[] | null;
+  health: RawServiceIssue[] | null;
+  /** Parti non lette: `part` è il nome del campo qui sopra. */
+  errors: { part: string; message: string }[];
+}
+
+/** Uscita di pwsh/tenant.ps1. Ogni campo è null se il suo cmdlet è fallito (motivo in warnings). */
+export interface ExoTenantRaw {
+  pwsh: string;
+  module: string;
+  org: { autoExpandingArchive: boolean; autoArchivingThreshold: number | null } | null;
+  acceptedDomains: string[];
+  /** TransportConfig.SmtpClientAuthenticationDisabled */
+  smtpAuthDisabled: boolean | null;
+  /** Policy anti-spam in uscita: AutoForwardingMode = Automatic | Off | On */
+  outboundSpam: { name: string; isDefault: boolean; autoForwarding: string }[] | null;
+  /** AdminAuditLogConfig.UnifiedAuditLogIngestionEnabled */
+  unifiedAudit: boolean | null;
+  dkim: { domain: string; enabled: boolean; status: string; selector1: string | null; selector2: string | null }[] | null;
+  /** Policy di conservazione e caselle a cui sono assegnate. */
+  policies: { name: string; isDefault: boolean; mailboxes: number }[] | null;
+  warnings: string[];
+}
+
+/** Risposta di una ricerca DNS. `error` null = risposta valida, anche vuota (record assente). */
+export interface DnsAnswer<T> {
+  records: T[];
+  error: string | null;
+}
+
+export interface DnsRaw {
+  domain: string;
+  mx: DnsAnswer<{ exchange: string; priority: number }>;
+  /** TXT del dominio (per l'SPF). */
+  txt: DnsAnswer<string>;
+  /** TXT di _dmarc.<dominio> */
+  dmarc: DnsAnswer<string>;
+  /** Destinazione dei CNAME selector1/selector2._domainkey.<dominio> */
+  dkim: { selector1: DnsAnswer<string>; selector2: DnsAnswer<string> };
+  /**
+   * L'SPF seguito attraverso include e redirect: ricerche DNS totali (limite RFC: 10) e nomi raggiunti.
+   * null = non calcolato (SPF assente o doppio, oppure un include non si è letto).
+   */
+  spfWalk: { lookups: number; hosts: string[] } | null;
+}
+
+export interface TenantSnapshot {
+  takenAt: string;
+  durationMs: number;
+  graph: TenantGraphRaw;
+  exo: ExoTenantRaw | null;
+  /** Perché Exchange non è stato letto (PowerShell mancante, permessi, annullato). */
+  exoError: string | null;
+  dns: DnsRaw[];
+}

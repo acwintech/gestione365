@@ -1,7 +1,7 @@
 // Tenant di ESEMPIO, inventato: copre i casi delle regole. Usato dai test e dall'anteprima nel browser.
 // Le policy ricalcano quelle viste sul primo cliente reale: «Default MRM Policy» (archivio dopo 730 gg)
 // e una policy personalizzata (archivio dopo 365 gg), con i collegamenti nelle tre forme di Exchange.
-import type { ExoRaw, GraphRaw, MailboxSnapshot, RawMailbox } from './raw';
+import type { DirUser, DnsRaw, ExoRaw, GraphRaw, MailboxSnapshot, RawMailbox, TenantSnapshot } from './raw';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -127,4 +127,177 @@ export function sampleSnapshot(now = Date.now(), domain = 'studioesempio.it'): M
   };
 
   return { takenAt: ago(0), durationMs: 41_000, exo, graph };
+}
+
+/**
+ * Lo stesso tenant visto dalla sezione Licenze e Tenant: stessi utenti (stessi id delle caselle),
+ * con un caso per ogni regola. Due domini: quello principale in regola, uno vecchio con il DNS trascurato.
+ */
+export function sampleTenantSnapshot(now = Date.now(), domain = 'studioesempio.it'): TenantSnapshot {
+  const ago = (d: number) => new Date(now - d * day).toISOString();
+  const a = (local: string) => `${local}@${domain}`;
+  const tenant = domain.split('.')[0]; // studioesempio.it → studioesempio.onmicrosoft.com, studioesempio.sharepoint.com
+  const initial = `${tenant}.onmicrosoft.com`;
+  const old = `vecchio-${domain}`;
+  const lic = (...skuIds: string[]) => skuIds.map((skuId) => ({ skuId, disabledPlans: [] }));
+  const user = (id: string, name: string, local: string, signIn: number | null, licenses: DirUser['licenses'], extra: Partial<DirUser> = {}): DirUser => ({
+    id,
+    name,
+    upn: a(local),
+    enabled: true,
+    guest: false,
+    created: ago(900),
+    synced: false,
+    licenseErrors: [],
+    lastSignIn: signIn == null ? null : ago(signIn),
+    licenses,
+    ...extra,
+  });
+  const answer = <T>(...records: T[]) => ({ records, error: null });
+
+  const dns: DnsRaw[] = [
+    {
+      domain,
+      mx: answer({ exchange: `${domain.replace(/\./g, '-')}.mail.protection.outlook.com`, priority: 0 }),
+      txt: answer('MS=ms12345678', 'v=spf1 include:spf.protection.outlook.com -all'),
+      dmarc: answer(`v=DMARC1; p=quarantine; rua=mailto:dmarc@${domain}`),
+      dkim: {
+        selector1: answer(`selector1-${domain.replace(/\./g, '-')}._domainkey.${initial}`),
+        selector2: answer(`selector2-${domain.replace(/\./g, '-')}._domainkey.${initial}`),
+      },
+      spfWalk: { lookups: 3, hosts: ['spf.protection.outlook.com'] },
+    },
+    {
+      domain: old,
+      mx: answer({ exchange: 'mx.provider-esterno.example', priority: 10 }),
+      txt: answer('v=spf1 include:spf.protection.outlook.com ~all', 'v=spf1 a mx ?all'),
+      dmarc: answer('v=DMARC1; p=none'),
+      dkim: { selector1: answer<string>(), selector2: answer<string>() },
+      spfWalk: null,
+    },
+  ];
+
+  return {
+    takenAt: ago(0),
+    durationMs: 9_400,
+    graph: {
+      org: { name: 'Studio Esempio S.r.l.', dirSync: false, lastDirSync: null },
+      users: [
+        user('adm', 'Amministratore', 'admin', 0, []),
+        user('u1', 'Anna Rossi', 'anna.rossi', 0, lic('sku-std', 'sku-flow')),
+        user('u2', 'Bruno Verdi', 'bruno.verdi', 1, lic('sku-std', 'sku-flow')),
+        user('u3', 'Carla Neri', 'carla.neri', 2, lic('sku-std')),
+        user('u4', 'Dario Galli', 'dario.galli', 6, lic('sku-std', 'sku-visio')),
+        // assegnazione da gruppo in errore
+        user('u5', 'Elena Fabbri', 'elena.fabbri', 3, lic('sku-std'), { licenseErrors: [{ skuId: 'sku-pbi', error: 'CountViolation', byGroup: true }] }),
+        // nessun accesso da 120 giorni
+        user('u6', 'Franco Testa', 'franco.testa', 120, lic('sku-std')),
+        // disattivato con licenza
+        user('u7', 'Giulia Marchi (ex)', 'giulia.marchi', 200, lic('sku-std'), { enabled: false }),
+        // due abbonamenti con la casella
+        user('u8', 'Ivo Bassi', 'ivo.bassi', 0, lic('sku-exo2', 'sku-std')),
+        user('s1', 'Segreteria', 'segreteria', null, []),
+        // condivisa con Exchange Plan 2: disattivata, ma la licenza serve alla casella
+        user('s2', 'Studio (archivio storico)', 'studio', null, lic('sku-exo2'), { enabled: false }),
+        user('s3', 'Info', 'info', null, [], { enabled: false }),
+        user('g1', 'Consulente esterno', 'x', 12, lic('sku-pbi'), { upn: `consulente_esterno.example#EXT#@${initial}`, guest: true }),
+      ],
+      signIns: true,
+      skus: [
+        { ...SAMPLE_SKUS[0], enabled: 10, consumed: 8, warning: 0, suspended: 0, status: 'Enabled' },
+        { ...SAMPLE_SKUS[1], enabled: 2, consumed: 2, warning: 0, suspended: 0, status: 'Enabled' },
+        { ...SAMPLE_SKUS[2], enabled: 1, consumed: 0, warning: 0, suspended: 0, status: 'Enabled' },
+        { skuId: 'sku-visio', part: 'VISIOCLIENT', enabled: 0, consumed: 1, warning: 1, suspended: 0, status: 'Warning', plans: [{ id: 'p-visio', name: 'VISIO_CLIENT_SUBSCRIPTION' }] },
+        { skuId: 'sku-pbi', part: 'POWER_BI_PRO', enabled: 5, consumed: 1, warning: 0, suspended: 0, status: 'Enabled', plans: [{ id: 'p-pbi', name: 'BI_AZURE_P2' }] },
+        { skuId: 'sku-flow', part: 'FLOW_FREE', enabled: 10_000, consumed: 2, warning: 0, suspended: 0, status: 'Enabled', plans: [{ id: 'p-flow', name: 'FLOW_P2_VIRAL' }] },
+      ],
+      subscriptions: [
+        { id: 'sub-1', skuId: 'sku-std', part: 'O365_BUSINESS_PREMIUM', total: 10, status: 'Enabled', trial: false, created: ago(700), next: ago(-95) },
+        { id: 'sub-2', skuId: 'sku-exo2', part: 'EXCHANGEENTERPRISE', total: 2, status: 'Enabled', trial: false, created: ago(400), next: ago(-21) },
+        { id: 'sub-3', skuId: 'sku-eoa', part: 'EXCHANGEARCHIVE_ADDON', total: 1, status: 'Enabled', trial: false, created: ago(400), next: ago(-200) },
+        { id: 'sub-4', skuId: 'sku-visio', part: 'VISIOCLIENT', total: 1, status: 'Warning', trial: false, created: ago(380), next: ago(-18) },
+        { id: 'sub-5', skuId: 'sku-pbi', part: 'POWER_BI_PRO', total: 5, status: 'Enabled', trial: true, created: ago(18), next: ago(-12) },
+      ],
+      usage: [
+        { upn: a('anna.rossi'), lastActivity: ago(0) },
+        { upn: a('bruno.verdi'), lastActivity: ago(1) },
+        { upn: a('franco.testa'), lastActivity: ago(120) },
+      ],
+      concealed: false,
+      domains: [
+        { name: domain, verified: true, isDefault: true, isInitial: false, email: true },
+        { name: old, verified: true, isDefault: false, isInitial: false, email: true },
+        { name: initial, verified: true, isDefault: false, isInitial: true, email: true },
+      ],
+      securityDefaults: false,
+      caPolicies: [
+        { id: 'ca-1', name: 'MFA per tutti', state: 'enabled', allUsers: true, includeRoles: [], exclusions: 1, allApps: true, clientAppTypes: ['all'], controls: ['mfa'], authStrength: null },
+        { id: 'ca-2', name: 'Blocca autenticazione legacy', state: 'enabledForReportingButNotEnforced', allUsers: true, includeRoles: [], exclusions: 0, allApps: true, clientAppTypes: ['exchangeActiveSync', 'other'], controls: ['block'], authStrength: null },
+        { id: 'ca-3', name: 'Accesso solo dall’Italia', state: 'disabled', allUsers: true, includeRoles: [], exclusions: 0, allApps: true, clientAppTypes: ['all'], controls: ['block'], authStrength: null },
+      ],
+      admins: [
+        { id: 'adm', upn: a('admin'), name: 'Amministratore', enabled: true, synced: false },
+        { id: 'u1', upn: a('anna.rossi'), name: 'Anna Rossi', enabled: true, synced: false },
+      ],
+      mfa: [
+        { id: 'adm', upn: a('admin'), registered: true, methods: ['microsoftAuthenticatorPush', 'fido2SecurityKey'] },
+        { id: 'u1', upn: a('anna.rossi'), registered: false, methods: [] },
+        { id: 'u2', upn: a('bruno.verdi'), registered: true, methods: ['microsoftAuthenticatorPush'] },
+        { id: 'u3', upn: a('carla.neri'), registered: true, methods: ['mobilePhone'] },
+        { id: 'u4', upn: a('dario.galli'), registered: false, methods: [] },
+        { id: 'u5', upn: a('elena.fabbri'), registered: true, methods: ['softwareOneTimePasscode'] },
+        { id: 'u6', upn: a('franco.testa'), registered: false, methods: [] },
+        { id: 'u8', upn: a('ivo.bassi'), registered: true, methods: ['microsoftAuthenticatorPush'] },
+      ],
+      secureScores: [
+        { date: ago(1), current: 310, max: 532 },
+        { date: ago(15), current: 318, max: 532 },
+        { date: ago(31), current: 301, max: 532 },
+      ],
+      oneDrive: [
+        { owner: a('anna.rossi'), used: 412 * GB, allocated: 1024 * GB, lastActivity: ago(0) },
+        { owner: a('carla.neri'), used: 948 * GB, allocated: 1024 * GB, lastActivity: ago(2) },
+        { owner: a('bruno.verdi'), used: 37 * GB, allocated: 1024 * GB, lastActivity: ago(1) },
+        { owner: a('giulia.marchi'), used: 88 * GB, allocated: 1024 * GB, lastActivity: ago(200) },
+      ],
+      sites: [
+        { owner: `https://${tenant}.sharepoint.com/sites/Pratiche`, used: 210 * GB, allocated: 25_600 * GB, lastActivity: ago(0) },
+        { owner: `https://${tenant}.sharepoint.com/sites/Amministrazione`, used: 64 * GB, allocated: 25_600 * GB, lastActivity: ago(1) },
+        { owner: `https://${tenant}.sharepoint.com`, used: 3 * GB, allocated: 25_600 * GB, lastActivity: ago(40) },
+      ],
+      apps: [
+        { appId: 'app-1', name: 'Backup Cloud Pro', publisher: 'Backup Cloud S.p.A.', verified: true, adminScopes: ['Mail.ReadWrite', 'Files.ReadWrite.All', 'User.Read'], userScopes: [], users: 0 },
+        { appId: 'app-2', name: 'PDF Merger Free', publisher: null, verified: false, adminScopes: [], userScopes: ['Mail.Read', 'offline_access'], users: 2 },
+        { appId: 'app-3', name: 'Gestionale Studio', publisher: 'Software Legale S.r.l.', verified: true, adminScopes: ['User.Read', 'Calendars.ReadWrite'], userScopes: [], users: 0 },
+      ],
+      credentials: [
+        { appId: 'reg-1', app: 'Scanner — invio posta', kind: 'secret', name: 'scanner-2025', expires: ago(-12) },
+        { appId: 'reg-2', app: 'Vecchio connettore CRM', kind: 'certificate', name: null, expires: ago(140) },
+        { appId: 'reg-3', app: 'Gestionale Studio', kind: 'secret', name: 'prod', expires: ago(-400) },
+      ],
+      health: [{ id: 'EX1234567', title: 'Ritardi nella consegna dei messaggi verso alcuni destinatari esterni', service: 'Exchange Online', classification: 'advisory', status: 'serviceDegradation', started: ago(1) }],
+      errors: [],
+    },
+    exo: {
+      pwsh: '7.7.1',
+      module: '3.11.1',
+      org: { autoExpandingArchive: false, autoArchivingThreshold: 90 },
+      acceptedDomains: [domain, old, initial],
+      smtpAuthDisabled: false,
+      outboundSpam: [{ name: 'Default', isDefault: true, autoForwarding: 'Automatic' }],
+      unifiedAudit: true,
+      dkim: [
+        { domain, enabled: true, status: 'Valid', selector1: `selector1-${domain.replace(/\./g, '-')}._domainkey.${initial}`, selector2: `selector2-${domain.replace(/\./g, '-')}._domainkey.${initial}` },
+        { domain: old, enabled: false, status: 'CnameMissing', selector1: `selector1-${old.replace(/\./g, '-')}._domainkey.${initial}`, selector2: `selector2-${old.replace(/\./g, '-')}._domainkey.${initial}` },
+      ],
+      policies: [
+        { name: 'Default MRM Policy', isDefault: true, mailboxes: 8 },
+        { name: 'Retention Policy Standard', isDefault: false, mailboxes: 1 },
+        { name: 'Policy con tag rotto', isDefault: false, mailboxes: 1 },
+      ],
+      warnings: [],
+    },
+    exoError: null,
+    dns,
+  };
 }

@@ -8,6 +8,7 @@ import { ClientView, type TabKey } from '@/views/ClientView';
 import { NameDialog, RemoveDialog, SettingsDialog } from '@/views/Dialogs';
 import { Setup } from '@/views/Setup';
 import { forgetClient, refreshSummaries } from '@/lib/mailboxes';
+import { forgetTenant, refreshTenantSummaries } from '@/lib/tenant';
 
 type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'settings' } | null;
 
@@ -19,6 +20,7 @@ export function App() {
   useThemeAttr(state.theme);
   useEffect(() => {
     void refreshSummaries();
+    void refreshTenantSummaries();
   }, []);
 
   useEffect(() => {
@@ -109,7 +111,7 @@ export function App() {
           client={dialogClient}
           onClose={() => setDialog(null)}
           onConfirm={async () => {
-            if (await state.remove(dialogClient.id)) (forgetClient(dialogClient.id), open(null));
+            if (await state.remove(dialogClient.id)) (forgetClient(dialogClient.id), forgetTenant(dialogClient.id), open(null));
             setDialog(null);
           }}
         />

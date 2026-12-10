@@ -5,7 +5,10 @@ import { api } from '@/lib/api';
 import type { AppState, Busy } from '@/lib/store';
 import { bytes, dateTime, relative } from '@/lib/format';
 import { loadReport, useMailboxes } from '@/lib/mailboxes';
+import { refreshTenantSummaries, useTenant } from '@/lib/tenant';
 import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
+import { Licenses } from './Licenses';
+import { Tenant } from './Tenant';
 import { CopyButton, Menu, Monogram, StatusBadge } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 
@@ -97,8 +100,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove }: Pr
       <div key={tab} style={{ animation: 'fade .3s var(--ease) both' }}>
         {tab === 'panoramica' && <Summary client={client} busy={busy} state={state} onTab={onTab} />}
         {tab === 'caselle' && <Mailboxes client={client} />}
-        {tab === 'licenze' && <Upcoming {...UPCOMING.licenze} />}
-        {tab === 'tenant' && <Upcoming {...UPCOMING.tenant} />}
+        {tab === 'licenze' && <Licenses client={client} />}
+        {tab === 'tenant' && <Tenant client={client} />}
         {tab === 'portali' && <Portals client={client} />}
       </div>
     </div>
@@ -123,14 +126,26 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
   useEffect(() => {
     if (report === undefined && client.status !== 'nuovo') void loadReport(client.id);
   }, [client.id, client.status, report]);
+  const tenant = useTenant().summaries[client.id];
+  const reportAt = report?.takenAt;
+  useEffect(() => {
+    // il riepilogo delle licenze dipende anche dalle caselle (le condivise): si rilegge quando cambiano
+    if (client.status !== 'nuovo') void refreshTenantSummaries();
+  }, [client.id, client.status, reportAt]);
   if (client.status === 'nuovo') return <ConnectGuide client={client} busy={busy} state={state} />;
   const s = report?.summary;
   const attention = s ? s.crit + s.warn : 0;
+  const wasted = tenant?.wastedLicenses ?? 0;
   const stats: [string, string | null, string, string?][] = [
     ['Caselle', s ? String(s.total) : null, s ? `${s.users} utente · ${s.shared} condivise` : 'utente e condivise'],
     ['Spazio usato', s ? bytes(s.usedBytes) : null, 'caselle principali'],
     ['Archivi', s ? String(s.archives) : null, s?.archives ? `${bytes(s.archiveBytes)} archiviati` : 'attivi'],
-    ['Licenze libere', null, 'con la sezione Licenze'],
+    [
+      'Licenze libere',
+      tenant ? String(tenant.availableLicenses) : null,
+      !tenant ? 'licenze mai lette' : wasted > 0 ? `${wasted} ${wasted === 1 ? 'assegnata' : 'assegnate'} a utenti inattivi` : 'pagate e non assegnate',
+      wasted > 0 ? 'warn' : undefined,
+    ],
     ['Da guardare', s ? String(attention) : null, s ? `${s.crit} critiche · ${s.warn} attenzione` : 'critici e avvisi', s?.crit ? 'crit' : attention ? 'warn' : undefined],
   ];
 
@@ -203,6 +218,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
 function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => void }) {
   const { reports } = useMailboxes();
   const report = reports[client.id];
+  const tenant = useTenant().summaries[client.id];
   const flagged = report ? report.rows.filter((r) => r.status === 'crit' || r.status === 'warn').sort((a, b) => (a.status === b.status ? 0 : a.status === 'crit' ? -1 : 1)) : [];
 
   return (
@@ -250,6 +266,15 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
             {flagged.length > 6 ? `Tutte le ${flagged.length} da guardare` : 'Tutte le caselle'} <ArrowRight size={13} />
           </button>
         </div>
+      )}
+      {tenant && (
+        <button className="tenant-line" onClick={() => onTab('tenant')}>
+          <SevIcon sev={tenant.crit ? 'crit' : tenant.warn ? 'warn' : 'ok'} />
+          <span>
+            Tenant: <b>{tenant.crit === 1 ? '1 critico' : `${tenant.crit} critici`}</b> · {tenant.warn} da attenzionare
+          </span>
+          <ArrowRight size={13} />
+        </button>
       )}
     </section>
   );
@@ -311,64 +336,6 @@ function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; st
           Il cliente può revocare l’accesso quando vuole da Entra → Applicazioni aziendali.
         </p>
       </aside>
-    </div>
-  );
-}
-
-// ───────────── In arrivo ─────────────
-const UPCOMING = {
-  licenze: {
-    phase: 'Fase 4',
-    lead: (
-      <>
-        Licenze: cosa paghi, cosa <em>usi</em>.
-      </>
-    ),
-    text: 'Abbonamenti con il nome leggibile, posti liberi e licenze che stanno lavorando per nessuno.',
-    items: [
-      ['Abbonamenti', 'totali, assegnate, libere, rinnovo'],
-      ['Utenti disattivati', 'con licenza ancora assegnata'],
-      ['Utenti inattivi', 'nessun accesso da 90 giorni'],
-      ['Condivise', 'che richiedono una licenza e non ce l’hanno'],
-    ],
-  },
-  tenant: {
-    phase: 'Fase 4',
-    lead: (
-      <>
-        Il tenant, controllato <em>riga per riga</em>.
-      </>
-    ),
-    text: 'Le impostazioni che contano per sicurezza e posta, con un verdetto per ognuna.',
-    items: [
-      ['Identità', 'Security Defaults o accesso condizionale, admin globali, MFA'],
-      ['DNS della posta', 'MX, SPF, DKIM, DMARC per ogni dominio'],
-      ['Posta', 'SMTP AUTH, inoltro automatico esterno, audit log'],
-      ['Secure Score', 'valore attuale e variazione'],
-      ['Report', 'se i nomi nei report Microsoft sono anonimizzati'],
-    ],
-  },
-} as const;
-
-function Upcoming({ phase, lead, text, items }: { phase: string; lead: React.ReactNode; text: string; items: readonly (readonly [string, string])[] }) {
-  return (
-    <div className="upcoming">
-      <div>
-        <span className="badge">
-          <Info size={12} /> In arrivo · {phase}
-        </span>
-        <h2 className="upcoming__lead">{lead}</h2>
-        <p>{text}</p>
-      </div>
-      <ul className="feature-list">
-        {items.map(([b, s], i) => (
-          <li key={b} style={{ '--i': i } as React.CSSProperties}>
-            <span className="n">{String(i + 1).padStart(2, '0')}</span>
-            <b>{b}</b>
-            <span>{s}</span>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

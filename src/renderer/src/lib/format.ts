@@ -64,3 +64,9 @@ export function duration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
 }
+
+/** «1.234,50 €» */
+export function euro(n: number | null | undefined, empty = '—'): string {
+  if (n == null) return empty;
+  return n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+}

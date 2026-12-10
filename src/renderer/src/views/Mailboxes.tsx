@@ -358,12 +358,13 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
   );
 }
 
-function Stat({ i, label, value, note, tone }: { i: number; label: string; value: string; note: string; tone?: 'crit' | 'warn' }) {
+/** Indicatore del riepilogo; condiviso con Licenze e Tenant. */
+export function Stat({ i, label, value, note, tone, empty }: { i: number; label: string; value: string; note?: React.ReactNode; tone?: 'crit' | 'warn' | 'ok'; empty?: boolean }) {
   return (
     <div className={`stat${tone ? ` stat--${tone}` : ''}`} style={{ '--i': i } as React.CSSProperties}>
       <div className="eyebrow">{label}</div>
-      <div className="stat__value">{value}</div>
-      <div className="stat__note">{note}</div>
+      <div className={`stat__value${empty ? ' stat__value--empty' : ''}`}>{value}</div>
+      {note != null && <div className="stat__note">{note}</div>}
     </div>
   );
 }
