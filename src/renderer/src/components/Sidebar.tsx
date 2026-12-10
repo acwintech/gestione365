@@ -44,11 +44,11 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
   return (
     <aside className="sidebar">
       <div className="sidebar__top drag">
-        <button className="btn btn--ghost btn--sm btn--icon no-drag" onClick={() => onTheme(THEME_NEXT[theme])} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}>
-          <ThemeIcon size={15} />
+        <button className="btn btn--ghost btn--icon no-drag" onClick={() => onTheme(THEME_NEXT[theme])} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}>
+          <ThemeIcon size={17} />
         </button>
-        <button className="btn btn--ghost btn--sm btn--icon no-drag" onClick={onSettings} title="Impostazioni" aria-label="Impostazioni">
-          <Settings size={15} />
+        <button className="btn btn--ghost btn--icon no-drag" onClick={onSettings} title="Impostazioni" aria-label="Impostazioni">
+          <Settings size={17} />
         </button>
       </div>
 

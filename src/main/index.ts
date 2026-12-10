@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,34 @@ import { registerIpc } from './ipc';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 app.setName('Gestione 365');
+
+/* Chiusura: il pulsante rosso e ⌘Q chiedono conferma e poi chiudono davvero l'app
+   (niente app che resta nel Dock senza finestre). Le finestre dei portali si chiudono senza chiedere. */
+let quitting = false;
+let mainWindow: BrowserWindow | undefined;
+let asking = false;
+
+async function confirmQuit(parent?: BrowserWindow): Promise<void> {
+  if (quitting || asking) return;
+  asking = true;
+  const opts: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['Chiudi', 'Annulla'],
+    defaultId: 0,
+    cancelId: 1,
+    message: 'Chiudere Gestione 365?',
+    detail: "I clienti restano collegati: alla prossima apertura non serve rifare l'accesso. Si chiudono anche le finestre dei portali.",
+  };
+  try {
+    const { response } = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+    if (response === 0) {
+      quitting = true;
+      app.quit();
+    }
+  } finally {
+    asking = false;
+  }
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -28,7 +56,16 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  mainWindow = win;
   win.once('ready-to-show', () => win.show());
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = undefined;
+  });
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    void confirmQuit(win);
+  });
 
   // Nessuna navigazione fuori dall'app: i link esterni vanno nel browser di sistema.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -64,6 +101,15 @@ app.whenReady().then(() => {
   });
 });
 
+// ⌘Q o «Esci» dal menu dell'app: stessa conferma.
+app.on('before-quit', (e) => {
+  if (quitting) return;
+  e.preventDefault();
+  void confirmQuit(mainWindow);
+});
+
+// Su Mac l'app resterebbe aperta senza finestre: qui invece si chiude sempre.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  quitting = true;
+  app.quit();
 });

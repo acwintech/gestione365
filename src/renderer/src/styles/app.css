@@ -626,6 +626,13 @@ button {
 .btn--sm.btn--icon {
   width: 28px;
 }
+/* i pulsanti-icona non hanno margine interno (anche se --sm) e l'icona non si restringe mai */
+.btn.btn--icon {
+  padding: 0;
+}
+.btn svg {
+  flex-shrink: 0;
+}
 .spin {
   animation: spin 0.9s linear infinite;
 }
