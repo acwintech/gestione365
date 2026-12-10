@@ -167,7 +167,7 @@ export async function listUsers(token: string, signal?: AbortSignal): Promise<Di
     created: u.createdDateTime,
     synced: u.onPremisesSyncEnabled === true,
     licenses: u.assignedLicenses ?? [],
-    licenseErrors: (u.licenseAssignmentStates ?? []).filter((s) => s.state === 'Error' || s.state === 'ActiveWithError').map((s) => ({ skuId: s.skuId, error: s.error, byGroup: !!s.assignedByGroup })),
+    licenseErrors: (u.licenseAssignmentStates ?? []).filter((s) => s.state === 'Error' || s.state === 'ActiveWithError').map((s) => ({ skuId: s.skuId, error: s.error, byGroup: !!s.assignedByGroup, active: s.state === 'ActiveWithError' })),
   }));
 }
 

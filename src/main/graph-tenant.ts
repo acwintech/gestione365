@@ -1,6 +1,6 @@
 // Raccolta Graph per Licenze e Tenant. Ogni parte fallisce da sola: finisce in `errors` con il nome
 // del campo, e le regole (src/core/tenant.ts) la mostrano come «non letto» con il motivo.
-import type { RawApp, RawCaPolicy, RawCredential, RawMfaUser, RawStorage, TenantGraphRaw } from '@core/raw';
+import type { RawAdmin, RawApp, RawCaPolicy, RawCredential, RawMfaUser, RawStorage, TenantGraphRaw } from '@core/raw';
 import { GraphError, graphAll, graphBatch, graphCsv, graphGet, listSkus, listUsers, mailboxUsage, namesConcealed } from './graph';
 
 const GLOBAL_ADMIN = '62e90394-69f5-4237-9190-012177145e10'; // roleTemplateId, uguale in ogni tenant
@@ -126,12 +126,41 @@ export async function collectTenantGraph(token: string, signal?: AbortSignal): P
         };
       });
     }),
-    attempt('admins', async () => {
-      type M = { '@odata.type': string; id: string; userPrincipalName: string; displayName: string | null; accountEnabled: boolean | null; onPremisesSyncEnabled: boolean | null };
-      const list = await graphAll<M>(token, `/directoryRoles(roleTemplateId='${GLOBAL_ADMIN}')/members?$select=id,userPrincipalName,displayName,accountEnabled,onPremisesSyncEnabled`, signal);
-      return list
-        .filter((m) => m['@odata.type'] === '#microsoft.graph.user')
-        .map((m) => ({ id: m.id, upn: m.userPrincipalName, name: m.displayName ?? m.userPrincipalName, enabled: m.accountEnabled !== false, synced: m.onPremisesSyncEnabled === true }));
+    attempt('admins', async (): Promise<RawAdmin[]> => {
+      // Il ruolo può essere assegnato anche a un gruppo (assegnabile ai ruoli): i suoi membri sono Global Admin
+      // a tutti gli effetti e vanno contati e controllati come gli altri.
+      type M = { '@odata.type': string; id: string; userPrincipalName?: string; displayName: string | null; accountEnabled?: boolean | null; onPremisesSyncEnabled?: boolean | null; userType?: string | null };
+      const fields = 'id,userPrincipalName,displayName,accountEnabled,onPremisesSyncEnabled,userType';
+      const toAdmin = (m: M, viaGroup?: string): RawAdmin => ({
+        id: m.id,
+        upn: m.userPrincipalName ?? m.id,
+        name: m.displayName ?? m.userPrincipalName ?? m.id,
+        enabled: m.accountEnabled !== false,
+        synced: m.onPremisesSyncEnabled === true,
+        guest: m.userType === 'Guest' || /#EXT#/i.test(m.userPrincipalName ?? ''),
+        ...(viaGroup ? { viaGroup } : {}),
+      });
+      const members = await graphAll<M>(token, `/directoryRoles(roleTemplateId='${GLOBAL_ADMIN}')/members`, signal);
+      const out = new Map<string, RawAdmin>();
+      for (const m of members) if (m['@odata.type'] === '#microsoft.graph.user') out.set(m.id, toAdmin(m));
+      for (const g of members.filter((m) => m['@odata.type'] === '#microsoft.graph.group')) {
+        const users = await graphAll<M>(token, `/groups/${g.id}/transitiveMembers/microsoft.graph.user?$select=${fields}`, signal);
+        for (const u of users) if (!out.has(u.id)) out.set(u.id, toAdmin(u, g.displayName ?? g.id));
+      }
+      // i dettagli degli utenti diretti (userType, accountEnabled) non arrivano dall'elenco dei membri del ruolo
+      const direct = [...out.values()].filter((a) => !a.viaGroup);
+      // facoltativo: se non riesce restano i dati base (l'ospite si riconosce comunque da #EXT# nell'UPN)
+      if (direct.length) {
+        try {
+          const res = await graphBatch<M>(token, direct.map((a) => `/users/${a.id}?$select=${fields}`), signal);
+          res.forEach((r, i) => {
+            if (!(r instanceof GraphError)) out.set(direct[i].id, toAdmin(r));
+          });
+        } catch {
+          /* dati base */
+        }
+      }
+      return [...out.values()];
     }),
     mfaP,
     attempt('secureScores', async () => {

@@ -209,3 +209,50 @@ describe('un cliente = un tenant', () => {
     expect(tenantConflict(nuovo, 'cccccccc-0000-0000-0000-000000000003', 'admin@altro.it', all)).toBeNull();
   });
 });
+
+describe('Global Admin: gruppi, ospiti e MFA non letta', () => {
+  const withAdmins = (admins: NonNullable<TenantSnapshot['graph']['admins']>) => {
+    const s = sample();
+    s.graph.admins = admins;
+    return s;
+  };
+  const base = { enabled: true, synced: false };
+  it('un admin senza dati MFA non conta come registrato: «non verificato»', () => {
+    const s = withAdmins([
+      { id: 'adm', upn: 'admin@x.it', name: 'Admin', ...base },
+      { id: 'nuovo', upn: 'nuovo@x.it', name: 'Nuovo', ...base },
+    ]);
+    expect(check('admin-mfa', s)).toMatchObject({ status: 'warn', value: '1 non verificati', items: ['nuovo@x.it'] });
+  });
+  it('l’ospite non si verifica da qui e non rende il controllo né critico né «tutti registrati»', () => {
+    const s = withAdmins([
+      { id: 'adm', upn: 'admin@x.it', name: 'Admin', ...base },
+      { id: 'msp', upn: 'tecnico_msp.it#EXT#@x.onmicrosoft.com', name: 'Tecnico', ...base },
+    ]);
+    const c = check('admin-mfa', s)!;
+    expect(c.status).toBe('ok');
+    expect(c.detail).toContain('ospite');
+    expect(c.items).toEqual(['tecnico_msp.it#EXT#@x.onmicrosoft.com (ospite)']);
+  });
+  it('i membri di un gruppo con il ruolo si contano e si controllano; senza MFA restano critici', () => {
+    const s = withAdmins([
+      { id: 'adm', upn: 'admin@x.it', name: 'Admin', ...base },
+      { id: 'u1', upn: 'anna@x.it', name: 'Anna', ...base, viaGroup: 'Amministratori IT' },
+    ]);
+    expect(check('global-admins', s)).toMatchObject({ value: '2', items: ['admin@x.it', 'anna@x.it (dal gruppo Amministratori IT)'] });
+    expect(check('admin-mfa', s)).toMatchObject({ status: 'crit', items: ['anna@x.it'] });
+  });
+  it('nessun Global Admin attivo ha il suo messaggio, non «un solo Global Admin»', () => {
+    const c = check('global-admins', withAdmins([{ id: 'adm', upn: 'admin@x.it', name: 'Admin', enabled: false, synced: false }]))!;
+    expect(c).toMatchObject({ status: 'warn', value: '0' });
+    expect(c.detail).toContain('Nessun Global Admin attivo');
+  });
+});
+
+describe('Secure Score basso', () => {
+  it('sotto il 50% è una nota, non «in regola»', () => {
+    const s = sample();
+    s.graph.secureScores = [{ date: '2026-12-09T00:00:00Z', current: 9, max: 56 }];
+    expect(check('secure-score', s)).toMatchObject({ status: 'info', value: '16,1%' });
+  });
+});

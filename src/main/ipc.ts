@@ -153,14 +153,33 @@ export function registerIpc(store: Store, dataDir: string) {
   // viene aperto da settimane e dice subito chi va ricollegato.
   handle('clients:renewAll', async () => {
     if (!store.getSetting('clientId')) return store.listClients().map(toPublic);
-    for (const c of store.listClients()) {
-      if (!c.homeAccountId || c.status === 'nuovo') continue;
+    // Il giro dura secondi e intanto l'utente può ricollegare o rimuovere un cliente: ognuno si rilegge
+    // subito prima del rinnovo e di nuovo prima di scriverne l'esito, che si scrive solo se nel frattempo
+    // il cliente non è cambiato (stesso account, nessun nuovo login).
+    for (const { id } of store.listClients()) {
+      const current = () => store.listClients().find((x) => x.id === id);
+      const c = current();
+      if (!c?.homeAccountId || c.status === 'nuovo') continue;
+      const unchanged = () => {
+        const now = current();
+        return now && now.homeAccountId === c.homeAccountId && now.loggedAt === c.loggedAt ? now : undefined;
+      };
       try {
-        await getAuth().token(c, GRAPH_SCOPES, true);
-        if (c.status !== 'collegato') store.updateClient(c.id, { status: 'collegato', lastError: undefined });
+        let failure: AuthError | undefined;
+        try {
+          await getAuth().token(c, GRAPH_SCOPES, true);
+        } catch (e) {
+          // Solo un rifiuto di Microsoft cambia lo stato: senza rete, o per un errore passeggero, resta com'è.
+          if (!(e instanceof AuthError)) continue;
+          failure = e;
+        }
+        const now = unchanged();
+        if (!now) continue;
+        if (failure) store.updateClient(id, { status: 'da-ricollegare', lastError: failure.message });
+        else if (now.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
       } catch (e) {
-        // Solo un rifiuto di Microsoft cambia lo stato: senza rete, o per un errore passeggero, resta com'è.
-        if (e instanceof AuthError) store.updateClient(c.id, { status: 'da-ricollegare', lastError: e.message });
+        // un cliente che dà errore (rimosso a metà giro) non ferma il rinnovo degli altri
+        console.error('[renewAll]', id, e);
       }
     }
     return store.listClients().map(toPublic);

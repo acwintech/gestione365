@@ -145,17 +145,30 @@ export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = 
   else {
     const synced = admins.filter((a) => a.synced).length;
     const note = synced ? ` ${plural(synced, 'è sincronizzato', 'sono sincronizzati')} da Active Directory: meglio account solo cloud.` : '';
-    const names = admins.map((a) => a.upn);
-    if (admins.length < 2) add('identita', 'global-admins', 'Global Admin', 'warn', String(admins.length), `Un solo Global Admin: se perde l’accesso nessuno può più amministrare il tenant. Ne servono almeno 2.${note}`, names);
+    const names = admins.map((a) => (a.viaGroup ? `${a.upn} (dal gruppo ${a.viaGroup})` : a.upn));
+    if (!admins.length) add('identita', 'global-admins', 'Global Admin', 'warn', '0', 'Nessun Global Admin attivo trovato: controlla l’assegnazione del ruolo dall’interfaccia di Entra.');
+    else if (admins.length < 2) add('identita', 'global-admins', 'Global Admin', 'warn', String(admins.length), `Un solo Global Admin: se perde l’accesso nessuno può più amministrare il tenant. Ne servono almeno 2.${note}`, names);
     else if (admins.length > 4) add('identita', 'global-admins', 'Global Admin', 'warn', String(admins.length), `Troppi: Microsoft ne consiglia da 2 a 4. Agli altri basta un ruolo più limitato.${note}`, names);
     else add('identita', 'global-admins', 'Global Admin', synced ? 'info' : 'ok', String(admins.length), note.trim() || null, names);
   }
 
   if (!admins || !mfaById) unread('identita', 'admin-mfa', 'MFA dei Global Admin', !mfaById ? why('mfa') : why('admins'));
   else {
-    const without = admins.filter((a) => mfaById.get(a.id)?.registered === false).map((a) => a.upn);
-    if (without.length) add('identita', 'admin-mfa', 'MFA dei Global Admin', 'crit', `${without.length} senza MFA`, 'Un Global Admin senza secondo fattore è il modo più rapido per perdere un tenant.', without);
-    else add('identita', 'admin-mfa', 'MFA dei Global Admin', 'ok', 'tutti registrati');
+    // Ospiti: la MFA è nel loro tenant di origine, da qui non si vede. Membri senza dato: non verificati,
+    // mai «registrati» per assenza di prove.
+    const isGuest = (a: (typeof admins)[number]) => a.guest ?? /#EXT#/i.test(a.upn);
+    const guests = admins.filter(isGuest).map((a) => a.upn);
+    const members = admins.filter((a) => !isGuest(a));
+    const without = members.filter((a) => mfaById.get(a.id)?.registered === false).map((a) => a.upn);
+    const unknown = members.filter((a) => !mfaById.has(a.id)).map((a) => a.upn);
+    const guestNote = guests.length ? ` ${plural(guests.length, 'ospite ha', 'ospiti hanno')} la MFA nel tenant di origine: da qui non si verifica.` : '';
+    if (without.length)
+      add('identita', 'admin-mfa', 'MFA dei Global Admin', 'crit', `${without.length} senza MFA`, `Un Global Admin senza secondo fattore è il modo più rapido per perdere un tenant.${unknown.length ? ` Altri ${unknown.length} non verificati.` : ''}${guestNote}`, [...without, ...unknown.map((u) => `${u} (non verificato)`)]);
+    else if (unknown.length)
+      add('identita', 'admin-mfa', 'MFA dei Global Admin', 'warn', `${unknown.length} non verificati`, `La MFA di questi Global Admin non è stata letta: va controllata a mano dall’interfaccia di Entra.${guestNote}`, unknown);
+    else if (!members.length)
+      add('identita', 'admin-mfa', 'MFA dei Global Admin', 'info', 'solo ospiti', guestNote.trim() || null, guests);
+    else add('identita', 'admin-mfa', 'MFA dei Global Admin', 'ok', members.length === 1 ? 'registrata' : 'tutti registrati', guestNote.trim() || null, guests.length ? guests.map((u) => `${u} (ospite)`) : []);
   }
 
   if (!mfaById) unread('identita', 'users-mfa', 'MFA degli utenti', why('mfa'));
@@ -187,7 +200,9 @@ export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = 
     const delta = days > 0 ? Math.round((p - pct1(oldest.current, oldest.max)) * 10) / 10 : null;
     secureScore = { current: latest.current, max: latest.max, pct: p, delta, deltaDays: days > 0 ? days : null, history: g.secureScores.map((s) => ({ date: s.date, pct: pct1(s.current, s.max) })).reverse() };
     const trend = delta == null || delta === 0 ? 'stabile' : `${delta > 0 ? '+' : ''}${delta.toLocaleString('it-IT')} punti in ${days} giorni`;
-    add('identita', 'secure-score', 'Secure Score', delta != null && delta <= -5 ? 'warn' : 'ok', `${p.toLocaleString('it-IT')}%`, `${Math.round(latest.current)} punti su ${Math.round(latest.max)} · ${trend}`);
+    // sotto il 50% non è «in regola»: resta una nota (non conta nel verdetto) con dove migliorarlo
+    const low = p < 50 ? ' · sotto il 50%: le azioni consigliate sono in Defender › Secure Score' : '';
+    add('identita', 'secure-score', 'Secure Score', delta != null && delta <= -5 ? 'warn' : low ? 'info' : 'ok', `${p.toLocaleString('it-IT')}%`, `${Math.round(latest.current)} punti su ${Math.round(latest.max)} · ${trend}${low}`);
   }
 
   // ───────── Posta ─────────

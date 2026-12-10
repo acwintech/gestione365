@@ -70,7 +70,7 @@ describe('collectTenantGraph', () => {
     ]);
     expect(calls.filter((c) => c.endsWith('/$batch'))).toHaveLength(1);
     expect(g.users![0]).not.toHaveProperty('lastSignIn');
-    expect(g.users![0].licenseErrors).toEqual([{ skuId: 's2', error: 'CountViolation', byGroup: true }]);
+    expect(g.users![0].licenseErrors).toEqual([{ skuId: 's2', error: 'CountViolation', byGroup: true, active: false }]);
     expect(g.users!.map((u) => [u.name, u.enabled, u.guest, u.synced])).toEqual([
       ['Anna', true, false, false],
       ['bruno@x.it', true, false, true],
@@ -98,7 +98,17 @@ describe('collectTenantGraph', () => {
         conditions: { users: { includeUsers: [], includeRoles: ['r1'], excludeUsers: ['a'], excludeGroups: ['b', 'c'] }, applications: { includeApplications: ['All'] }, clientAppTypes: ['all'] },
         grantControls: { builtInControls: [], authenticationStrength: { displayName: 'MFA' } },
       }),
-      '/directoryRoles': list({ '@odata.type': '#microsoft.graph.user', id: 'u1', userPrincipalName: 'anna@x.it', displayName: 'Anna', accountEnabled: true, onPremisesSyncEnabled: null }, { '@odata.type': '#microsoft.graph.servicePrincipal', id: 'sp' }),
+      '/directoryRoles': list(
+        { '@odata.type': '#microsoft.graph.user', id: 'u1', userPrincipalName: 'anna@x.it', displayName: 'Anna', accountEnabled: true, onPremisesSyncEnabled: null },
+        { '@odata.type': '#microsoft.graph.servicePrincipal', id: 'sp' },
+        { '@odata.type': '#microsoft.graph.group', id: 'grp', displayName: 'Amministratori' },
+      ),
+      // i membri del gruppo con il ruolo: uno è già admin diretto, uno è nuovo, uno è un ospite
+      '/groups/grp/transitiveMembers': list(
+        { id: 'u1', userPrincipalName: 'anna@x.it', displayName: 'Anna', accountEnabled: true, onPremisesSyncEnabled: null, userType: 'Member' },
+        { id: 'u2', userPrincipalName: 'bruno@x.it', displayName: null, accountEnabled: true, onPremisesSyncEnabled: true, userType: 'Member' },
+        { id: 'g1', userPrincipalName: 'ospite_y.it#EXT#@x.onmicrosoft.com', displayName: 'Ospite', accountEnabled: true, onPremisesSyncEnabled: null, userType: 'Guest' },
+      ),
       '/reports/authenticationMethods/userRegistrationDetails': list({ id: 'u1', userPrincipalName: 'anna@x.it', isMfaRegistered: true, methodsRegistered: ['mobilePhone'] }),
       '/security/secureScores': list({ createdDateTime: '2026-12-01T00:00:00Z', currentScore: 10, maxScore: 100 }, { createdDateTime: '2026-12-09T00:00:00Z', currentScore: 20, maxScore: 100 }),
       '/oauth2PermissionGrants': list(
@@ -128,7 +138,11 @@ describe('collectTenantGraph', () => {
     ]);
     expect(g.securityDefaults).toBe(false);
     expect(g.caPolicies).toEqual([{ id: 'ca', name: 'MFA admin', state: 'enabled', allUsers: false, includeRoles: ['r1'], exclusions: 3, allApps: true, clientAppTypes: ['all'], controls: [], authStrength: 'MFA' }]);
-    expect(g.admins).toEqual([{ id: 'u1', upn: 'anna@x.it', name: 'Anna', enabled: true, synced: false }]);
+    expect(g.admins).toEqual([
+      { id: 'u1', upn: 'anna@x.it', name: 'Anna', enabled: true, synced: false, guest: false },
+      { id: 'u2', upn: 'bruno@x.it', name: 'bruno@x.it', enabled: true, synced: true, guest: false, viaGroup: 'Amministratori' },
+      { id: 'g1', upn: 'ospite_y.it#EXT#@x.onmicrosoft.com', name: 'Ospite', enabled: true, synced: false, guest: true, viaGroup: 'Amministratori' },
+    ]);
     expect(g.mfa).toEqual([{ id: 'u1', upn: 'anna@x.it', registered: true, methods: ['mobilePhone'] }]);
     expect(g.secureScores!.map((s) => s.current)).toEqual([20, 10]);
     expect(g.oneDrive).toEqual([{ owner: 'anna@x.it', used: 1000, allocated: 5000, lastActivity: '2026-12-09' }]);

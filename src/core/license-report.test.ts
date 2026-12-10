@@ -123,3 +123,18 @@ describe('dati mancanti', () => {
     expect(r.notes).toHaveLength(3);
   });
 });
+
+describe('assegnazioni in errore', () => {
+  it('ActiveWithError: licenza attiva con un servizio in errore è un avviso, non «non assegnata»', () => {
+    const s = sampleTenantSnapshot(NOW);
+    const u = s.graph.users!.find((x) => x.id === 'u5')!;
+    u.licenseErrors = [{ skuId: 'sku-pbi', error: 'MutuallyExclusiveViolation', byGroup: false, active: true }];
+    const r = report(s);
+    expect(codes(user('u5', r))).toContain('license-partial');
+    expect(codes(user('u5', r))).not.toContain('license-error');
+    expect(user('u5', r).issues.find((i) => i.code === 'license-partial')!.sev).toBe('warn');
+  });
+  it('Error (o aggiornamenti vecchi senza lo stato) resta critico', () => {
+    expect(codes(user('u5'))).toContain('license-error');
+  });
+});

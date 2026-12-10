@@ -190,8 +190,13 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     const lastSeen = activity === 'signin' ? (u.lastSignIn ?? null) : (mailboxActivity?.get(u.upn.toLowerCase()) ?? null);
     const days = daysSince(lastSeen);
 
-    for (const e of u.licenseErrors)
-      add('crit', 'license-error', `Licenza non assegnata (${skuById.get(e.skuId)?.name ?? e.skuId}${e.byGroup ? ', da gruppo' : ''}): ${ASSIGNMENT_ERROR[e.error] ?? e.error}`, e.error, e.skuId);
+    for (const e of u.licenseErrors) {
+      const what = `${skuById.get(e.skuId)?.name ?? e.skuId}${e.byGroup ? ', da gruppo' : ''}`;
+      const why = ASSIGNMENT_ERROR[e.error] ?? e.error;
+      // ActiveWithError: la licenza è assegnata e funziona, solo alcuni servizi hanno un problema
+      if (e.active) add('warn', 'license-partial', `Licenza attiva ma con un errore su alcuni servizi (${what}): ${why}`, e.error, e.skuId);
+      else add('crit', 'license-error', `Licenza non assegnata (${what}): ${why}`, e.error, e.skuId);
+    }
 
     // licenza che non lavora per nessuno; se accettata con nota non conta tra le sprecate
     let wasteful = false;

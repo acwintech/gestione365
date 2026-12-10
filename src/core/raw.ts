@@ -106,7 +106,11 @@ export interface DirUser extends GraphUser {
   /** Sincronizzato da Active Directory (onPremisesSyncEnabled). */
   synced: boolean;
   /** Assegnazioni di licenza in errore (licenseAssignmentStates con state=Error). */
-  licenseErrors: { skuId: string; error: string; byGroup: boolean }[];
+  /**
+   * Assegnazioni in errore. `active`: stato ActiveWithError, la licenza è assegnata e funziona ma alcuni
+   * servizi no; assente o false = Error, la licenza non è assegnata (aggiornamenti vecchi: sempre Error).
+   */
+  licenseErrors: { skuId: string; error: string; byGroup: boolean; active?: boolean }[];
   /** Ultimo accesso riuscito (signInActivity). Assente = non letto: serve Entra ID P1. */
   lastSignIn?: string | null;
 }
@@ -162,6 +166,10 @@ export interface RawAdmin {
   name: string;
   enabled: boolean;
   synced: boolean;
+  /** Ospite: la sua MFA è nel tenant di origine e da qui non si legge. Assente negli aggiornamenti vecchi. */
+  guest?: boolean;
+  /** Gruppo da cui ha il ruolo (gruppo assegnabile ai ruoli); assente = assegnato direttamente. */
+  viaGroup?: string;
 }
 
 export interface RawMfaUser {
