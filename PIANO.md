@@ -302,7 +302,8 @@ ruolo dell'admin del cliente.
   (caselle + tenant, quattro PowerShell in parallelo: 13 s), Console in sola lettura. PowerShell impacchettato e
   rifirmato: 7.7.1 con ExchangeOnlineManagement 3.11.1.
 - Report PDF dall'app installata (caselle di Pancrazi, 2 pagine): incorporati Bricolage Grotesque, Hanken Grotesk e
-  IBM Plex Mono 400/500/600, quindi i font arrivano da `Contents/Resources/fonts`. Non ancora provati i portali.
+  IBM Plex Mono 400/500/600, quindi i font arrivano da `Contents/Resources/fonts`. Portali aperti dall'app installata: già autenticati sul
+  cliente (prova di Andrea).
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
