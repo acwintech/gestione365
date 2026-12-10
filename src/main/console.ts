@@ -30,19 +30,28 @@ export interface RunOutput {
 /** Errore del protocollo o della sessione (processo chiuso, connessione fallita). */
 export class ConsoleError extends Error {}
 
+/** Chiusura che nessuno ha chiesto: per inattività, o perché il processo è finito da solo. */
+export type ClosedBy = 'idle' | 'exited';
+
 export class ConsoleSession {
   private child: ChildProcessWithoutNullStreams;
   private buf = '';
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
   private idle: NodeJS.Timeout | undefined;
+  private connected = false;
+  private asked: 'stopped' | 'idle' | undefined;
   readonly ready: Promise<void>;
   busy = false;
   closed = false;
   /** Il token con cui la sessione è collegata: se MSAL ne dà uno nuovo, si ricollega. */
   token: string;
 
-  constructor(paths: PwshPaths, token: string, upn: string, private onClose: () => void) {
+  /**
+   * `onClose`: `by` dice perché la sessione si è chiusa da sola; null se chi l'ha chiesto lo sa già
+   * (chiusura richiesta, connessione fallita, comando in corso che riceve l'errore).
+   */
+  constructor(paths: PwshPaths, token: string, upn: string, private onClose: (by: ClosedBy | null) => void) {
     if (!existsSync(paths.pwsh)) throw new ConsoleError('PowerShell portatile non trovato: esegui npm run fetch-pwsh');
     this.token = token;
     this.child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'console.ps1')], {
@@ -57,6 +66,8 @@ export class ConsoleSession {
     });
     let errTail = '';
     this.child.stderr.setEncoding('utf8').on('data', (d: string) => (errTail = (errTail + d).slice(-2000)));
+    // una scrittura verso un processo già finito (EPIPE) non deve far cadere l'app: la chiusura la riporta «close»
+    this.child.stdin.on('error', () => {});
 
     this.ready = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -71,8 +82,10 @@ export class ConsoleSession {
           if (l.startsWith('@@ready ')) {
             clearTimeout(timer);
             const r = JSON.parse(l.slice(8)) as { ok: boolean; error?: string };
-            if (r.ok) resolve();
-            else reject(new ConsoleError(`Connessione a Exchange non riuscita: ${r.error ?? 'errore sconosciuto'}`));
+            if (r.ok) {
+              this.connected = true;
+              resolve();
+            } else reject(new ConsoleError(`Connessione a Exchange non riuscita: ${r.error ?? 'errore sconosciuto'}`));
           } else if (l.startsWith('@@r ')) {
             let r: Record<string, unknown>;
             try {
@@ -83,6 +96,7 @@ export class ConsoleSession {
             const p = this.pending.get(r.id as number);
             if (p) {
               this.pending.delete(r.id as number);
+              if (!this.pending.size) this.touch();
               p.resolve(r);
             }
           }
@@ -91,12 +105,13 @@ export class ConsoleSession {
       this.child.on('close', (code) => {
         clearTimeout(timer);
         this.closed = true;
+        const by: ClosedBy | null = this.asked === 'idle' ? 'idle' : this.asked || this.pending.size || !this.connected ? null : 'exited';
         const why = new ConsoleError(`Sessione chiusa${code ? ` (codice ${code})` : ''}${errTail.trim() ? `: ${errTail.trim().split('\n').pop()}` : ''}`);
         reject(why);
         for (const p of this.pending.values()) p.reject(why);
         this.pending.clear();
-        if (this.idle) clearTimeout(this.idle);
-        this.onClose();
+        clearTimeout(this.idle);
+        this.onClose(by);
       });
       this.child.on('error', (e) => reject(new ConsoleError(e.message)));
     });
@@ -106,15 +121,16 @@ export class ConsoleSession {
     this.touch();
   }
 
+  /** L'inattività si conta da quando non c'è più nulla in corso: un comando lungo non viene chiuso a metà. */
   private touch() {
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.close(), IDLE_MS);
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close('idle'), IDLE_MS);
   }
 
   private request(op: string, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new ConsoleError('Sessione chiusa'));
     const id = this.nextId++;
-    this.touch();
+    clearTimeout(this.idle);
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.child.stdin.write(JSON.stringify({ id, op, ...fields }) + '\n');
@@ -144,9 +160,10 @@ export class ConsoleSession {
     this.token = token;
   }
 
-  close() {
+  close(asked: 'stopped' | 'idle' = 'stopped') {
     if (this.closed) return;
     this.closed = true;
+    this.asked = asked;
     this.child.kill();
   }
 }

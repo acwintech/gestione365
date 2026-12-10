@@ -10,7 +10,7 @@
 #
 # La sola lettura NON è una barriera di sicurezza (l'utente è l'admin stesso): evita gli errori. Un comando
 # conta come «modifica» se contiene un cmdlet con verbo non di lettura, un comando che non si risolve,
-# un'invocazione dinamica (& $x) o la chiamata di un metodo statico .NET.
+# un'invocazione dinamica (& $x) o la chiamata di un metodo statico .NET. «exit» è sempre rifiutato.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -25,11 +25,11 @@ function __g365Send([string]$Tag, $Obj) {
 
 $__g365ReadVerbs = @{}
 foreach ($v in 'Get', 'Test', 'Search', 'Find', 'Measure', 'Select', 'Where', 'Sort', 'Format', 'Group', 'Compare', 'Resolve', 'ConvertTo', 'ConvertFrom', 'Show', 'Trace', 'Read') { $__g365ReadVerbs[$v] = $true }
-# Comandi di servizio sempre ammessi (non toccano il tenant)
+# Comandi di servizio sempre ammessi: non toccano il tenant (al più scrivono un file su questo computer)
 $__g365ReadNames = @{}
-foreach ($n in 'ForEach-Object', 'Out-String', 'Out-Null', 'Write-Output', 'Write-Host', 'Clear-Host', 'Tee-Object') { $__g365ReadNames[$n] = $true }
+foreach ($n in 'ForEach-Object', 'Out-String', 'Out-Null', 'Out-Host', 'Out-Default', 'Out-File', 'Export-Csv', 'Export-Clixml', 'Write-Output', 'Write-Host', 'Write-Warning', 'Write-Verbose', 'Write-Error', 'Clear-Host', 'Tee-Object', 'New-TimeSpan', 'New-Guid', 'Start-Sleep', 'Join-String', 'Join-Path', 'Split-Path', 'Add-Member') { $__g365ReadNames[$n] = $true }
 # Gestiti dall'app: dalla console romperebbero la sessione
-$__g365Blocked = @{ 'Connect-ExchangeOnline' = $true; 'Disconnect-ExchangeOnline' = $true; 'Exit' = $true }
+$__g365Blocked = @{ 'Connect-ExchangeOnline' = $true; 'Disconnect-ExchangeOnline' = $true }
 
 function __g365Analyze([string]$Text) {
     $tokens = $null; $errors = $null
@@ -52,6 +52,8 @@ function __g365Analyze([string]$Text) {
     foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Static }, $true)) {
         $writes.Add('[' + $m.Expression.TypeName.Name + ']::' + $m.Member)
     }
+    # exit è un'istruzione, non un comando: chiuderebbe il processo e con lui la sessione
+    if ($ast.Find({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { $blocked.Add('exit') }
     return [ordered]@{ ok = $true; error = $null; commands = @($commands | Select-Object -Unique); writes = @($writes | Select-Object -Unique); blocked = @($blocked | Select-Object -Unique) }
 }
 
@@ -108,7 +110,9 @@ function __g365Run([string]$__g365Input, [int]$__g365Width = 160) {
     try {
         $ErrorActionPreference = 'Continue'
         $__g365Sb = [scriptblock]::Create($__g365Input)
-        $__g365Items = @(. $__g365Sb *>&1)
+        # break e continue fuori da un ciclo risalgono fino al primo ciclo di chi chiama (lo switch delle
+        # richieste, che resterebbe senza risultato): questo ciclo di un solo giro li ferma qui
+        $__g365Items = @(do { . $__g365Sb *>&1 } while ($false))
         $__g365Objs = [System.Collections.Generic.List[object]]::new()
         $__g365Host = [System.Collections.Generic.List[string]]::new()
         foreach ($i in $__g365Items) {
@@ -179,6 +183,8 @@ while ($true) {
     if ($null -eq $__g365Line) { break }
     if ([string]::IsNullOrWhiteSpace($__g365Line)) { continue }
     $__g365Req = $null
+    # mai il risultato della richiesta precedente: se un comando salta l'assegnazione, la risposta è un errore
+    $__g365Res = $null
     try {
         $__g365Req = $__g365Line | ConvertFrom-Json
         switch ($__g365Req.op) {
@@ -199,6 +205,7 @@ while ($true) {
     } catch {
         $__g365Res = [ordered]@{ ok = $false; error = $_.Exception.Message }
     }
+    if ($null -eq $__g365Res) { $__g365Res = [ordered]@{ ok = $false; error = 'Il comando non ha restituito un risultato' } }
     $__g365Res['id'] = if ($__g365Req) { $__g365Req.id } else { $null }
     __g365Send 'r' $__g365Res
 }

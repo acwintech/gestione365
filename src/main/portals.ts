@@ -36,26 +36,29 @@ export function isPortalUrl(url: string): boolean {
   }
 }
 
-/** Apre una pagina precisa di un portale nella partizione del cliente; riusa la finestra di quel portale. */
-export function openPortalUrl(client: ClientRecord, url: string) {
-  if (!isPortalUrl(url)) throw new Error('Indirizzo non ammesso: solo i portali di amministrazione Microsoft');
-  const host = new URL(url).hostname.toLowerCase();
-  const id = `${client.id}:url:${host}`;
+/**
+ * Finestra di un portale nella partizione del cliente: stessi cookie del login, quindi già autenticata.
+ * Una per `id`: se c'è già torna in primo piano, e con `navigate` va all'indirizzo chiesto.
+ */
+function show(client: ClientRecord, id: string, name: string, url: string, navigate: boolean) {
   const existing = open.get(id);
   if (existing && !existing.isDestroyed()) {
-    void existing.loadURL(url);
+    if (navigate) void existing.loadURL(url);
     existing.focus();
     return;
   }
+
   const ses = session.fromPartition(client.partition);
   const win = new BrowserWindow({
     width: 1360,
     height: 900,
-    title: `${client.name} — ${host}`,
+    title: `${client.name} — ${name}`,
     autoHideMenuBar: true,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true },
   });
+  // Il titolo resta quello del cliente: con più clienti aperti si distinguono le finestre.
   win.on('page-title-updated', (e) => e.preventDefault());
+  // Popup dei portali (es. "apri in nuova scheda") nella stessa partizione; mailto & co. fuori.
   win.webContents.setWindowOpenHandler(({ url: next }) => {
     if (/^https:\/\//.test(next)) {
       return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { session: ses, sandbox: true } } };
@@ -68,37 +71,16 @@ export function openPortalUrl(client: ClientRecord, url: string) {
   void win.loadURL(url);
 }
 
-/** Apre il portale nella partizione del cliente: stessi cookie del login, quindi già autenticato. */
+/** Apre una pagina precisa di un portale; riusa la finestra di quel portale. */
+export function openPortalUrl(client: ClientRecord, url: string) {
+  if (!isPortalUrl(url)) throw new Error('Indirizzo non ammesso: solo i portali di amministrazione Microsoft');
+  const host = new URL(url).hostname.toLowerCase();
+  show(client, `${client.id}:url:${host}`, host, url, true);
+}
+
+/** Apre la pagina iniziale di un portale. */
 export function openPortal(client: ClientRecord, key: PortalKey) {
   const portal = portalsFor(client).find((p) => p.key === key);
   if (!portal?.url) throw new Error('Portale non disponibile per questo cliente');
-
-  const id = `${client.id}:${key}`;
-  const existing = open.get(id);
-  if (existing && !existing.isDestroyed()) {
-    existing.focus();
-    return;
-  }
-
-  const ses = session.fromPartition(client.partition);
-  const win = new BrowserWindow({
-    width: 1360,
-    height: 900,
-    title: `${client.name} — ${portal.name}`,
-    autoHideMenuBar: true,
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true },
-  });
-  // Il titolo resta quello del cliente: con più clienti aperti si distinguono le finestre.
-  win.on('page-title-updated', (e) => e.preventDefault());
-  // Popup dei portali (es. "apri in nuova scheda") nella stessa partizione; mailto & co. fuori.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//.test(url)) {
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { session: ses, sandbox: true } } };
-    }
-    void shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  win.on('closed', () => open.delete(id));
-  open.set(id, win);
-  void win.loadURL(portal.url);
+  show(client, `${client.id}:${key}`, portal.name, portal.url, false);
 }

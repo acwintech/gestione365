@@ -47,6 +47,8 @@ export interface ActionDef {
  */
 export const psq = (s: string) => `'${String(s).replace(/['‘’‚‛]/g, (c) => c + c)}'`;
 const bool = (v: string | undefined) => (v === 'true' ? '$true' : '$false');
+/** Il messaggio di assenza è HTML: gli a capo vanno scritti come <br>, e < > & non devono diventare tag. */
+const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
 
 const mailbox = (label = 'Casella'): ActionParam => ({ key: 'mailbox', label, kind: 'mailbox', required: true, placeholder: 'nome@dominio.it' });
 const user = (label = 'Utente'): ActionParam => ({ key: 'user', label, kind: 'recipient', required: true, placeholder: 'nome@dominio.it' });
@@ -81,6 +83,7 @@ export const ACTIONS: ActionDef[] = [
     description: 'Decide dopo quanto la posta va in archivio (o viene eliminata). La nuova policy vale dal prossimo passaggio dell’archiviazione.',
     params: [mailbox(), { key: 'policy', label: 'Policy', kind: 'policy', required: true }],
     writes: true,
+    warning: 'Se la policy ha tag che eliminano (DeleteAndAllowRecovery, PermanentlyDelete), al prossimo passaggio la posta più vecchia del limite viene eliminata. Controlla prima i tag con «Policy di conservazione e tag».',
     refresh: 'mailboxes',
     build: (p) => `Set-Mailbox -Identity ${psq(p.mailbox)} -RetentionPolicy ${psq(p.policy)}`,
   },
@@ -101,6 +104,7 @@ export const ACTIONS: ActionDef[] = [
     description: 'Toglie il blocco dell’archiviazione (ElcProcessingDisabled) messo sulla singola casella.',
     params: [mailbox()],
     writes: true,
+    warning: 'Al prossimo passaggio la policy si applica a tutto l’arretrato in una volta: la posta oltre i limiti va in archivio o viene eliminata. Se il blocco era voluto (causa legale, casella da conservare), lascialo.',
     refresh: 'mailboxes',
     build: (p) => `Set-Mailbox -Identity ${psq(p.mailbox)} -ElcProcessingDisabled $false`,
   },
@@ -111,6 +115,7 @@ export const ACTIONS: ActionDef[] = [
     description: 'Con la sospensione attiva (RetentionHoldEnabled) le policy di conservazione non spostano né eliminano nulla.',
     params: [mailbox()],
     writes: true,
+    warning: 'La sospensione di solito è messa apposta (assenza lunga, contenzioso). Tolta, al prossimo passaggio la policy sposta o elimina tutta la posta che nel frattempo ha superato i limiti.',
     refresh: 'mailboxes',
     build: (p) => `Set-Mailbox -Identity ${psq(p.mailbox)} -RetentionHoldEnabled $false`,
   },
@@ -164,8 +169,10 @@ export const ACTIONS: ActionDef[] = [
     description: 'Il messaggio di assenza, uguale per mittenti interni ed esterni.',
     params: [mailbox(), { key: 'message', label: 'Messaggio', kind: 'longtext', required: true, placeholder: 'Sono assente fino al…' }],
     writes: true,
-    build: (p) =>
-      `Set-MailboxAutoReplyConfiguration -Identity ${psq(p.mailbox)} -AutoReplyState Enabled -InternalMessage ${psq(p.message)} -ExternalMessage ${psq(p.message)} -ExternalAudience All`,
+    build: (p) => {
+      const message = psq(html(p.message));
+      return `Set-MailboxAutoReplyConfiguration -Identity ${psq(p.mailbox)} -AutoReplyState Enabled -InternalMessage ${message} -ExternalMessage ${message} -ExternalAudience All`;
+    },
   },
   {
     id: 'auto-reply-off',
@@ -246,11 +253,13 @@ export const ACTIONS: ActionDef[] = [
       },
     ],
     writes: true,
+    // variabili col prefisso g365: quelle dell'utente restano tra un comando e l'altro, e $id o $cal potrebbero essere sue
     build: (p) =>
       [
-        `$cal = (Get-EXOMailboxFolderStatistics -Identity ${psq(p.mailbox)} -FolderScope Calendar | Where-Object FolderType -eq 'Calendar' | Select-Object -First 1).FolderPath -replace '/', '\\'`,
-        `$id = ${psq(p.mailbox)} + ':' + $cal`,
-        `if (Get-MailboxFolderPermission -Identity $id -User ${psq(p.user)} -ErrorAction SilentlyContinue) { Set-MailboxFolderPermission -Identity $id -User ${psq(p.user)} -AccessRights ${p.rights} } else { Add-MailboxFolderPermission -Identity $id -User ${psq(p.user)} -AccessRights ${p.rights} }`,
+        `$g365Cal = (Get-EXOMailboxFolderStatistics -Identity ${psq(p.mailbox)} -FolderScope Calendar | Where-Object FolderType -eq 'Calendar' | Select-Object -First 1).FolderPath`,
+        `if (-not $g365Cal) { throw 'Calendario non trovato in questa casella' }`,
+        `$g365CalId = ${psq(p.mailbox)} + ':' + ($g365Cal -replace '/', '\\')`,
+        `if (Get-MailboxFolderPermission -Identity $g365CalId -User ${psq(p.user)} -ErrorAction SilentlyContinue) { Set-MailboxFolderPermission -Identity $g365CalId -User ${psq(p.user)} -AccessRights ${p.rights} } else { Add-MailboxFolderPermission -Identity $g365CalId -User ${psq(p.user)} -AccessRights ${p.rights} }`,
       ].join('\n'),
   },
 
@@ -370,6 +379,11 @@ export const ACTIONS: ActionDef[] = [
 ];
 
 export const actionById = (id: string) => ACTIONS.find((a) => a.id === id);
+
+/** Il comando dell'azione con i parametri ripuliti dagli spazi attorno (un indirizzo incollato con uno spazio non si risolve). */
+export function buildCommand(a: ActionDef, p: Record<string, string>): string {
+  return a.build(Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.trim()])));
+}
 
 /** I parametri obbligatori mancanti, per nome; vuoto = si può costruire il comando. */
 export function missingParams(a: ActionDef, p: Record<string, string>): string[] {

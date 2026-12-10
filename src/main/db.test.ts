@@ -110,3 +110,18 @@ describe('accettazioni e soglie', () => {
     expect(store.setThresholds(c.id, null).thresholds).toBeUndefined();
   });
 });
+
+describe('registro della console', () => {
+  it('un comando resta nel registro come interrotto finché non arriva l’esito', () => {
+    const c = store.addClient('Uno');
+    const entry = { at: '2026-12-10T10:00:00.000Z', mode: 'edit' as const, command: 'Set-Mailbox a -Type Shared', ok: false, summary: 'Interrotto', action: 'convert-shared', writes: ['Set-Mailbox'] };
+    const id = store.logCommand(c.id, entry);
+    expect(store.consoleLog(c.id)).toEqual([entry]);
+    store.logCommand(c.id, { ...entry, at: '2026-12-10T10:01:00.000Z', mode: 'read', command: 'Get-Mailbox', action: null, writes: [] });
+    store.finishCommand(id, true, 'Fatto');
+    expect(store.consoleLog(c.id).map((r) => [r.command, r.ok, r.summary, r.writes])).toEqual([
+      ['Get-Mailbox', false, 'Interrotto', []],
+      ['Set-Mailbox a -Type Shared', true, 'Fatto', ['Set-Mailbox']],
+    ]);
+  });
+});

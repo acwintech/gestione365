@@ -111,6 +111,13 @@ export interface ConsoleLogEntry {
   summary: string;
   /** Azione guidata da cui viene il comando, se c'è. */
   action: string | null;
+  /** I cmdlet che modificavano; vuoto = solo lettura. null = registrato prima che il registro li tenesse. */
+  writes: string[] | null;
+}
+/** La sessione di un cliente si è chiusa da sola: per inattività, o perché PowerShell è finito. */
+export interface ConsoleClosed {
+  clientId: string;
+  by: 'idle' | 'exited';
 }
 
 export interface Api {
@@ -190,5 +197,6 @@ export interface Api {
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;
     onTenantProgress(cb: (p: TenantProgress) => void): () => void;
+    onConsoleClosed(cb: (p: ConsoleClosed) => void): () => void;
   };
 }

@@ -45,7 +45,8 @@ const act = (id: string, params: Record<string, string> = {}): Fix => ({ action:
 /** Segnalazione di una casella (codici di core/mailboxes.ts). */
 export function fixForMailboxIssue(code: string, m: FixMailbox): Fix | null {
   const mailbox = m.address;
-  const userPage = (label: string): Fix | null => (isGuid(m.id) ? { portal: { url: PORTAL.userLicenses(m.id), label } } : { portal: { url: PORTAL.licenses, label } });
+  // senza l'id di Entra non c'è la pagina dell'utente: si apre l'elenco delle licenze
+  const userLicenses: Fix = { portal: { url: isGuid(m.id) ? PORTAL.userLicenses(m.id) : PORTAL.licenses, label: 'Licenze dell’utente' } };
   switch (code) {
     case 'no-archive':
     case 'no-archive-full':
@@ -77,10 +78,9 @@ export function fixForMailboxIssue(code: string, m: FixMailbox): Fix | null {
       return isGuid(m.id) ? { portal: { url: PORTAL.entraUser(m.id), label: 'Blocca l’accesso in Entra' } } : null;
     case 'shared-license':
     case 'user-no-license':
-      return userPage('Licenze dell’utente');
     case 'disabled-licensed':
     case 'inactive':
-      return userPage('Licenze dell’utente');
+      return userLicenses;
     default:
       return null;
   }

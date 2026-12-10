@@ -78,6 +78,8 @@ const MIGRATIONS: string[] = [
      action    TEXT
    );
    CREATE INDEX console_log_client ON console_log (client_id, at DESC);`,
+  // v6 — quali comandi del registro modificavano (JSON dei cmdlet); NULL = registrato prima, non si sa
+  `ALTER TABLE console_log ADD COLUMN writes TEXT;`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -309,24 +311,31 @@ export class Store {
     this.db.prepare('DELETE FROM accepted_issues WHERE client_id = ? AND key = ?').run(clientId, key);
   }
 
-  /** Registra un comando eseguito dalla console. */
-  logCommand(clientId: string, e: ConsoleLogEntry) {
-    this.db
-      .prepare('INSERT INTO console_log (client_id, at, mode, command, ok, summary, action) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(clientId, e.at, e.mode, e.command, e.ok ? 1 : 0, e.summary, e.action);
+  /** Registra un comando della console; restituisce l'id della riga, per scriverne poi l'esito. */
+  logCommand(clientId: string, e: ConsoleLogEntry): number {
+    const r = this.db
+      .prepare('INSERT INTO console_log (client_id, at, mode, command, ok, summary, action, writes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(clientId, e.at, e.mode, e.command, e.ok ? 1 : 0, e.summary, e.action, e.writes ? JSON.stringify(e.writes) : null);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** L'esito di un comando già registrato (che fino a qui risultava interrotto). */
+  finishCommand(logId: number, ok: boolean, summary: string) {
+    this.db.prepare('UPDATE console_log SET ok = ?, summary = ? WHERE id = ?').run(ok ? 1 : 0, summary, logId);
   }
 
   /** Ultimi comandi della console di un cliente, dal più recente. */
   consoleLog(clientId: string, limit = 300): ConsoleLogEntry[] {
-    const rows = this.db.prepare('SELECT at, mode, command, ok, summary, action FROM console_log WHERE client_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(clientId, limit) as unknown as {
+    const rows = this.db.prepare('SELECT at, mode, command, ok, summary, action, writes FROM console_log WHERE client_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(clientId, limit) as unknown as {
       at: string;
       mode: ConsoleLogEntry['mode'];
       command: string;
       ok: number;
       summary: string;
       action: string | null;
+      writes: string | null;
     }[];
-    return rows.map((r) => ({ ...r, ok: r.ok === 1 }));
+    return rows.map((r) => ({ ...r, ok: r.ok === 1, writes: r.writes === null ? null : (JSON.parse(r.writes) as string[]) }));
   }
 
   getSetting(key: string): string | undefined {

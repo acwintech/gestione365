@@ -246,6 +246,8 @@ function createMockApi(): Api {
         tenantListeners.add(cb);
         return () => tenantListeners.delete(cb);
       },
+      // la console finta non si chiude mai da sola
+      onConsoleClosed: () => () => {},
     },
   };
 }
@@ -328,7 +330,7 @@ function mockConsole(): Api['console'] {
           total: people.length,
           props: null,
         };
-      const entry: ConsoleLogEntry = { at: new Date().toISOString(), mode: st(id).mode, command: text, ok: true, summary: table ? `${table.total} oggetti` : (output.split('\n')[0] ?? ''), action: opts?.action ?? null };
+      const entry: ConsoleLogEntry = { at: new Date().toISOString(), mode: st(id).mode, command: text, ok: true, summary: table ? `${table.total} oggetti` : (output.split('\n')[0] ?? ''), action: opts?.action ?? null, writes };
       log.set(id, [entry, ...(log.get(id) ?? [])]);
       return ok({ kind: 'done', ok: true, output, table, errors: [], warnings: /Get-Mailbox/i.test(text) && table && table.total > 1 ? ['Per impostazione predefinita vengono restituiti solo i primi 1000 elementi.'] : [], truncated: false, ms: 380, writes });
     },

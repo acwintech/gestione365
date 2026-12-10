@@ -1,0 +1,84 @@
+// La console vera (pwsh/console.ps1) con il PowerShell portatile e un modulo Exchange finto: l'analisi che
+// decide tra lettura e modifica, e l'esecuzione dei comandi. Senza `npm run fetch-pwsh` i test si saltano.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ConsoleSession } from './console';
+import { pwshPaths } from './exchange';
+
+const paths = pwshPaths(process.cwd());
+const FAKE_EXCHANGE = `
+function Connect-ExchangeOnline { param($AccessToken, $UserPrincipalName, [switch]$ShowBanner) }
+function Get-Mailbox { [pscustomobject]@{ DisplayName = 'Anna Rossi'; PrimarySmtpAddress = 'anna@studio.it' } }
+function Set-Mailbox { param($Identity, $Type) }
+`;
+
+describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
+  let dir: string;
+  let s: ConsoleSession;
+  let closed: Promise<void>;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'g365-console-'));
+    mkdirSync(path.join(dir, 'ExchangeOnlineManagement'));
+    writeFileSync(path.join(dir, 'ExchangeOnlineManagement', 'ExchangeOnlineManagement.psm1'), FAKE_EXCHANGE);
+    // Promise.withResolvers non è nella lib TypeScript del progetto
+    closed = new Promise((done) => {
+      s = new ConsoleSession({ ...paths, modules: dir }, 'token-finto', 'admin@studio.it', () => done());
+    });
+    await s.ready;
+  }, 60_000);
+  afterAll(async () => {
+    s.close();
+    await closed;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['Get-Mailbox', []],
+    // alias risolti, parametri e blocchi di filtro
+    ['Get-Mailbox | ? { $_.DisplayName -like "A*" } | select -First 1 | ft DisplayName', []],
+    // un file su questo computer non è una modifica del tenant
+    ['Get-Mailbox | Export-Csv caselle.csv', []],
+    ['Get-Mailbox | Where-Object { $_.WhenCreated -gt (Get-Date) - (New-TimeSpan -Days 3) }', []],
+    ["Set-Mailbox -Identity 'a@b.it' -Type Shared", ['Set-Mailbox']],
+    // dentro un blocco, anche se la pipeline comincia con una lettura
+    ['Get-Mailbox | ForEach-Object { Remove-Mailbox $_.Alias }', ['Remove-Mailbox']],
+    ["iex 'Remove-Mailbox x'", ['Invoke-Expression']],
+    ['& $comando', ['(comando dinamico)']],
+    ['Comando-Inventato', ['Comando-Inventato']],
+    ["[IO.File]::Delete('x')", ['[IO.File]::Delete']],
+  ])('analisi di «%s»: modifiche %j', async (text, writes) => {
+    expect(await s.analyze(text)).toMatchObject({ ok: true, writes, blocked: [] });
+  });
+
+  it.each([
+    ['exit', 'exit'],
+    ['if ($true) { exit 1 }', 'exit'],
+    ['Get-Mailbox; Disconnect-ExchangeOnline', 'Disconnect-ExchangeOnline'],
+  ])('«%s» è rifiutato: chiuderebbe la sessione', async (text, blocked) => {
+    expect((await s.analyze(text)).blocked).toEqual([blocked]);
+  });
+
+  it('un comando che non si analizza non è valido', async () => {
+    expect(await s.analyze('Get-Mailbox |')).toMatchObject({ ok: false, error: expect.any(String) });
+  });
+
+  it('break e continue restano nel comando: mai il risultato di quello precedente', async () => {
+    expect((await s.run("'primo'")).output).toBe('primo');
+    expect(await s.run('break')).toMatchObject({ ok: true, output: '' });
+    expect((await s.run('1..3 | ForEach-Object { if ($_ -eq 2) { break }; $_ }')).output).toBe('1');
+    expect(await s.run('continue')).toMatchObject({ ok: true, output: '' });
+  });
+
+  it('le variabili restano tra un comando e l’altro', async () => {
+    await s.run('$quanti = 41');
+    expect((await s.run('$quanti + 1')).output).toBe('42');
+  });
+
+  it('gli oggetti arrivano come tabella, gli errori come errori', async () => {
+    expect((await s.run('Get-Mailbox')).table).toMatchObject({ columns: ['DisplayName', 'PrimarySmtpAddress'], rows: [['Anna Rossi', 'anna@studio.it']], total: 1 });
+    expect(await s.run("throw 'non va'")).toMatchObject({ ok: false, errors: ['non va'] });
+  });
+});

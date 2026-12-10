@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -68,6 +68,7 @@ export function registerIpc(store: Store, dataDir: string) {
       await getAuth().forget(c, all.some((x) => x.homeAccountId === r.homeAccountId) ? undefined : r.homeAccountId);
       throw new Error(conflict);
     }
+    closeConsole(c.id); // la sessione aperta è del login di prima (forse di un altro admin)
     let updated = store.updateClient(c.id, {
       homeAccountId: r.homeAccountId,
       tenantId: r.tenantId,
@@ -133,6 +134,7 @@ export function registerIpc(store: Store, dataDir: string) {
     }
     store.removeClient(id);
     reports.delete(id);
+    closeConsole(id);
     return true as const;
   });
   handle('clients:consent', async (id: string) => {
@@ -444,7 +446,7 @@ export function registerIpc(store: Store, dataDir: string) {
     };
   };
 
-  async function openSession(id: string): Promise<ConsoleSession> {
+  async function openSession(id: string, sender: WebContents): Promise<ConsoleSession> {
     const live = sessions.get(id);
     if (live && !live.closed) return live;
     const pending = starting.get(id);
@@ -453,8 +455,10 @@ export function registerIpc(store: Store, dataDir: string) {
       const c = store.getClient(id);
       if (!c.upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
       const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-      const s = new ConsoleSession(paths, token, c.upn, () => {
+      const s = new ConsoleSession(paths, token, c.upn, (by) => {
         if (sessions.get(id) === s) sessions.delete(id);
+        // chiusa da sola: la vista lo dice, perché le variabili della sessione sono perse
+        if (by && !sender.isDestroyed()) sender.send('console:closed', { clientId: id, by } satisfies ConsoleClosed);
       });
       await s.ready;
       sessions.set(id, s);
@@ -468,9 +472,17 @@ export function registerIpc(store: Store, dataDir: string) {
     }
   }
 
+  /** Cliente rimosso o ricollegato: la sessione (anche se si sta ancora aprendo) e la modalità modifica non valgono più. */
+  function closeConsole(id: string) {
+    editUntil.delete(id);
+    sessions.get(id)?.close();
+    sessions.delete(id);
+    void starting.get(id)?.then((s) => s.close(), () => {});
+  }
+
   /** Il token Exchange dura circa un'ora: prima di ogni comando, se MSAL ne ha uno nuovo, la sessione si ricollega. */
-  async function freshSession(id: string): Promise<ConsoleSession> {
-    const s = await openSession(id);
+  async function freshSession(id: string, sender: WebContents): Promise<ConsoleSession> {
+    const s = await openSession(id, sender);
     // prima del rinnovo: un rinnovo finirebbe in coda dietro il comando in corso
     if (s.busy) throw new Error('Un comando è già in esecuzione: aspetta o interrompi');
     const c = store.getClient(id);
@@ -482,8 +494,8 @@ export function registerIpc(store: Store, dataDir: string) {
   const firstLines = (s: string, n = 12) => s.split('\n').filter((l) => l.trim()).slice(0, n).join('\n').slice(0, 2000);
 
   handle('console:status', (id: string) => consoleStatus(id));
-  handle('console:start', async (id: string) => {
-    await openSession(id);
+  handle('console:start', async function (id: string) {
+    await openSession(id, this);
     return consoleStatus(id);
   });
   handle('console:setMode', (id: string, mode: ConsoleMode) => {
@@ -498,16 +510,27 @@ export function registerIpc(store: Store, dataDir: string) {
   });
   handle('console:log', (id: string) => store.consoleLog(id));
 
-  handle('console:run', async (id: string, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }): Promise<ConsoleRunResult> => {
+  handle('console:run', async function (id: string, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }): Promise<ConsoleRunResult> {
     const command = String(text ?? '').trim();
     if (!command) return { kind: 'invalid', error: 'Comando vuoto' };
-    const s = await freshSession(id);
+    const s = await freshSession(id, this);
     const a = await s.analyze(command);
     if (!a.ok) return { kind: 'invalid', error: a.error ?? 'Comando non valido' };
     if (a.blocked.length) return { kind: 'blocked', commands: a.blocked };
     const mode = modeOf(id);
     if (a.writes.length && mode === 'read') return { kind: 'readonly', writes: a.writes };
     if (a.writes.length && !opts?.confirmed) return { kind: 'confirm', writes: a.writes };
+    // Nel registro PRIMA di eseguire, come interrotto: se la sessione cade a metà (interruzione, crash,
+    // chiusura dell'app) la riga resta e dice che l'esito non si conosce. L'esito vero la sostituisce dopo.
+    const logId = store.logCommand(id, {
+      at: new Date().toISOString(),
+      mode,
+      command,
+      ok: false,
+      summary: a.writes.length ? 'Interrotto: esito sconosciuto. La modifica può essere avvenuta, anche in parte: controlla sul tenant.' : 'Interrotto: nessun esito.',
+      action: typeof opts?.action === 'string' ? opts.action.slice(0, 80) : null,
+      writes: a.writes,
+    });
     let r;
     try {
       r = await s.run(command, Math.round(Number(opts?.width) || 160));
@@ -516,20 +539,17 @@ export function registerIpc(store: Store, dataDir: string) {
       throw e;
     }
     if (a.writes.length) editUntil.set(id, Date.now() + EDIT_MS); // la modalità modifica dura dall'ultima modifica
-    store.logCommand(id, {
-      at: new Date().toISOString(),
-      mode,
-      command,
-      ok: r.ok,
-      summary: firstLines(
+    store.finishCommand(
+      logId,
+      r.ok,
+      firstLines(
         r.errors.length
           ? r.errors.join('\n')
           : r.table
             ? [`${r.table.total} ${r.table.total === 1 ? 'oggetto' : 'oggetti'}`, r.table.columns.join(' · '), ...r.table.rows.slice(0, 5).map((x) => x.join(' · '))].join('\n')
             : r.output,
       ),
-      action: typeof opts?.action === 'string' ? opts.action.slice(0, 80) : null,
-    });
+    );
     return { kind: 'done', ...r, writes: a.writes };
   });
 

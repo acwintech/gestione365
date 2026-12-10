@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Api, SyncProgress, TenantProgress } from '@shared/types';
+import type { Api, ConsoleClosed, SyncProgress, TenantProgress } from '@shared/types';
 
 const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
@@ -64,6 +64,11 @@ const api: Api = {
       const fn = (_e: Electron.IpcRendererEvent, p: TenantProgress) => cb(p);
       ipcRenderer.on('tenant:progress', fn);
       return () => ipcRenderer.removeListener('tenant:progress', fn);
+    },
+    onConsoleClosed(cb) {
+      const fn = (_e: Electron.IpcRendererEvent, p: ConsoleClosed) => cb(p);
+      ipcRenderer.on('console:closed', fn);
+      return () => ipcRenderer.removeListener('console:closed', fn);
     },
   },
 };

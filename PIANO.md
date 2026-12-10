@@ -241,15 +241,22 @@ Nessun permesso nuovo: il token Exchange che l'app ha già (`Exchange.Manage`) p
 ruolo dell'admin del cliente.
 - **Console per cliente** (scheda «Console», `pwsh/console.ps1` + `src/main/console.ts`): un processo PowerShell
   resta aperto e collegato a Exchange Online con il token dell'app (passato su stdin); una richiesta JSON per riga.
-  Le variabili restano tra un comando e l'altro. Si chiude dopo 30 minuti di inattività o con «Chiudi sessione»
-  (che interrompe anche un comando in corso). Il token si rinnova da solo prima di ogni comando.
+  Le variabili restano tra un comando e l'altro. Si chiude dopo 30 minuti di inattività (contati da quando non c'è
+  nulla in corso; la scheda lo dice, perché le variabili sono perse) o con «Chiudi sessione» (che interrompe anche
+  un comando in corso). Il token si rinnova da solo prima di ogni comando. Rimuovere o ricollegare il cliente
+  chiude la sua sessione.
 - **Sola lettura di partenza**: il comando viene analizzato con il parser di PowerShell; passano solo i cmdlet di
-  lettura (Get, Test, Search, Format, Where…). Tutto il resto (verbi di modifica, comandi sconosciuti, invocazioni
-  dinamiche, metodi statici .NET) è «modifica»: serve la **modalità modifica** (dura 10 minuti dall'ultima modifica,
-  si spegne cambiando cliente) e una **conferma** con il nome del cliente in evidenza. Non è una barriera di
-  sicurezza (l'admin è l'utente stesso): serve a non sbagliare tenant.
-- **Registro** (tabella `console_log`, migrazione v5): data, modalità, comando, esito, prime righe dell'output,
-  azione guidata di provenienza.
+  lettura (Get, Test, Search, Format, Where…) e quelli che al più scrivono un file sul computer (Export-Csv,
+  Out-File). Tutto il resto (verbi di modifica, comandi sconosciuti, invocazioni dinamiche, metodi statici .NET) è
+  «modifica»: serve la **modalità modifica** (dura 10 minuti dall'ultima modifica, si spegne cambiando cliente) e
+  una **conferma** con il nome del cliente in evidenza (il fuoco parte da «Annulla»). `exit` e
+  `Disconnect-ExchangeOnline` sono rifiutati. Non è una barriera di sicurezza (l'admin è l'utente stesso): serve a
+  non sbagliare tenant.
+- **Registro** (tabella `console_log`, migrazioni v5 e v6): data, modalità, comando, cmdlet che modificano, esito,
+  prime righe dell'output, azione guidata di provenienza. Il comando si registra prima di eseguirlo: se la sessione
+  cade a metà resta come «interrotto».
+- **Test** (`src/main/console.test.ts`): analisi ed esecuzione provate sulla console vera, con il PowerShell
+  portatile e un modulo Exchange finto; senza `npm run fetch-pwsh` si saltano.
 - **Azioni guidate** (`src/core/actions.ts`): 27 moduli in cinque gruppi (archiviazione, caselle, permessi, tenant,
   diagnosi in sola lettura) con anteprima del comando esatto. Le stringhe sono quotate per PowerShell anche contro
   gli apostrofi tipografici.

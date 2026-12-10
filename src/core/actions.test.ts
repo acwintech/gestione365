@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTIONS, actionById, initialParams, missingParams, psq } from './actions';
+import { ACTIONS, actionById, buildCommand, initialParams, missingParams, psq } from './actions';
 import { PORTAL, fixForCheck, fixForLicenseIssue, fixForMailboxIssue } from './fixes';
 
 const READ_VERB = /^(Get|Format|Where|Select|Sort|Measure)-/;
@@ -29,6 +29,11 @@ describe('azioni guidate', () => {
     expect(psq('dell’Orto')).toBe("'dell’’Orto'");
     const cmd = actionById('auto-reply-on')!.build({ mailbox: 'a@b.it', message: "Sono via'; Remove-Mailbox x; '" });
     expect(cmd).toContain("'Sono via''; Remove-Mailbox x; '''");
+  });
+  it('messaggio di assenza in HTML e parametri senza spazi attorno', () => {
+    const cmd = buildCommand(actionById('auto-reply-on')!, { mailbox: ' a@b.it ', message: 'Torno lunedì.\nPer urgenze: <ufficio> & co' });
+    expect(cmd).toContain("-Identity 'a@b.it' ");
+    expect(cmd).toContain("-InternalMessage 'Torno lunedì.<br>Per urgenze: &lt;ufficio&gt; &amp; co' ");
   });
   it('parametri mancanti o fuori intervallo', () => {
     const trace = actionById('message-trace')!;

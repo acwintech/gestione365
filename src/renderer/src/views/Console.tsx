@@ -1,11 +1,11 @@
 // Scheda Console: una sessione Exchange Online del cliente, con le azioni guidate a fianco.
 // Si apre in sola lettura; «Modifica» dura 10 minuti dall'ultima modifica e ogni modifica chiede conferma.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpenText, PanelRightClose, PanelRightOpen, CirclePlay, Eraser, History, LoaderCircle, Lock, PencilLine, Play, Power, RefreshCw, Square, TerminalSquare, TriangleAlert, X } from 'lucide-react';
 import type { Client, ConsoleLogEntry, ConsoleTable } from '@shared/types';
-import { ACTION_GROUPS, ACTIONS, actionById, initialParams, missingParams, type ActionDef } from '@core/actions';
+import { ACTION_GROUPS, ACTIONS, actionById, buildCommand, initialParams, missingParams, type ActionDef } from '@core/actions';
 import { api } from '@/lib/api';
-import { cancelPending, clearPendingAction, clearScreen, confirmPending, printInfo, refreshStatus, runCommand, setConsoleMode, setTermWidth, startConsole, stopConsole, useConsole } from '@/lib/console';
+import { cancelPending, clearPendingAction, clearScreen, confirmPending, printInfo, refreshStatus, runCommand, setConsoleMode, setTermWidth, startConsole, stopConsole, useConsole, type Line } from '@/lib/console';
 import { loadReport, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
 import { loadTenant, syncTenant, useTenant } from '@/lib/tenant';
 import { dateTime } from '@/lib/format';
@@ -103,11 +103,12 @@ export function Console({ client }: { client: Client }) {
     return () => ro.disconnect();
   }, []);
 
-  // a fine scorrimento a ogni riga nuova
+  // a fine scorrimento a ogni riga nuova (l'id dell'ultima: oltre il tetto il numero di righe non cambia più)
+  const lastLine = con.lines.at(-1)?.id;
   useEffect(() => {
     const el = screen.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [con.lines.length]);
+  }, [lastLine, con.status.state]);
 
   // conto alla rovescia della modalità modifica: si ricontrolla ogni 20 s
   useEffect(() => {
@@ -136,8 +137,9 @@ export function Console({ client }: { client: Client }) {
     setHistPos(null);
     setHint([]);
     await ensureStarted();
-    await runCommand(id, text);
-    field.current?.focus();
+    const r = await runCommand(id, text);
+    // con la conferma aperta il fuoco è del dialogo (su «Annulla»): torna qui da solo alla chiusura
+    if (r?.kind !== 'confirm') field.current?.focus();
   };
 
   const complete = () => {
@@ -241,20 +243,7 @@ export function Console({ client }: { client: Client }) {
               </ul>
             </div>
           )}
-          {con.lines.map((l) =>
-            l.kind === 'cmd' ? (
-              <div key={l.id} className="con__line con__line--cmd">
-                <span className="con__prompt">{prompt}</span>
-                {l.text}
-              </div>
-            ) : l.kind === 'table' && l.table ? (
-              <OutTable key={l.id} t={l.table} />
-            ) : (
-              <pre key={l.id} className={`con__line con__line--${l.kind}`}>
-                {l.text}
-              </pre>
-            ),
-          )}
+          <Lines lines={con.lines} prompt={prompt} />
           {con.status.state === 'busy' && (
             <div className="con__line con__line--info">
               <LoaderCircle size={12} className="spin" /> in esecuzione…
@@ -353,15 +342,41 @@ export function Console({ client }: { client: Client }) {
   );
 }
 
-// ───────── oggetti restituiti ─────────
+// ───────── righe e oggetti restituiti ─────────
+
+/** Le righe a schermo. Memo: scrivere nel campo del comando non deve ridisegnare migliaia di righe e tabelle. */
+const Lines = memo(function Lines({ lines, prompt }: { lines: Line[]; prompt: string }) {
+  return (
+    <>
+      {lines.map((l) =>
+        l.kind === 'cmd' ? (
+          <div key={l.id} className="con__line con__line--cmd">
+            <span className="con__prompt">{prompt}</span>
+            {l.text}
+          </div>
+        ) : l.kind === 'table' && l.table ? (
+          <OutTable key={l.id} t={l.table} />
+        ) : (
+          <pre key={l.id} className={`con__line con__line--${l.kind}`}>
+            {l.text}
+          </pre>
+        ),
+      )}
+    </>
+  );
+});
+
+/** Righe di una tabella disegnate subito: le altre a richiesta (il CSV le ha sempre tutte). */
+const ROWS_SHOWN = 200;
 
 /** «49.5 GB (53,150,220,032 bytes)» → «49.5 GB»: i byte esatti restano nel CSV. */
 const shortValue = (v: string) => v.replace(/^([\d.,]+ [KMGT]?B) \([\d.,]+ bytes\)$/, '$1');
 const csv = (rows: string[][]) => rows.map((r) => r.map((v) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(';')).join('\n');
 
-function OutTable({ t }: { t: ConsoleTable }) {
+const OutTable = memo(function OutTable({ t }: { t: ConsoleTable }) {
   const toast = useToast();
   const [all, setAll] = useState(false);
+  const [allRows, setAllRows] = useState(false);
   const [filter, setFilter] = useState('');
   const copy = async (text: string, what: string) => {
     await navigator.clipboard.writeText(text);
@@ -397,6 +412,7 @@ function OutTable({ t }: { t: ConsoleTable }) {
     );
   }
 
+  const rows = allRows || t.rows.length <= ROWS_SHOWN ? t.rows : t.rows.slice(0, ROWS_SHOWN);
   return (
     <div className="out">
       <table className="out-table">
@@ -408,7 +424,7 @@ function OutTable({ t }: { t: ConsoleTable }) {
           </tr>
         </thead>
         <tbody>
-          {t.rows.map((r, i) => (
+          {rows.map((r, i) => (
             <tr key={i}>
               {r.map((v, j) => (
                 <td key={j} title={v.length > 60 ? v : undefined}>
@@ -422,8 +438,13 @@ function OutTable({ t }: { t: ConsoleTable }) {
       <div className="out__foot">
         <span>
           {t.total === 1 ? '1 oggetto' : `${t.total.toLocaleString('it-IT')} oggetti`}
-          {t.rows.length < t.total ? ` · mostrati i primi ${t.rows.length.toLocaleString('it-IT')}` : ''}
+          {rows.length < t.total ? ` · mostrati i primi ${rows.length.toLocaleString('it-IT')}` : ''}
         </span>
+        {rows.length < t.rows.length && (
+          <button className="out__btn" onClick={() => setAllRows(true)}>
+            Mostra tutte le {t.rows.length.toLocaleString('it-IT')} righe
+          </button>
+        )}
         <span className="con__spacer" />
         <button className="out__btn" onClick={() => void copy(csv([t.columns, ...t.rows]), 'CSV')}>
           Copia CSV
@@ -431,7 +452,7 @@ function OutTable({ t }: { t: ConsoleTable }) {
       </div>
     </div>
   );
-}
+});
 
 // ───────── azioni guidate ─────────
 
@@ -490,7 +511,7 @@ function Actions({ client, onRun }: { client: Client; onRun: (a: ActionDef, cmd:
   }
 
   const missing = missingParams(a, params);
-  const cmd = missing.length ? null : a.build(params);
+  const cmd = missing.length ? null : buildCommand(a, params);
   const edit = con.status.mode === 'edit';
   const set = (k: string, v: string) => setParams((p) => ({ ...p, [k]: v }));
 
@@ -608,26 +629,18 @@ function Actions({ client, onRun }: { client: Client; onRun: (a: ActionDef, cmd:
 
 // ───────── conferma e registro ─────────
 
-function ConfirmDialog({ client, text, writes, onCancel, onConfirm }: { client: Client; text: string; writes: string[]; onCancel: () => void; onConfirm: () => Promise<void> }) {
-  const [running, setRunning] = useState(false);
+function ConfirmDialog({ client, text, writes, onCancel, onConfirm }: { client: Client; text: string; writes: string[]; onCancel: () => void; onConfirm: () => void }) {
   return (
     <Modal
       onClose={onCancel}
       footer={
         <>
-          <button className="btn btn--ghost" onClick={onCancel}>
+          {/* il fuoco parte da «Annulla»: un secondo Invio dopo quello del comando non conferma la modifica */}
+          <button className="btn btn--ghost" autoFocus onClick={onCancel}>
             Annulla
           </button>
-          <button
-            className="btn btn--warn"
-            autoFocus
-            disabled={running}
-            onClick={async () => {
-              setRunning(true);
-              await onConfirm();
-            }}
-          >
-            {running ? <LoaderCircle size={14} className="spin" /> : <Play size={14} />} Esegui su {client.name}
+          <button className="btn btn--warn" onClick={onConfirm}>
+            <Play size={14} /> Esegui su {client.name}
           </button>
         </>
       }
@@ -649,7 +662,8 @@ function LogDialog({ client, onClose }: { client: Client; onClose: () => void })
   useEffect(() => {
     void api.console.log(client.id).then((r) => setRows(r.ok ? r.data : []));
   }, [client.id]);
-  const shown = (rows ?? []).filter((r) => !onlyWrites || r.mode === 'edit');
+  // registrati prima che il registro tenesse i cmdlet di modifica (writes null): vale la modalità di allora
+  const shown = (rows ?? []).filter((r) => !onlyWrites || (r.writes ? r.writes.length > 0 : r.mode === 'edit'));
   return (
     <Modal
       onClose={onClose}
@@ -662,7 +676,7 @@ function LogDialog({ client, onClose }: { client: Client; onClose: () => void })
       <h2 className="modal__title">Registro della console · {client.name}</h2>
       <label className="field field--check">
         <input type="checkbox" checked={onlyWrites} onChange={(e) => setOnlyWrites(e.target.checked)} />
-        <span className="field__label">Solo i comandi eseguiti in modalità modifica</span>
+        <span className="field__label">Solo i comandi che modificano</span>
       </label>
       <div className="con-log">
         {rows === null ? (
@@ -676,6 +690,7 @@ function LogDialog({ client, onClose }: { client: Client; onClose: () => void })
                 <span>{dateTime(r.at)}</span>
                 <span className={`con-log__mode con-log__mode--${r.mode}`}>{r.mode === 'edit' ? 'modifica' : 'lettura'}</span>
                 {r.action && <span>{actionById(r.action)?.title ?? r.action}</span>}
+                {r.writes && r.writes.length > 0 && <span>{r.writes.join(', ')}</span>}
                 <span className="con-log__ok">{r.ok ? 'riuscito' : 'errore'}</span>
               </div>
               <pre className="con-log__cmd">{r.command}</pre>

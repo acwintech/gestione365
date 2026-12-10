@@ -92,7 +92,8 @@ export async function setConsoleMode(id: string, mode: 'read' | 'edit') {
 
 export async function stopConsole(id: string) {
   const r = await api.console.stop(id);
-  if (r.ok) setStatus(id, r.data);
+  if (!r.ok) return print(id, 'err', r.error);
+  setStatus(id, r.data);
   print(id, 'info', 'Sessione chiusa.');
 }
 
@@ -113,7 +114,7 @@ function show(id: string, r: ConsoleRunResult, text: string, action?: string) {
       print(id, 'warn', `Sola lettura: il comando modifica il tenant (${r.writes.join(', ')}). Attiva «Modifica» per eseguirlo.`);
       break;
     case 'blocked':
-      print(id, 'warn', `${r.commands.join(', ')}: la connessione la gestisce l’app, non si usa dalla console.`);
+      print(id, 'warn', `${r.commands.join(', ')}: la sessione la gestisce l’app (si chiude con «Chiudi sessione»), non si usa dalla console.`);
       break;
     case 'invalid':
       print(id, 'err', `Comando non valido: ${r.error}`);
@@ -153,3 +154,9 @@ export function cancelPending(id: string) {
 }
 
 export const printInfo = (id: string, text: string) => print(id, 'info', text);
+
+// La sessione si è chiusa senza che l'abbia chiesto la vista: si dice, perché le variabili sono perse.
+api.events.onConsoleClosed(({ clientId, by }) => {
+  setStatus(clientId, { ...get(clientId).status, state: 'off' });
+  print(clientId, 'warn', `${by === 'idle' ? 'Sessione chiusa dopo 30 minuti di inattività' : 'La sessione PowerShell si è chiusa da sola'}: le variabili ($x = …) sono perse. Si riapre al prossimo comando.`);
+});
