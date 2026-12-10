@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
-import type { Client, Portal } from '@shared/types';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import type { ChangeSet, Client, Portal } from '@shared/types';
 import { api } from '@/lib/api';
 import type { AppState, Busy } from '@/lib/store';
-import { bytes, dateTime, relative } from '@/lib/format';
+import { bytes, dateTime, day, growth, onDay, relative } from '@/lib/format';
 import { loadReport, useMailboxes } from '@/lib/mailboxes';
-import { refreshTenantSummaries, useTenant } from '@/lib/tenant';
+import { loadTenant, refreshTenantSummaries, useTenant } from '@/lib/tenant';
 import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
 import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
@@ -28,9 +28,10 @@ interface Props {
   onTab: (t: TabKey) => void;
   onRename: () => void;
   onRemove: () => void;
+  onThresholds: () => void;
 }
 
-export function ClientView({ client, state, tab, onTab, onRename, onRemove }: Props) {
+export function ClientView({ client, state, tab, onTab, onRename, onRemove, onThresholds }: Props) {
   const busy = state.busy[client.id];
   const linked = client.status === 'collegato';
 
@@ -43,6 +44,11 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove }: Pr
             <h1 className="page-title">{client.name}</h1>
             <div className="page-meta">
               <StatusBadge status={client.status} />
+              {client.thresholds && (
+                <span className="tag tag--accent" title="Questo cliente è valutato con soglie sue: si cambiano da ⋯ › Soglie…">
+                  soglie personalizzate
+                </span>
+              )}
               {client.tenantDomain && (
                 <>
                   <span className="mono selectable">{client.tenantDomain}</span>
@@ -76,6 +82,9 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove }: Pr
                   <ShieldCheck size={14} /> Ripeti consenso admin
                 </button>
                 <hr />
+                <button onClick={() => (close(), onThresholds())}>
+                  <SlidersHorizontal size={14} /> Soglie…
+                </button>
                 <button onClick={() => (close(), onRename())}>
                   <Pencil size={14} /> Rinomina
                 </button>
@@ -126,7 +135,12 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
   useEffect(() => {
     if (report === undefined && client.status !== 'nuovo') void loadReport(client.id);
   }, [client.id, client.status, report]);
-  const tenant = useTenant().summaries[client.id];
+  const { summaries, data } = useTenant();
+  const tenant = summaries[client.id];
+  const tenantData = data[client.id];
+  useEffect(() => {
+    if (tenantData === undefined && client.status !== 'nuovo') void loadTenant(client.id);
+  }, [client.id, client.status, tenantData]);
   const reportAt = report?.takenAt;
   useEffect(() => {
     // il riepilogo delle licenze dipende anche dalle caselle (le condivise): si rilegge quando cambiano
@@ -138,7 +152,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
   const wasted = tenant?.wastedLicenses ?? 0;
   const stats: [string, string | null, string, string?][] = [
     ['Caselle', s ? String(s.total) : null, s ? `${s.users} utente · ${s.shared} condivise` : 'utente e condivise'],
-    ['Spazio usato', s ? bytes(s.usedBytes) : null, 'caselle principali'],
+    ['Spazio usato', s ? bytes(s.usedBytes) : null, s?.growthPerMonth == null ? 'caselle principali' : `${growth(s.growthPerMonth)} · caselle principali`],
     ['Archivi', s ? String(s.archives) : null, s?.archives ? `${bytes(s.archiveBytes)} archiviati` : 'attivi'],
     [
       'Licenze libere',
@@ -172,8 +186,11 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
         ))}
       </section>
 
-      <div className="grid-2">
-        <section className="card panel">
+      <div className="grid-overview">
+        <Attention client={client} onTab={onTab} />
+        <Changes mailboxes={report ? report.changes : report} tenant={tenantData ? tenantData.changes : tenantData} />
+
+        <section className="card panel grid-overview__wide">
           <div className="panel__head">
             <div>
               <span className="panel__tag">sys / connessione</span>
@@ -181,7 +198,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
             </div>
             <StatusBadge status={client.status} />
           </div>
-          <dl className="defs selectable">
+          <dl className="defs defs--wide selectable">
             <dt>Organizzazione</dt>
             <dd>{client.tenantName ?? '—'}</dd>
             <dt>Dominio iniziale</dt>
@@ -207,8 +224,6 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
             </button>
           </div>
         </section>
-
-        <Attention client={client} onTab={onTab} />
       </div>
     </>
   );
@@ -271,10 +286,77 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
         <button className="tenant-line" onClick={() => onTab('tenant')}>
           <SevIcon sev={tenant.crit ? 'crit' : tenant.warn ? 'warn' : 'ok'} />
           <span>
-            Tenant: <b>{tenant.crit === 1 ? '1 critico' : `${tenant.crit} critici`}</b> · {tenant.warn} da attenzionare
+            Tenant: <b>{tenant.crit} da sistemare</b> · {tenant.warn} da migliorare
           </span>
           <ArrowRight size={13} />
         </button>
+      )}
+    </section>
+  );
+}
+
+const CHANGES_SHOWN = 8;
+
+/**
+ * Pannello «Cosa è cambiato»: caselle da una parte, licenze e tenant dall'altra, rispetto all'aggiornamento precedente.
+ * undefined = dati non ancora caricati; null = non c'è un aggiornamento con cui confrontare.
+ */
+function Changes({ mailboxes, tenant }: { mailboxes: ChangeSet | null | undefined; tenant: ChangeSet | null | undefined }) {
+  const [all, setAll] = useState(false);
+  // prima ciò che va guardato; dentro ogni gruppo l'ordine in cui arrivano
+  const items = useMemo(() => [...(mailboxes?.items ?? []), ...(tenant?.items ?? [])].sort((a, b) => Number(a.sev === 'info') - Number(b.sev === 'info')), [mailboxes, tenant]);
+  const toWatch = items.filter((c) => c.sev === 'warn').length;
+  const extra = items.length - CHANGES_SHOWN;
+  // la data più lontana delle due: «nessun cambiamento dal…» deve valere per entrambe
+  const since = mailboxes && tenant ? (mailboxes.since < tenant.since ? mailboxes.since : tenant.since) : (mailboxes ?? tenant)?.since;
+  const head = !since
+    ? 'nessun confronto'
+    : mailboxes && tenant && day(mailboxes.since) === day(tenant.since)
+      ? `rispetto ${onDay('al', since)}`
+      : [mailboxes && `caselle ${onDay('dal', mailboxes.since)}`, tenant && `licenze e tenant ${onDay('dal', tenant.since)}`].filter(Boolean).join(' · ');
+
+  return (
+    <section className="card panel">
+      <div className="panel__head">
+        <div>
+          <span className="panel__tag">{head}</span>
+          <h2 className="section-title">Cosa è cambiato</h2>
+        </div>
+        {toWatch > 0 && <span className="mono txt-warn">{toWatch} da guardare</span>}
+      </div>
+      {!since &&
+        (mailboxes === undefined || tenant === undefined ? (
+          <p className="muted">Caricamento…</p>
+        ) : (
+          <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+            Serve un secondo aggiornamento, a distanza di almeno un giorno, per vedere cosa cambia.
+          </p>
+        ))}
+      {since && !items.length && mailboxes !== undefined && tenant !== undefined && (
+        <p className="all-good">
+          <SevIcon sev="ok" size={16} /> Nessun cambiamento {onDay('dal', since)}.
+        </p>
+      )}
+      {items.length > 0 && (
+        <>
+          <ul className="changes selectable">
+            {(all ? items : items.slice(0, CHANGES_SHOWN)).map((c) => (
+              <li key={c.area + c.text} className={`changes__i changes__i--${c.sev}`}>
+                {c.sev === 'warn' ? <SevIcon sev="warn" /> : <span className="dot" />}
+                <span>
+                  {c.sev === 'warn' && <span className="sr-only">Da guardare: </span>}
+                  {c.text}
+                </span>
+                <span className="tag">{c.area}</span>
+              </li>
+            ))}
+          </ul>
+          {extra > 0 && (
+            <button className="link-btn" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? 'mostra meno' : extra === 1 ? 'un altro' : `altri ${extra}`}
+            </button>
+          )}
+        </>
       )}
     </section>
   );

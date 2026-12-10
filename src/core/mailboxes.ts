@@ -3,23 +3,80 @@
 // TypeScript puro: niente Electron, niente rete. Testato in mailboxes.test.ts.
 import type { ExoRaw, GraphRaw, MailboxSnapshot, RawMailbox, RawPolicy, RawTag } from './raw';
 import { licenseFromCapabilities, licenseFromGraph, type ExchangeLicense } from './licenses';
+import { acceptanceFor, type Accepted, type AcceptedIssues } from './accept';
+import { trend, type MailboxHistory, type Trend } from './trend';
+import { mailboxChanges, type ChangeSet } from './changes';
+import { SEVERITY_RANK, type Severity } from './severity';
 
-export type Severity = 'ok' | 'info' | 'warn' | 'crit';
-export const SEVERITY_RANK: Record<Severity, number> = { ok: 0, info: 1, warn: 2, crit: 3 };
+export { SEVERITY_RANK, type Severity };
 
 export interface Issue {
   sev: Exclude<Severity, 'ok'>;
   code: string;
   text: string;
+  /** Chiave stabile della segnalazione, per accettarla: «mailbox:<id>:<codice>». */
+  key: string;
+  /** Impronta del fatto segnalato: se cambia, un'accettazione precedente non vale più. */
+  fp: string;
+  /** Accettata con nota: resta in elenco ma non conta nello stato. */
+  accepted?: Accepted;
+}
+
+export interface IssueList {
+  issues: Issue[];
+  /** `fp`: il fatto accettato, se può cambiare; `sub`: distingue più segnalazioni con lo stesso codice. */
+  add: (sev: Issue['sev'], code: string, text: string, fp?: string, sub?: string) => void;
+}
+
+/** Raccoglie le segnalazioni di una riga (casella, utente, abbonamento) e vi applica le accettazioni. */
+export function issueList(prefix: string, accepted: AcceptedIssues | undefined): IssueList {
+  const issues: Issue[] = [];
+  const add: IssueList['add'] = (sev, code, text, fp = '', sub = '') => {
+    const key = `${prefix}:${code}${sub && `:${sub}`}`;
+    issues.push({ sev, code, text, key, fp, accepted: acceptanceFor(accepted, key, fp) });
+  };
+  return { issues, add };
+}
+
+/** Ordina dalla più grave (le accettate in fondo) e restituisce lo stato: la più grave ancora aperta. */
+export function settle(issues: Issue[]): Severity {
+  issues.sort((a, b) => Number(!!a.accepted) - Number(!!b.accepted) || SEVERITY_RANK[b.sev] - SEVERITY_RANK[a.sev]);
+  return issues.find((i) => !i.accepted)?.sev ?? 'ok';
 }
 
 export interface Thresholds {
   warn: number; //        % di occupazione per «attenzione»
   crit: number; //        % per «critico»
   elcMaxDays: number; //  il Managed Folder Assistant gira almeno ogni 7 giorni: oltre = anomalia
-  inactiveDays: number; // casella utente senza attività
+  inactiveDays: number; // casella o utente senza attività
+  fillDays: number; //    «si riempie presto»: stima di riempimento entro questi giorni
 }
-export const DEFAULT_THRESHOLDS: Thresholds = { warn: 80, crit: 90, elcMaxDays: 10, inactiveDays: 90 };
+export const DEFAULT_THRESHOLDS: Thresholds = { warn: 80, crit: 90, elcMaxDays: 10, inactiveDays: 90, fillDays: 90 };
+
+const THRESHOLD_LIMITS: Record<keyof Thresholds, [min: number, max: number, label: string]> = {
+  warn: [1, 99, 'La soglia di attenzione'],
+  crit: [2, 100, 'La soglia critica'],
+  elcMaxDays: [7, 365, 'I giorni senza archiviazione'],
+  inactiveDays: [7, 730, 'I giorni di inattività'],
+  fillDays: [7, 730, 'I giorni della stima di riempimento'],
+};
+
+/**
+ * Soglie di un cliente: i valori dati sopra quelli predefiniti (così una soglia aggiunta in futuro
+ * vale anche per chi ha già le sue). Lancia un errore leggibile se un valore non è accettabile.
+ */
+export function resolveThresholds(custom: Partial<Record<keyof Thresholds, unknown>> | null | undefined): Thresholds {
+  const t = { ...DEFAULT_THRESHOLDS };
+  for (const k of Object.keys(THRESHOLD_LIMITS) as (keyof Thresholds)[]) {
+    const v = custom?.[k];
+    if (v === undefined || v === null) continue;
+    const [min, max, label] = THRESHOLD_LIMITS[k];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new Error(`${label} deve essere un numero intero tra ${min} e ${max}`);
+    t[k] = v;
+  }
+  if (t.warn >= t.crit) throw new Error('La soglia di attenzione deve essere più bassa di quella critica');
+  return t;
+}
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -81,6 +138,8 @@ export interface MailboxRow {
   accountEnabled: boolean | null;
   forwarding: { to: string; external: boolean; keepCopy: boolean } | null;
   lastActivity: string | null;
+  /** Crescita dallo storico degli aggiornamenti. null = storico insufficiente (meno di una settimana). */
+  growth: { primary: Trend | null; archive: Trend | null };
 }
 
 export interface MailboxSummary {
@@ -94,6 +153,12 @@ export interface MailboxSummary {
   warn: number;
   info: number;
   ok: number;
+  /** Segnalazioni accettate con nota (non contano negli stati qui sopra). */
+  accepted: number;
+  /** Crescita complessiva delle caselle principali, in byte al mese. null = storico insufficiente. */
+  growthPerMonth: number | null;
+  /** Caselle o archivi che di questo passo si riempiono entro `fillDays`. */
+  fillSoon: number;
 }
 
 export interface MailboxReport {
@@ -105,6 +170,10 @@ export interface MailboxReport {
   summary: MailboxSummary;
   /** Avvisi sulla raccolta: Graph non disponibile, nomi anonimizzati, tag non letti... */
   notes: string[];
+  /** Soglie con cui è stato valutato (quelle del cliente). */
+  thresholds: Thresholds;
+  /** Cosa è cambiato rispetto a un aggiornamento precedente. null = non c'è con cosa confrontare. */
+  changes: ChangeSet | null;
 }
 
 // ---------- utilità ----------
@@ -161,17 +230,22 @@ interface Context {
   graph: GraphRaw;
   policies: Map<string, PolicyView>;
   defaultPolicy: PolicyView | undefined;
-  accepted: Set<string>;
+  /** Domini accettati del tenant: un inoltro verso altri è esterno. */
+  domains: Set<string>;
   users: Map<string, NonNullable<GraphRaw['users']>[number]>;
   activity: Map<string, string | null> | null;
   t: Thresholds;
   now: number;
+  takenAt: string;
+  history: MailboxHistory | undefined;
+  accepted: AcceptedIssues | undefined;
 }
+
+const gbText = (b: number) => `${(b / GB).toLocaleString('it-IT', { maximumFractionDigits: 1 })} GB`;
 
 export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
   const { t } = ctx;
-  const issues: Issue[] = [];
-  const add = (sev: Issue['sev'], code: string, text: string) => issues.push({ sev, code, text });
+  const { issues, add } = issueList(`mailbox:${m.id}`, ctx.accepted);
   const shared = m.type === 'SharedMailbox';
 
   const primary = usage(m.primaryBytes, m.primaryQuota);
@@ -224,14 +298,25 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
   // inoltro
   let forwarding: MailboxRow['forwarding'] = null;
   const fwdSmtp = m.forwardingSmtp?.replace(/^smtp:/i, '') || null;
-  if (fwdSmtp) forwarding = { to: fwdSmtp, external: !ctx.accepted.has(domainOf(fwdSmtp)), keepCopy: m.deliverAndForward };
+  if (fwdSmtp) forwarding = { to: fwdSmtp, external: !ctx.domains.has(domainOf(fwdSmtp)), keepCopy: m.deliverAndForward };
   else if (m.forwarding) {
     const to = m.forwarding.smtp || m.forwarding.name;
-    const external = /MailContact|MailUser|GuestMailUser/i.test(m.forwarding.type) || (!!m.forwarding.smtp && !ctx.accepted.has(domainOf(m.forwarding.smtp)));
+    const external = /MailContact|MailUser|GuestMailUser/i.test(m.forwarding.type) || (!!m.forwarding.smtp && !ctx.domains.has(domainOf(m.forwarding.smtp)));
     forwarding = { to, external, keepCopy: m.deliverAndForward };
   }
 
   const lastActivity = ctx.activity?.get(m.upn.toLowerCase()) ?? null;
+
+  // crescita: lo storico più la rilevazione di questo aggiornamento, se non c'è già
+  const past = ctx.history?.get(m.id) ?? [];
+  const points = past.some((h) => h.t === ctx.takenAt) ? past : [...past, { t: ctx.takenAt, primary: m.primaryBytes, archive: m.archiveBytes }];
+  const at = Date.parse(ctx.takenAt);
+  const growth: MailboxRow['growth'] = {
+    primary: trend(points.map((h) => ({ t: h.t, bytes: h.primary })), m.primaryQuota, at),
+    archive: archive ? trend(points.map((h) => ({ t: h.t, bytes: h.archive })), archive.quota, at) : null,
+  };
+  /** «tra 75 giorni (23/02/2027): cresce di 3 GB al mese» */
+  const forecast = (g: Trend) => `tra ${g.daysToFull} giorni (${new Date(g.fullAt!).toLocaleDateString('it-IT')}): cresce di ${gbText(g.perMonth)} al mese`;
 
   // ---- regole dello script originale ----
   if (p != null) {
@@ -239,6 +324,9 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
     else if (p >= t.warn) add('warn', 'primary-high', `Casella principale al ${p}%`);
   }
   if (recoverable.pct != null && recoverable.pct >= t.warn) add('warn', 'recoverable-high', `Elementi ripristinabili al ${recoverable.pct}%`);
+  // sopra la soglia critica lo dice già «primary-full»: la stima serve prima
+  const gp = growth.primary;
+  if (gp?.daysToFull != null && gp.daysToFull <= t.fillDays && (p ?? 0) < t.crit) add('warn', 'fill-soon', `Di questo passo la casella si riempie ${forecast(gp)}`);
 
   if (!archive) {
     if (p != null && p >= t.warn) add('crit', 'no-archive-full', 'Archivio non attivo con casella quasi piena');
@@ -257,6 +345,8 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
       else if (ap >= t.warn && !autoExp) add('warn', 'archive-high', `Archivio al ${ap}% senza auto-expanding`);
       else if (ap >= t.warn) add('crit', 'archive-limit', `Archivio auto-expanding al ${ap}% del limite massimo di 1,5 TB`);
     }
+    const ga = growth.archive;
+    if (!autoExp && ga?.daysToFull != null && ga.daysToFull <= t.fillDays && (ap ?? 0) < t.crit) add('warn', 'archive-fill-soon', `Di questo passo l’archivio si riempie ${forecast(ga)}`);
   }
 
   // Condivise: senza licenza max 50 GB e niente archivio.
@@ -269,8 +359,8 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
 
   // ---- controlli nuovi ----
   if (forwarding) {
-    if (forwarding.external) add('warn', 'forward-external', `Inoltro automatico verso un indirizzo esterno: ${forwarding.to}`);
-    else add('info', 'forward-internal', `Inoltro attivo verso ${forwarding.to}`);
+    if (forwarding.external) add('warn', 'forward-external', `Inoltro automatico verso un indirizzo esterno: ${forwarding.to}`, forwarding.to.toLowerCase());
+    else add('info', 'forward-internal', `Inoltro attivo verso ${forwarding.to}`, forwarding.to.toLowerCase());
   }
   if (gUser) {
     if (shared && gUser.enabled) add('warn', 'shared-signin', "Condivisa con accesso diretto abilitato: ci si può entrare con la password dell'account");
@@ -283,9 +373,7 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
     if (days != null && days >= t.inactiveDays) add('info', 'inactive', `Nessuna attività da ${days} giorni`);
   }
 
-  let status: Severity = 'ok';
-  for (const i of issues) if (SEVERITY_RANK[i.sev] > SEVERITY_RANK[status]) status = i.sev;
-  issues.sort((a, b) => SEVERITY_RANK[b.sev] - SEVERITY_RANK[a.sev]);
+  const status = settle(issues);
 
   return {
     id: m.id,
@@ -307,11 +395,23 @@ export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
     accountEnabled: gUser ? gUser.enabled : null,
     forwarding,
     lastActivity,
+    growth,
   };
 }
 
-export function evaluate(snap: MailboxSnapshot, t: Thresholds = DEFAULT_THRESHOLDS, now = Date.now()): MailboxReport {
+export interface EvaluateOptions {
+  thresholds?: Thresholds;
+  now?: number;
+  /** Rilevazioni precedenti delle caselle: senza, niente crescita né stima di riempimento. */
+  history?: MailboxHistory;
+  accepted?: AcceptedIssues;
+  /** Aggiornamento con cui confrontare per «cosa è cambiato». */
+  previous?: MailboxSnapshot | null;
+}
+
+export function evaluate(snap: MailboxSnapshot, opts: EvaluateOptions = {}): MailboxReport {
   const { exo, graph } = snap;
+  const t = opts.thresholds ?? DEFAULT_THRESHOLDS;
   const list = buildPolicies(exo.tags, exo.policies);
   const policies = new Map(list.map((p) => [p.name, p]));
   const ctx: Context = {
@@ -319,11 +419,14 @@ export function evaluate(snap: MailboxSnapshot, t: Thresholds = DEFAULT_THRESHOL
     graph,
     policies,
     defaultPolicy: list.find((p) => p.isDefault),
-    accepted: new Set(exo.acceptedDomains.map((d) => d.toLowerCase())),
+    domains: new Set(exo.acceptedDomains.map((d) => d.toLowerCase())),
     users: new Map((graph.users ?? []).map((u) => [u.id, u])),
     activity: graph.usage && !graph.concealed ? new Map(graph.usage.map((u) => [u.upn.toLowerCase(), u.lastActivity])) : null,
     t,
-    now,
+    now: opts.now ?? Date.now(),
+    takenAt: snap.takenAt,
+    history: opts.history,
+    accepted: opts.accepted,
   };
   const rows = exo.mailboxes.map((m) => evaluateMailbox(m, ctx));
   for (const r of rows) {
@@ -331,7 +434,7 @@ export function evaluate(snap: MailboxSnapshot, t: Thresholds = DEFAULT_THRESHOL
     if (p) p.mailboxCount++;
   }
 
-  const summary: MailboxSummary = { total: rows.length, users: 0, shared: 0, usedBytes: 0, archiveBytes: 0, archives: 0, crit: 0, warn: 0, info: 0, ok: 0 };
+  const summary: MailboxSummary = { total: rows.length, users: 0, shared: 0, usedBytes: 0, archiveBytes: 0, archives: 0, crit: 0, warn: 0, info: 0, ok: 0, accepted: 0, growthPerMonth: null, fillSoon: 0 };
   for (const r of rows) {
     summary[r.type === 'shared' ? 'shared' : 'users']++;
     summary.usedBytes += r.primary.bytes ?? 0;
@@ -340,6 +443,9 @@ export function evaluate(snap: MailboxSnapshot, t: Thresholds = DEFAULT_THRESHOL
       summary.archiveBytes += r.archive.bytes ?? 0;
     }
     summary[r.status]++;
+    summary.accepted += r.issues.filter((i) => i.accepted).length;
+    if (r.growth.primary) summary.growthPerMonth = (summary.growthPerMonth ?? 0) + r.growth.primary.perMonth;
+    if (r.issues.some((i) => !i.accepted && (i.code === 'fill-soon' || i.code === 'archive-fill-soon'))) summary.fillSoon++;
   }
 
   const notes = [...exo.warnings, ...graph.errors.map((e) => `Graph: ${e}`)];
@@ -347,5 +453,6 @@ export function evaluate(snap: MailboxSnapshot, t: Thresholds = DEFAULT_THRESHOL
   if (rows.some((r) => r.elc.state === 'nd')) notes.push('Ultima elaborazione non leggibile su alcune caselle: serve il ruolo Exchange Administrator (con la sola lettura Export-MailboxDiagnosticLogs è negato).');
   if (!graph.users) notes.push('Utenti e licenze da Graph non disponibili: i controlli su licenze e account sono parziali.');
 
-  return { takenAt: snap.takenAt, durationMs: snap.durationMs, org: exo.org, rows, policies: list, summary, notes };
+  const changes = opts.previous ? { since: opts.previous.takenAt, items: mailboxChanges(opts.previous, snap) } : null;
+  return { takenAt: snap.takenAt, durationMs: snap.durationMs, org: exo.org, rows, policies: list, summary, notes, thresholds: t, changes };
 }

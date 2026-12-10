@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronRight, CircleDashed, Info } from 'lucide-react';
 import type { CellStatus, Check, Client, DnsCell, DomainRow, SecureScore } from '@shared/types';
-import { CHECK_GROUPS } from '@core/tenant';
+import { CHECK_GROUPS, CHECK_STATUS_LABEL } from '@core/tenant';
 import { loadTenant, useTenant } from '@/lib/tenant';
-import { SEV_LABEL, SevIcon, Stat } from './Mailboxes';
+import { Accept } from '@/components/Accept';
+import { SevIcon, Stat } from './Mailboxes';
 import { TenantNeverSynced, TenantToolbar } from './Licenses';
-
-const STATUS_LABEL: Record<CellStatus, string> = { ...SEV_LABEL, nd: 'Non letto' };
 
 /** Come SevIcon, più il «non letto»: grigio, perché non è un verdetto. */
 function StatusIcon({ status, size = 14 }: { status: CellStatus; size?: number }) {
@@ -31,7 +30,7 @@ export function Tenant({ client }: { client: Client }) {
 
   return (
     <>
-      <TenantToolbar client={client} data={data} />
+      <TenantToolbar client={client} data={data} accepted={s.accepted} />
 
       <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo tenant">
         <Stat
@@ -55,8 +54,8 @@ export function Tenant({ client }: { client: Client }) {
             )
           }
         />
-        <Stat i={1} label="Critici" value={String(s.crit)} empty={!s.crit} tone={s.crit ? 'crit' : undefined} note="da sistemare subito" />
-        <Stat i={2} label="Da attenzionare" value={String(s.warn)} empty={!s.warn} tone={s.warn ? 'warn' : undefined} note={`${s.info} con note informative`} />
+        <Stat i={1} label="Da sistemare" value={String(s.crit)} empty={!s.crit} tone={s.crit ? 'crit' : undefined} note="controlli critici" />
+        <Stat i={2} label="Da migliorare" value={String(s.warn)} empty={!s.warn} tone={s.warn ? 'warn' : undefined} note={`${s.info} con note informative`} />
         <Stat i={3} label="In regola" value={String(s.ok)} tone={s.ok ? 'ok' : undefined} note={`su ${total} controlli`} />
         <Stat i={4} label="Non letti" value={String(s.nd)} empty={!s.nd} note={s.nd ? 'il motivo è accanto a ognuno' : 'tutti i controlli letti'} />
       </section>
@@ -64,22 +63,23 @@ export function Tenant({ client }: { client: Client }) {
       {CHECK_GROUPS.map((g) => {
         const checks = t.checks.filter((c) => c.group === g.key);
         if (!checks.length) return null;
-        const crit = checks.filter((c) => c.status === 'crit').length;
-        const warn = checks.filter((c) => c.status === 'warn').length;
+        // i controlli accettati con nota restano in elenco ma non contano
+        const crit = checks.filter((c) => c.status === 'crit' && !c.accepted).length;
+        const warn = checks.filter((c) => c.status === 'warn' && !c.accepted).length;
         return (
           <section key={g.key} className="check-group">
             <div className="section-head">
               <h2 className="section-title">{g.title}</h2>
               <span className="mono muted">
-                {crit > 0 && <span className="txt-crit">{crit === 1 ? '1 critico' : `${crit} critici`}</span>}
+                {crit > 0 && <span className="txt-crit">{crit} da sistemare</span>}
                 {crit > 0 && warn > 0 && ' · '}
-                {warn > 0 && <span className="txt-warn">{warn} da attenzionare</span>}
+                {warn > 0 && <span className="txt-warn">{warn} da migliorare</span>}
                 {!crit && !warn && `${checks.length} ${checks.length === 1 ? 'controllo' : 'controlli'}`}
               </span>
             </div>
             <ul className="card checks">
               {checks.map((c) => (
-                <CheckRow key={c.id} check={c} />
+                <CheckRow key={c.id} clientId={client.id} check={c} />
               ))}
             </ul>
             {g.key === 'posta' && t.domains.length > 0 && <Domains domains={t.domains} />}
@@ -120,18 +120,25 @@ function Sparkline({ history }: { history: SecureScore['history'] }) {
   );
 }
 
-function CheckRow({ check: c }: { check: Check }) {
+function CheckRow({ clientId, check: c }: { clientId: string; check: Check }) {
+  // si accetta solo ciò che è segnalato: non un controllo in regola, né uno non letto
+  const acceptable = c.status === 'crit' || c.status === 'warn' || c.status === 'info';
   return (
-    <li className={`check check--${c.status}`}>
+    <li className={`check check--${c.status}${c.accepted ? ' is-accepted' : ''}`}>
       <StatusIcon status={c.status} size={16} />
       <div className="check__title">
         {c.title}
-        <span className="sr-only"> · {STATUS_LABEL[c.status]}</span>
+        <span className="sr-only"> · {c.accepted ? 'Accettato con nota' : CHECK_STATUS_LABEL[c.status]}</span>
       </div>
       <div className="selectable">
         <div className="check__value">{c.value}</div>
         {c.detail && <p className="check__detail">{c.detail}</p>}
         {c.items.length > 0 && <Items items={c.items} />}
+        {acceptable && (
+          <div className="check__accept">
+            <Accept clientId={clientId} item={c} what={`${c.title}: ${c.value}`} />
+          </div>
+        )}
       </div>
     </li>
   );
@@ -165,7 +172,7 @@ function DnsValue({ cell }: { cell: DnsCell }) {
     <span className={`dns-cell dns-cell--${cell.status}`} title={cell.detail ?? undefined}>
       <span className={`dot${cell.status === 'nd' ? '' : ` dot--sev-${cell.status}`}`} />
       <span className="ellipsis">{cell.value}</span>
-      <span className="sr-only"> · {STATUS_LABEL[cell.status]}</span>
+      <span className="sr-only"> · {CHECK_STATUS_LABEL[cell.status]}</span>
     </span>
   );
 }

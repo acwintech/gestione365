@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Result, TenantData, TenantProgress, TenantSummary } from '@shared/types';
 import { api } from './api';
-import { CLIENTS_CHANGED } from './mailboxes';
+import { CLIENTS_CHANGED, loadReport, refreshSummaries } from './mailboxes';
 
 interface State {
   /** undefined = non ancora chiesto, null = mai aggiornato */
@@ -63,6 +63,11 @@ export async function setSkuPrice(clientId: string, part: string, price: number 
     void refreshTenantSummaries();
   }
   return r;
+}
+
+/** Dopo un'accettazione o un cambio di soglie le valutazioni cambiano: si rileggono caselle, tenant e riepiloghi del cliente. */
+export async function reloadClient(id: string) {
+  await Promise.all([loadReport(id), loadTenant(id), refreshSummaries(), refreshTenantSummaries()]);
 }
 
 export const forgetTenant = (id: string) =>

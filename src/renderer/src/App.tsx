@@ -5,12 +5,12 @@ import { isMock } from '@/lib/api';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
 import { ClientView, type TabKey } from '@/views/ClientView';
-import { NameDialog, RemoveDialog, SettingsDialog } from '@/views/Dialogs';
+import { NameDialog, RemoveDialog, SettingsDialog, ThresholdsDialog } from '@/views/Dialogs';
 import { Setup } from '@/views/Setup';
 import { forgetClient, refreshSummaries } from '@/lib/mailboxes';
 import { forgetTenant, refreshTenantSummaries } from '@/lib/tenant';
 
-type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'settings' } | null;
+type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'thresholds'; id: string } | { kind: 'settings' } | null;
 
 export function App() {
   const state = useAppState();
@@ -71,6 +71,7 @@ export function App() {
               onTab={setTab}
               onRename={() => setDialog({ kind: 'rename', id: client.id })}
               onRemove={() => setDialog({ kind: 'remove', id: client.id })}
+              onThresholds={() => setDialog({ kind: 'thresholds', id: client.id })}
             />
           ) : (
             <Overview clients={clients} onOpen={open} onNew={() => setDialog({ kind: 'new' })} />
@@ -113,6 +114,17 @@ export function App() {
           onConfirm={async () => {
             if (await state.remove(dialogClient.id)) (forgetClient(dialogClient.id), forgetTenant(dialogClient.id), open(null));
             setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'thresholds' && dialogClient && (
+        <ThresholdsDialog
+          client={dialogClient}
+          onClose={() => setDialog(null)}
+          onSave={async (values) => {
+            const failed = await state.setThresholds(dialogClient.id, values);
+            if (!failed) setDialog(null);
+            return failed;
           }}
         />
       )}

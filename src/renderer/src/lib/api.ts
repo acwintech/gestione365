@@ -1,8 +1,9 @@
 import type { Api, AppInfo, Client, ClientSummary, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
 import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
-import { evaluate } from '@core/mailboxes';
+import { NOTE_MAX, type Acceptance } from '@core/accept';
+import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
-import { sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
+import { sampleHistory, samplePreviousSnapshot, samplePreviousTenantSnapshot, sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
 declare global {
   interface Window {
@@ -60,26 +61,53 @@ function createMockApi(): Api {
     return all.map(([key, name, description, url]) => ({ key, name, description, url }));
   };
 
-  // caselle: due clienti già aggiornati con il tenant di esempio, gli altri mai
+  // «accettato con nota», per cliente: si parte con l'inoltro di Franco Testa già accettato
+  const accepted = new Map<string, Map<string, Acceptance>>([
+    ['a', new Map([['mailbox:u6:forward-external', { fp: 'franco.testa@gmail.com', note: 'Inoltro concordato con il titolare', at: iso(60 * 24 * 12) }]])],
+  ]);
+
+  // caselle: due clienti già aggiornati con il tenant di esempio, gli altri mai.
+  // Di quei due c'è anche com'era un mese prima: da lì vengono lo storico (crescita) e «cosa è cambiato».
   const snaps = new Map<string, MailboxSnapshot>();
-  const sampleFor = (c: Client, minutesAgo: number, only?: string[]) => {
-    const s = sampleSnapshot(now - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
+  const previous = new Map<string, MailboxSnapshot>();
+  const sampleFor = (c: Client, minutesAgo: number, only?: string[], make = sampleSnapshot) => {
+    const s = make(now - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
     if (only) s.exo.mailboxes = s.exo.mailboxes.filter((m) => only.includes(m.id));
     return s;
   };
   snaps.set('a', sampleFor(find('a'), 95));
+  previous.set('a', sampleFor(find('a'), 95, undefined, samplePreviousSnapshot));
   snaps.set('c', sampleFor(find('c'), 60 * 26, ['u1', 'u3', 'u6', 's3', 's2']));
-  const reportOf = (id: string): MailboxReport | null => (snaps.has(id) ? evaluate(snaps.get(id)!) : null);
+  previous.set('c', sampleFor(find('c'), 60 * 26, ['u1', 'u3', 'u6', 's3', 's2'], samplePreviousSnapshot));
+  const reportOf = (id: string): MailboxReport | null => {
+    const snap = snaps.get(id);
+    if (!snap) return null;
+    const prev = previous.get(id);
+    return evaluate(snap, { thresholds: clients.find((c) => c.id === id)?.thresholds, history: prev && sampleHistory(snap), accepted: accepted.get(id), previous: prev });
+  };
   const listeners = new Set<(p: SyncProgress) => void>();
   const running = new Set<string>();
 
   // licenze e tenant: gli stessi due clienti già aggiornati; prezzi d'esempio, uguali per tutti
   const tenantSnaps = new Map<string, TenantSnapshot>();
-  const sampleTenantFor = (c: Client, minutesAgo: number) => sampleTenantSnapshot(Date.now() - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
+  const tenantPrevious = new Map<string, TenantSnapshot>();
+  const sampleTenantFor = (c: Client, minutesAgo: number, make = sampleTenantSnapshot) => make(Date.now() - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
   tenantSnaps.set('a', sampleTenantFor(find('a'), 80));
+  tenantPrevious.set('a', sampleTenantFor(find('a'), 80, samplePreviousTenantSnapshot));
   tenantSnaps.set('c', sampleTenantFor(find('c'), 60 * 30));
+  tenantPrevious.set('c', sampleTenantFor(find('c'), 60 * 30, samplePreviousTenantSnapshot));
   const prices: Record<string, number> = { O365_BUSINESS_PREMIUM: 11.7, EXCHANGEENTERPRISE: 7.5 };
-  const tenantOf = (id: string): TenantData | null => (tenantSnaps.has(id) ? evaluateTenantData(tenantSnaps.get(id)!, { prices, mailboxes: reportOf(id) }) : null);
+  const tenantOf = (id: string): TenantData | null => {
+    const snap = tenantSnaps.get(id);
+    if (!snap) return null;
+    return evaluateTenantData(snap, {
+      prices,
+      mailboxes: reportOf(id),
+      accepted: accepted.get(id),
+      previous: tenantPrevious.get(id),
+      inactiveDays: clients.find((c) => c.id === id)?.thresholds?.inactiveDays,
+    });
+  };
   const tenantListeners = new Set<(p: TenantProgress) => void>();
   const tenantRunning = new Set<string>();
 
@@ -114,6 +142,27 @@ function createMockApi(): Api {
       consent: (id) => connect(id, true),
       login: (id) => connect(id, false),
       verify: async (id) => (await wait(600), ok({ ...find(id) })),
+      renewAll: async () => (await wait(400), ok(clients.map((c) => ({ ...c })))),
+      setThresholds: async (id, values) => {
+        const c = find(id);
+        try {
+          c.thresholds = values ? resolveThresholds(values) : undefined;
+        } catch (e) {
+          return { ok: false, error: (e as Error).message };
+        }
+        return ok({ ...c });
+      },
+    },
+    issues: {
+      accept: async (clientId, key, fp, note) => {
+        await wait(150);
+        const text = note.trim();
+        if (!text || text.length > NOTE_MAX) return { ok: false, error: `La nota è obbligatoria, al massimo ${NOTE_MAX} caratteri` };
+        const map = accepted.get(clientId) ?? new Map<string, Acceptance>();
+        accepted.set(clientId, map.set(key, { fp, note: text, at: new Date().toISOString() }));
+        return ok(true as const);
+      },
+      unaccept: async (clientId, key) => (await wait(150), accepted.get(clientId)?.delete(key), ok(true as const)),
     },
     portals: {
       list: async (id) => ok(portals(find(id))),
@@ -148,7 +197,7 @@ function createMockApi(): Api {
         const out: Record<string, ClientSummary> = {};
         for (const id of snaps.keys()) {
           const r = reportOf(id);
-          if (r && clients.some((c) => c.id === id)) out[id] = { ...r.summary, takenAt: r.takenAt };
+          if (r && clients.some((c) => c.id === id)) out[id] = { ...r.summary, takenAt: r.takenAt, changes: r.changes?.items.filter((c) => c.sev === 'warn').length ?? 0 };
         }
         return ok(out);
       },

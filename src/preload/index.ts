@@ -18,6 +18,12 @@ const api: Api = {
     consent: call('clients:consent') as Api['clients']['consent'],
     login: call('clients:login') as Api['clients']['login'],
     verify: call('clients:verify') as Api['clients']['verify'],
+    renewAll: call('clients:renewAll') as Api['clients']['renewAll'],
+    setThresholds: call('clients:setThresholds') as Api['clients']['setThresholds'],
+  },
+  issues: {
+    accept: call('issues:accept') as Api['issues']['accept'],
+    unaccept: call('issues:unaccept') as Api['issues']['unaccept'],
   },
   portals: {
     list: call('portals:list') as Api['portals']['list'],

@@ -31,6 +31,8 @@ const COLUMNS: [string, (r: MailboxRow) => string | number | null][] = [
   ['Principale (GB)', (r) => gb(r.primary.bytes)],
   ['Quota (GB)', (r) => (r.primary.quota ? gb(r.primary.quota) : 'Illimitata')],
   ['Principale %', (r) => num(r.primary.pct, 1)],
+  ['Crescita (GB/mese)', (r) => (r.growth.primary ? num(r.growth.primary.perMonth / GB) : '')],
+  ['Piena il (stima)', (r) => (r.growth.primary?.fullAt ? new Date(r.growth.primary.fullAt).toLocaleDateString('it-IT') : '')],
   ['Ripristinabili %', (r) => num(r.recoverable.pct, 1)],
   ['Archivio', (r) => (r.archive ? 'Sì' : 'No')],
   ['Archivio (GB)', (r) => gb(r.archive?.bytes)],
@@ -46,7 +48,8 @@ const COLUMNS: [string, (r: MailboxRow) => string | number | null][] = [
   ['Inoltro', (r) => (r.forwarding ? `${r.forwarding.to}${r.forwarding.external ? ' (esterno)' : ''}` : '')],
   ['Ultima attività', (r) => (r.lastActivity ? new Date(r.lastActivity).toLocaleDateString('it-IT') : '')],
   ['Litigation Hold', (r) => (r.holds.litigation ? 'Sì' : '')],
-  ['Note', (r) => r.issues.map((i) => i.text).join(' | ')],
+  ['Note', (r) => r.issues.filter((i) => !i.accepted).map((i) => i.text).join(' | ')],
+  ['Accettate', (r) => r.issues.flatMap((i) => (i.accepted ? [`${i.text} (${i.accepted.note})`] : [])).join(' | ')],
 ];
 
 const cell = (v: string | number | null) => {

@@ -5,7 +5,7 @@ import { mailboxesCsv } from './csv';
 import { mailboxReportHtml } from './report-html';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
-const report = () => evaluate(sampleSnapshot(NOW), undefined, NOW);
+const report = () => evaluate(sampleSnapshot(NOW), { now: NOW });
 
 describe('CSV', () => {
   const csv = mailboxesCsv(report());
@@ -42,7 +42,7 @@ describe('report HTML per il PDF', () => {
   it('tutto in regola: niente sezione «Da sistemare»', () => {
     const s = sampleSnapshot(NOW);
     s.exo.mailboxes = s.exo.mailboxes.filter((m) => m.id === 'u1' || m.id === 's3');
-    const h = mailboxReportHtml({ client: { name: 'X' }, report: evaluate(s, undefined, NOW) });
+    const h = mailboxReportHtml({ client: { name: 'X' }, report: evaluate(s, { now: NOW }) });
     expect(h).toContain('Tutte le 2 caselle sono in regola');
     expect(h).not.toContain('Da sistemare</h2>');
   });

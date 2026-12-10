@@ -1,8 +1,9 @@
 // Regole della sezione Licenze: abbonamenti (totali, assegnate, libere, rinnovo) e licenze sprecate.
 // TypeScript puro: niente Electron, niente rete. Testato in license-report.test.ts.
 import type { TenantSnapshot } from './raw';
-import { SEVERITY_RANK, type Issue, type MailboxReport, type Severity } from './mailboxes';
+import { SEVERITY_RANK, issueList, settle, type Issue, type IssueList, type MailboxReport, type Severity } from './mailboxes';
 import { EXO_PLANS, skuName } from './licenses';
+import type { AcceptedIssues } from './accept';
 
 const DAY = 86_400_000;
 
@@ -72,6 +73,8 @@ export interface LicenseSummary {
   crit: number;
   warn: number;
   info: number;
+  /** Segnalazioni accettate con nota. */
+  accepted: number;
 }
 
 export interface LicenseReport {
@@ -92,13 +95,14 @@ export interface LicenseOptions {
   mailboxes?: MailboxReport | null;
   inactiveDays?: number;
   now?: number;
+  /** Segnalazioni accettate con nota: non contano negli stati né tra le licenze sprecate. */
+  accepted?: AcceptedIssues;
 }
 
 const FREE_PART = /(^|_)(FREE|VIRAL|EXPLORATORY)(_|$)|^(WINDOWS_STORE|STREAM|POWER_BI_STANDARD|MICROSOFT_BUSINESS_CENTER|RIGHTSMANAGEMENT_ADHOC|POWERAPPS_DEV)$/i;
 /** Gli abbonamenti gratuiti arrivano con 10.000 o più unità, o hanno un nome che lo dice. */
 export const isFreeSku = (part: string, units: number) => units >= 10_000 || FREE_PART.test(part);
 
-const worst = (issues: Issue[]): Severity => issues.reduce<Severity>((s, i) => (SEVERITY_RANK[i.sev] > SEVERITY_RANK[s] ? i.sev : s), 'ok');
 const bySeverity = <T extends { status: Severity; name: string }>(a: T, b: T) => SEVERITY_RANK[b.status] - SEVERITY_RANK[a.status] || a.name.localeCompare(b.name, 'it');
 const euro = (n: number) => `${n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
@@ -129,23 +133,26 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     subsBySku.set(s.skuId, list);
   }
 
-  const skuIssues = new Map<string, Issue[]>();
+  const skuIssues = new Map<string, IssueList>();
   const skus: SkuRow[] = (graph.skus ?? []).map((s) => {
-    const issues: Issue[] = [];
+    const list = issueList(`sku:${s.part}`, opts.accepted);
+    const { issues, add } = list;
     const total = s.enabled + s.warning;
     const price = prices[s.part] ?? null;
     const subscriptions = (subsBySku.get(s.skuId) ?? []).sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity));
     if (s.suspended > 0 || s.status === 'Suspended' || s.status === 'LockedOut')
-      issues.push({ sev: 'crit', code: 'sku-suspended', text: `Abbonamento sospeso${s.suspended ? ` (${s.suspended} licenze)` : ''}: è scaduto e chi le usa sta perdendo l'accesso` });
+      add('crit', 'sku-suspended', `Abbonamento sospeso${s.suspended ? ` (${s.suspended} licenze)` : ''}: è scaduto e chi le usa sta perdendo l'accesso`);
     if (s.warning > 0 || s.status === 'Warning')
-      issues.push({ sev: 'crit', code: 'sku-grace', text: `Abbonamento scaduto, in periodo di tolleranza${s.warning ? ` (${s.warning} licenze)` : ''}: va rinnovato prima che venga sospeso` });
-    if (s.consumed > total && total > 0) issues.push({ sev: 'crit', code: 'sku-over', text: `${s.consumed} licenze assegnate su ${total} disponibili` });
+      add('crit', 'sku-grace', `Abbonamento scaduto, in periodo di tolleranza${s.warning ? ` (${s.warning} licenze)` : ''}: va rinnovato prima che venga sospeso`);
+    if (s.consumed > total && total > 0) add('crit', 'sku-over', `${s.consumed} licenze assegnate su ${total} disponibili`);
     const soon = subscriptions.find((x) => x.status === 'Enabled' && x.daysLeft != null && x.daysLeft >= 0 && x.daysLeft <= 30);
     if (soon) {
+      // l'impronta è la data: accettato questo rinnovo, il prossimo torna a farsi vedere
       const when = `tra ${soon.daysLeft} giorni (${new Date(soon.next!).toLocaleDateString('it-IT')})`;
-      issues.push(soon.trial ? { sev: 'warn', code: 'trial-ending', text: `Prova gratuita in scadenza ${when}` } : { sev: 'info', code: 'sku-renewal', text: `Rinnovo o scadenza ${when}` });
+      if (soon.trial) add('warn', 'trial-ending', `Prova gratuita in scadenza ${when}`, soon.next!);
+      else add('info', 'sku-renewal', `Rinnovo o scadenza ${when}`, soon.next!);
     }
-    skuIssues.set(s.skuId, issues);
+    skuIssues.set(s.skuId, list);
     return {
       skuId: s.skuId,
       part: s.part,
@@ -176,7 +183,7 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
   const users: LicensedUser[] = [];
   for (const u of graph.users ?? []) {
     if (!u.licenses.length) continue;
-    const issues: Issue[] = [];
+    const { issues, add } = issueList(`user:${u.id}`, opts.accepted);
     const assigned = u.licenses.map((l) => skuById.get(l.skuId)).filter((s): s is SkuRow => !!s);
     const paid = assigned.filter((s) => !s.free);
     const shared = sharedIds.has(u.id);
@@ -184,20 +191,16 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     const days = daysSince(lastSeen);
 
     for (const e of u.licenseErrors)
-      issues.push({ sev: 'crit', code: 'license-error', text: `Licenza non assegnata (${skuById.get(e.skuId)?.name ?? e.skuId}${e.byGroup ? ', da gruppo' : ''}): ${ASSIGNMENT_ERROR[e.error] ?? e.error}` });
+      add('crit', 'license-error', `Licenza non assegnata (${skuById.get(e.skuId)?.name ?? e.skuId}${e.byGroup ? ', da gruppo' : ''}): ${ASSIGNMENT_ERROR[e.error] ?? e.error}`, e.error, e.skuId);
 
+    // licenza che non lavora per nessuno; se accettata con nota non conta tra le sprecate
     let wasteful = false;
     if (paid.length && !shared) {
-      if (!u.enabled) {
-        wasteful = true;
-        issues.push({ sev: 'warn', code: 'disabled-licensed', text: 'Account disattivato con licenza ancora assegnata' });
-      } else if (days != null && days >= inactiveDays) {
-        wasteful = true;
-        issues.push({ sev: 'warn', code: 'inactive-licensed', text: `${activity === 'signin' ? 'Nessun accesso' : 'Nessuna attività nella casella'} da ${days} giorni` });
-      } else if (activity === 'signin' && !lastSeen && (daysSince(u.created) ?? 0) >= inactiveDays) {
-        wasteful = true;
-        issues.push({ sev: 'warn', code: 'never-signed-in', text: `Nessun accesso registrato: account creato ${daysSince(u.created)} giorni fa` });
-      }
+      if (!u.enabled) add('warn', 'disabled-licensed', 'Account disattivato con licenza ancora assegnata');
+      else if (days != null && days >= inactiveDays) add('warn', 'inactive-licensed', `${activity === 'signin' ? 'Nessun accesso' : 'Nessuna attività nella casella'} da ${days} giorni`);
+      else if (activity === 'signin' && !lastSeen && (daysSince(u.created) ?? 0) >= inactiveDays) add('warn', 'never-signed-in', `Nessun accesso registrato: account creato ${daysSince(u.created)} giorni fa`);
+      const waste = issues.find((i) => i.code === 'disabled-licensed' || i.code === 'inactive-licensed' || i.code === 'never-signed-in');
+      wasteful = !!waste && !waste.accepted;
     }
 
     // due abbonamenti che danno entrambi una casella Exchange: ne basta uno
@@ -206,11 +209,11 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
       return plans.some((p) => !l.disabledPlans.includes(p.id) && ['plan1', 'plan2', 'kiosk'].includes(EXO_PLANS[p.name as keyof typeof EXO_PLANS]));
     });
     if (withMailbox.length > 1)
-      issues.push({ sev: 'warn', code: 'duplicate-exchange', text: `Due abbonamenti con la casella Exchange (${withMailbox.map((l) => skuById.get(l.skuId)?.name ?? l.skuId).join(' + ')}): ne basta uno` });
-    if (u.guest && paid.length) issues.push({ sev: 'info', code: 'guest-licensed', text: 'Utente ospite con una licenza a pagamento' });
+      add('warn', 'duplicate-exchange', `Due abbonamenti con la casella Exchange (${withMailbox.map((l) => skuById.get(l.skuId)?.name ?? l.skuId).join(' + ')}): ne basta uno`);
+    if (u.guest && paid.length) add('info', 'guest-licensed', 'Utente ospite con una licenza a pagamento');
 
     if (wasteful) for (const s of paid) s.wasted++;
-    issues.sort((a, b) => SEVERITY_RANK[b.sev] - SEVERITY_RANK[a.sev]);
+    const status = settle(issues);
     const priced = paid.filter((s) => s.price != null);
     users.push({
       id: u.id,
@@ -222,7 +225,7 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
       skus: assigned.map((s) => ({ skuId: s.skuId, name: s.name, free: s.free })),
       lastSeen,
       daysInactive: days,
-      status: worst(issues),
+      status,
       issues,
       monthly: priced.length ? priced.reduce((t, s) => t + s.price!, 0) : null,
     });
@@ -230,16 +233,16 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
 
   // ---- libere e sprecate, ora che gli utenti sono contati ----
   for (const s of skus) {
-    const issues = skuIssues.get(s.skuId)!;
+    const { issues, add } = skuIssues.get(s.skuId)!;
     if (!s.free) {
       const unused = s.available + s.wasted;
       s.monthlyWaste = s.price != null ? s.price * unused : null;
       const cost = (n: number) => (s.price != null ? ` (${euro(s.price * n)} al mese)` : '');
-      if (s.available > 0) issues.push({ sev: 'info', code: 'sku-available', text: `${s.available} licenze pagate e non assegnate${cost(s.available)}` });
-      if (s.wasted > 0) issues.push({ sev: 'warn', code: 'sku-wasted', text: `${s.wasted} assegnate a utenti disattivati o inattivi${cost(s.wasted)}` });
+      // l'impronta è il numero: accettate 2 licenze libere, a 5 la segnalazione torna
+      if (s.available > 0) add('info', 'sku-available', `${s.available} licenze pagate e non assegnate${cost(s.available)}`, String(s.available));
+      if (s.wasted > 0) add('warn', 'sku-wasted', `${s.wasted} assegnate a utenti disattivati o inattivi${cost(s.wasted)}`, String(s.wasted));
     }
-    issues.sort((a, b) => SEVERITY_RANK[b.sev] - SEVERITY_RANK[a.sev]);
-    s.status = worst(issues);
+    s.status = settle(issues);
   }
   skus.sort((a, b) => Number(a.free) - Number(b.free) || bySeverity(a, b));
   users.sort(bySeverity);
@@ -259,8 +262,12 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     crit: 0,
     warn: 0,
     info: 0,
+    accepted: 0,
   };
-  for (const r of [...skus, ...users]) if (r.status !== 'ok') summary[r.status]++;
+  for (const r of [...skus, ...users]) {
+    if (r.status !== 'ok') summary[r.status]++;
+    summary.accepted += r.issues.filter((i) => i.accepted).length;
+  }
 
   if (!graph.skus) notes.push('Abbonamenti non letti da Graph: ripeti il consenso amministratore se il problema resta.');
   if (!graph.users) notes.push('Utenti non letti da Graph: mancano i controlli sulle licenze assegnate.');
@@ -270,7 +277,7 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
   if (!opts.mailboxes) notes.push('Caselle mai aggiornate: una condivisa con licenza può comparire qui come account disattivato. Aggiorna le caselle per distinguerle.');
 
   const sharedNeedingLicense = (opts.mailboxes?.rows ?? []).flatMap((r) => {
-    const i = r.issues.find((x) => x.code === 'shared-license');
+    const i = r.issues.find((x) => x.code === 'shared-license' && !x.accepted);
     return i ? [{ name: r.name, address: r.address, text: i.text }] : [];
   });
 

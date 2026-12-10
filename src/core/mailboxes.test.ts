@@ -6,7 +6,7 @@ import type { MailboxSnapshot } from './raw';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
 const GB = 1024 ** 3;
-const report = (s: MailboxSnapshot = sampleSnapshot(NOW)) => evaluate(s, undefined, NOW);
+const report = (s: MailboxSnapshot = sampleSnapshot(NOW)) => evaluate(s, { now: NOW });
 const row = (id: string, s?: MailboxSnapshot) => report(s).rows.find((r) => r.id === id)!;
 const codes = (id: string, s?: MailboxSnapshot) => row(id, s).issues.map((i) => i.code);
 

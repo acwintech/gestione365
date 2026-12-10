@@ -2,7 +2,18 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { Client, ClientStatus } from '@shared/types';
+import type { Client, ClientStatus, Thresholds } from '@shared/types';
+import { resolveThresholds } from '@core/mailboxes';
+import type { Acceptance } from '@core/accept';
+import type { HistoryPoint } from '@core/trend';
+import { BASELINE_MIN_AGE_MS } from '@core/changes';
+
+/** Una riga di storico per ogni casella di uno snapshot delle caselle (JSON1 di SQLite). */
+const HISTORY_FROM_SNAPSHOTS = `
+  INSERT OR IGNORE INTO mailbox_history (client_id, mailbox_id, taken_at, primary_bytes, archive_bytes)
+  SELECT s.client_id, json_extract(m.value, '$.id'), s.taken_at, json_extract(m.value, '$.primaryBytes'), json_extract(m.value, '$.archiveBytes')
+  FROM snapshots s, json_each(s.data, '$.exo.mailboxes') m
+  WHERE s.kind = 'mailboxes' AND json_extract(m.value, '$.id') IS NOT NULL`;
 
 // Ogni voce porta lo schema alla versione successiva. Non modificare quelle già rilasciate.
 const MIGRATIONS: string[] = [
@@ -34,6 +45,26 @@ const MIGRATIONS: string[] = [
    CREATE INDEX snapshots_latest ON snapshots (client_id, kind, taken_at DESC);`,
   // v3 — prezzo al mese per licenza, per abbonamento (skuPartNumber): un listino unico per tutti i clienti
   `CREATE TABLE sku_prices (part TEXT PRIMARY KEY, price REAL NOT NULL);`,
+  // v4 — storico compatto delle caselle (trend senza rileggere gli snapshot), segnalazioni accettate con
+  // nota, soglie per cliente. Lo storico parte dagli snapshot già salvati.
+  `CREATE TABLE mailbox_history (
+     client_id     TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     mailbox_id    TEXT NOT NULL,
+     taken_at      TEXT NOT NULL,
+     primary_bytes INTEGER,
+     archive_bytes INTEGER,
+     PRIMARY KEY (client_id, mailbox_id, taken_at)
+   ) WITHOUT ROWID;
+   CREATE TABLE accepted_issues (
+     client_id   TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     key         TEXT NOT NULL,
+     fp          TEXT NOT NULL,
+     note        TEXT NOT NULL,
+     accepted_at TEXT NOT NULL,
+     PRIMARY KEY (client_id, key)
+   ) WITHOUT ROWID;
+   ALTER TABLE clients ADD COLUMN thresholds TEXT;
+   ${HISTORY_FROM_SNAPSHOTS};`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -52,6 +83,8 @@ interface ClientRow {
   logged_at: string | null;
   consent_at: string | null;
   last_error: string | null;
+  /** JSON delle soglie personalizzate, o NULL. */
+  thresholds: string | null;
 }
 
 /** Dati interni del cliente: in più rispetto a Client, partizione e account MSAL. */
@@ -77,6 +110,7 @@ function toRecord(r: ClientRow): ClientRecord {
     loggedAt: u(r.logged_at),
     consentAt: u(r.consent_at),
     lastError: u(r.last_error),
+    thresholds: r.thresholds ? resolveThresholds(JSON.parse(r.thresholds)) : undefined,
   };
 }
 
@@ -159,11 +193,27 @@ export class Store {
     this.db.prepare('DELETE FROM clients WHERE id = ?').run(id);
   }
 
+  /** Soglie del cliente; null = quelle predefinite. */
+  setThresholds(id: string, t: Thresholds | null): ClientRecord {
+    this.db.prepare('UPDATE clients SET thresholds = ? WHERE id = ?').run(t ? JSON.stringify(t) : null, id);
+    return this.getClient(id);
+  }
+
+  /** Salva lo snapshot e, per le caselle, aggiunge le sue rilevazioni allo storico. */
   addSnapshot(clientId: string, kind: SnapshotKind, takenAt: string, durationMs: number, data: unknown): number {
-    const r = this.db
-      .prepare('INSERT INTO snapshots (client_id, kind, taken_at, duration_ms, data) VALUES (?, ?, ?, ?, ?)')
-      .run(clientId, kind, takenAt, durationMs, JSON.stringify(data));
-    return Number(r.lastInsertRowid);
+    this.db.exec('BEGIN');
+    try {
+      const r = this.db
+        .prepare('INSERT INTO snapshots (client_id, kind, taken_at, duration_ms, data) VALUES (?, ?, ?, ?, ?)')
+        .run(clientId, kind, takenAt, durationMs, JSON.stringify(data));
+      const id = Number(r.lastInsertRowid);
+      if (kind === 'mailboxes') this.db.prepare(`${HISTORY_FROM_SNAPSHOTS} AND s.id = ?`).run(id);
+      this.db.exec('COMMIT');
+      return id;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   /** Ultimo snapshot di un tipo per cliente. */
@@ -172,6 +222,52 @@ export class Store {
       .prepare('SELECT id, data FROM snapshots WHERE client_id = ? AND kind = ? ORDER BY taken_at DESC LIMIT 1')
       .get(clientId, kind) as { id: number; data: string } | undefined;
     return row ? { id: row.id, data: JSON.parse(row.data) as T } : undefined;
+  }
+
+  /**
+   * Lo snapshot con cui confrontare quello corrente per «cosa è cambiato»: l'ultimo di almeno 20 ore
+   * prima; se non c'è ancora, il più vecchio disponibile.
+   */
+  baselineSnapshot<T>(clientId: string, kind: SnapshotKind, current: { id: number; takenAt: string }): T | undefined {
+    const limit = new Date(Date.parse(current.takenAt) - BASELINE_MIN_AGE_MS).toISOString();
+    const row = (this.db
+      .prepare('SELECT data FROM snapshots WHERE client_id = ? AND kind = ? AND taken_at <= ? ORDER BY taken_at DESC LIMIT 1')
+      .get(clientId, kind, limit) ??
+      this.db
+        .prepare('SELECT data FROM snapshots WHERE client_id = ? AND kind = ? AND id <> ? AND taken_at < ? ORDER BY taken_at ASC LIMIT 1')
+        .get(clientId, kind, current.id, current.takenAt)) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as T) : undefined;
+  }
+
+  /** Rilevazioni delle caselle di un cliente da `since` in poi, per id della casella, dalla più vecchia. */
+  mailboxHistory(clientId: string, since: string): Map<string, HistoryPoint[]> {
+    const rows = this.db
+      .prepare('SELECT mailbox_id, taken_at, primary_bytes, archive_bytes FROM mailbox_history WHERE client_id = ? AND taken_at >= ? ORDER BY taken_at')
+      .all(clientId, since) as unknown as { mailbox_id: string; taken_at: string; primary_bytes: number | null; archive_bytes: number | null }[];
+    const out = new Map<string, HistoryPoint[]>();
+    for (const r of rows) {
+      const point = { t: r.taken_at, primary: r.primary_bytes, archive: r.archive_bytes };
+      const list = out.get(r.mailbox_id);
+      if (list) list.push(point);
+      else out.set(r.mailbox_id, [point]);
+    }
+    return out;
+  }
+
+  /** Segnalazioni accettate con nota di un cliente, per chiave. */
+  accepted(clientId: string): Map<string, Acceptance> {
+    const rows = this.db.prepare('SELECT key, fp, note, accepted_at FROM accepted_issues WHERE client_id = ?').all(clientId) as unknown as { key: string; fp: string; note: string; accepted_at: string }[];
+    return new Map(rows.map((r) => [r.key, { fp: r.fp, note: r.note, at: r.accepted_at }]));
+  }
+
+  accept(clientId: string, key: string, fp: string, note: string) {
+    this.db
+      .prepare('INSERT INTO accepted_issues (client_id, key, fp, note, accepted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id, key) DO UPDATE SET fp = excluded.fp, note = excluded.note, accepted_at = excluded.accepted_at')
+      .run(clientId, key, fp, note, new Date().toISOString());
+  }
+
+  unaccept(clientId: string, key: string) {
+    this.db.prepare('DELETE FROM accepted_issues WHERE client_id = ? AND key = ?').run(clientId, key);
   }
 
   getSetting(key: string): string | undefined {

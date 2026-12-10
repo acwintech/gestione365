@@ -4,6 +4,8 @@ import type { RawDomain, TenantSnapshot } from './raw';
 import { SEVERITY_RANK, type Severity } from './mailboxes';
 import { evaluateDns, type CellStatus, type DomainDns } from './dns';
 import { evaluateLicenses, type LicenseOptions, type LicenseReport } from './license-report';
+import { acceptanceFor, type Accepted, type AcceptedIssues } from './accept';
+import { tenantChanges, type ChangeSet } from './changes';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -19,6 +21,12 @@ export const CHECK_GROUPS: { key: CheckGroup; title: string }[] = [
   { key: 'servizio', title: 'Stato del servizio' },
 ];
 
+/**
+ * Come si chiama lo stato di un controllo. «Da sistemare» è solo ciò che è rotto o lascia scoperti;
+ * un avviso è una protezione che manca o una configurazione debole: funziona, ma è «da migliorare».
+ */
+export const CHECK_STATUS_LABEL: Record<CellStatus, string> = { crit: 'Da sistemare', warn: 'Da migliorare', info: 'Nota', ok: 'In regola', nd: 'Non letto' };
+
 export interface Check {
   id: string;
   group: CheckGroup;
@@ -28,6 +36,12 @@ export interface Check {
   value: string;
   detail: string | null;
   items: string[];
+  /** Chiave per accettare il controllo: «check:<id>». */
+  key: string;
+  /** Impronta di ciò che è segnalato: se cambia (un amministratore in più, un'altra app), l'accettazione decade. */
+  fp: string;
+  /** Accettato con nota: resta in elenco ma non conta tra critici e da attenzionare. */
+  accepted?: Accepted;
 }
 
 export interface DomainRow extends RawDomain {
@@ -49,7 +63,8 @@ export interface TenantReport {
   checks: Check[];
   domains: DomainRow[];
   secureScore: SecureScore | null;
-  summary: Record<CellStatus, number>;
+  /** Controlli per stato; quelli accettati con nota sono contati a parte. */
+  summary: Record<CellStatus, number> & { accepted: number };
   notes: string[];
 }
 
@@ -61,11 +76,22 @@ const pct1 = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 
 const size = (b: number) => (b >= 1024 * GB ? `${(b / (1024 * GB)).toLocaleString('it-IT', { maximumFractionDigits: 2 })} TB` : `${(b / GB).toLocaleString('it-IT', { maximumFractionDigits: 1 })} GB`);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function evaluateTenant(snap: TenantSnapshot, now = Date.now()): TenantReport {
+export interface TenantCheckOptions {
+  now?: number;
+  accepted?: AcceptedIssues;
+}
+
+export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = {}): TenantReport {
   const { graph: g, exo } = snap;
+  const now = opts.now ?? Date.now();
   const checks: Check[] = [];
-  const add = (group: CheckGroup, id: string, title: string, status: CellStatus, value: string, detail: string | null = null, items: string[] = []) =>
-    checks.push({ id, group, title, status, value, detail, items });
+  /** `facts`: ciò che identifica la segnalazione quando gli elementi mostrati contengono numeri che cambiano da soli. */
+  const add = (group: CheckGroup, id: string, title: string, status: CellStatus, value: string, detail: string | null = null, items: string[] = [], facts: string[] = items) => {
+    const key = `check:${id}`;
+    const fp = facts.slice().sort().join('\n');
+    const open = status === 'crit' || status === 'warn' || status === 'info';
+    checks.push({ id, group, title, status, value, detail, items, key, fp, accepted: open ? acceptanceFor(opts.accepted, key, fp) : undefined });
+  };
   const unread = (group: CheckGroup, id: string, title: string, reason: string) => add(group, id, title, 'nd', 'non letto', reason);
   const why = (part: string) => g.errors.find((e) => e.part === part)?.message ?? 'Dato non disponibile.';
   const exoWhy = snap.exoError ?? 'Exchange non ha restituito questo dato.';
@@ -177,12 +203,29 @@ export function evaluateTenant(snap: TenantSnapshot, now = Date.now()): TenantRe
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || Number(a.isInitial) - Number(b.isInitial) || a.name.localeCompare(b.name));
 
   const checked = domains.filter((d) => d.dns);
-  if (checked.length) {
-    const read = checked.map((d) => d.dns!.status).filter((s): s is Severity => s !== 'nd');
-    const status: CellStatus = read.length ? read.reduce((a, b) => (SEVERITY_RANK[b] > SEVERITY_RANK[a] ? b : a)) : 'nd';
-    const bad = checked.filter((d) => d.dns!.status === 'crit' || d.dns!.status === 'warn');
-    add('posta', 'dns', 'DNS della posta', status, bad.length ? `${bad.length} su ${plural(checked.length, 'dominio', 'domini')} da sistemare` : `${plural(checked.length, 'dominio', 'domini')} in regola`, bad.length ? 'MX, SPF, DKIM e DMARC dominio per dominio nella tabella qui sotto.' : null, bad.map((d) => d.name));
-  } else if (g.domains === null) unread('posta', 'dns', 'DNS della posta', why('domains'));
+  const read = checked.map((d) => d.dns!.status).filter((s): s is Severity => s !== 'nd');
+  if (read.length) {
+    const status = read.reduce((a, b) => (SEVERITY_RANK[b] > SEVERITY_RANK[a] ? b : a));
+    const cells = checked.flatMap((d) => (['mx', 'spf', 'dkim', 'dmarc'] as const).map((c) => ({ domain: d.name, name: c, ...d.dns![c] })));
+    // La riga deve bastare a capire cosa non va, senza scendere alla tabella dei domini.
+    const problems = cells.filter((c) => c.issue);
+    const affected = [...new Set(problems.map((p) => p.domain))];
+    const serious = new Set(problems.filter((p) => p.status === 'crit' || p.status === 'warn').map((p) => p.domain)).size;
+    const of = plural(checked.length, 'dominio', 'domini');
+    const facts = cells.filter((c) => c.status !== 'ok').map((c) => `${c.domain} ${c.name} ${c.value}`);
+    if (!problems.length) add('posta', 'dns', 'DNS della posta', status, `${of} in regola`, null, [], facts);
+    else if (problems.length === 1) {
+      // un problema solo: lo si dice direttamente, con la sua spiegazione
+      const [p] = problems;
+      add('posta', 'dns', 'DNS della posta', status, checked.length === 1 ? p.issue! : `${p.domain}: ${p.issue}`, p.detail, [], facts);
+    } else {
+      // «da sistemare» solo se c'è un errore vero; un avviso è una protezione da migliorare
+      const value = !serious ? `${plural(affected.length, 'dominio', 'domini')} con note` : `${serious} su ${of} ${status === 'crit' ? 'da sistemare' : 'da migliorare'}`;
+      const items = affected.map((domain) => `${domain} — ${problems.flatMap((p) => (p.domain === domain ? [p.issue] : [])).join('; ')}`);
+      add('posta', 'dns', 'DNS della posta', status, value, 'I record, dominio per dominio, sono nella tabella qui sotto.', items, facts);
+    }
+  } else if (checked.length) unread('posta', 'dns', 'DNS della posta', 'Il DNS non ha risposto per nessun dominio: riprova più tardi.');
+  else if (g.domains === null) unread('posta', 'dns', 'DNS della posta', why('domains'));
 
   if (exo?.smtpAuthDisabled == null) unread('posta', 'smtp-auth', 'SMTP AUTH', exoWhy);
   else if (exo.smtpAuthDisabled) add('posta', 'smtp-auth', 'SMTP AUTH', 'ok', 'disattivato');
@@ -224,11 +267,12 @@ export function evaluateTenant(snap: TenantSnapshot, now = Date.now()): TenantRe
   // ───────── File e report ─────────
   const storage = (id: string, title: string, list: TenantSnapshot['graph']['oneDrive'], part: string, one: string, many: string) => {
     if (!list) return unread('dati', id, title, why(part));
+    if (!list.length) return add('dati', id, title, 'ok', 'non usato');
     const used = list.reduce((t, a) => t + a.used, 0);
     const full = list.filter((a) => a.allocated && a.used / a.allocated >= 0.9);
     const top = list.slice().sort((a, b) => b.used - a.used).slice(0, 5).map((a) => `${a.owner} — ${size(a.used)}`);
     const value = `${plural(list.length, one, many)}, ${size(used)}`;
-    if (full.length) return add('dati', id, title, 'warn', value, `${plural(full.length, 'è', 'sono')} oltre il 90% dello spazio.`, full.map((a) => `${a.owner} — ${size(a.used)} su ${size(a.allocated!)}`));
+    if (full.length) return add('dati', id, title, 'warn', value, `${plural(full.length, 'è', 'sono')} oltre il 90% dello spazio.`, full.map((a) => `${a.owner} — ${size(a.used)} su ${size(a.allocated!)}`), full.map((a) => a.owner));
     return add('dati', id, title, 'ok', value, list.length ? 'I più grandi:' : null, top);
   };
   storage('onedrive', 'OneDrive', g.oneDrive, 'oneDrive', 'account', 'account');
@@ -265,8 +309,8 @@ export function evaluateTenant(snap: TenantSnapshot, now = Date.now()): TenantRe
     const expired = g.credentials.filter((c) => left(c) < 0);
     const items = [...expiring.map((c) => `${label(c)}: scade tra ${left(c)} giorni`), ...expired.map((c) => `${label(c)}: scaduto da ${-left(c)} giorni`)];
     const T = 'Segreti e certificati delle app';
-    if (expiring.length) add('app', 'app-secrets', T, 'warn', `${expiring.length} in scadenza`, 'Quando scadono, l’integrazione che li usa smette di funzionare: vanno rinnovati prima.', items);
-    else if (expired.length) add('app', 'app-secrets', T, 'info', `${plural(expired.length, 'scaduto', 'scaduti')}`, 'Già scaduti: o l’app non è più in uso, o qualcosa è fermo.', items);
+    if (expiring.length) add('app', 'app-secrets', T, 'warn', `${expiring.length} in scadenza`, 'Quando scadono, l’integrazione che li usa smette di funzionare: vanno rinnovati prima.', items, expiring.map(label));
+    else if (expired.length) add('app', 'app-secrets', T, 'info', `${plural(expired.length, 'scaduto', 'scaduti')}`, 'Già scaduti: o l’app non è più in uso, o qualcosa è fermo.', items, expired.map(label));
     else add('app', 'app-secrets', T, 'ok', g.credentials.length ? 'nessuno in scadenza' : 'nessuno');
   }
 
@@ -281,8 +325,8 @@ export function evaluateTenant(snap: TenantSnapshot, now = Date.now()): TenantRe
     else add('servizio', 'service-health', T, 'ok', 'nessuno');
   }
 
-  const summary: Record<CellStatus, number> = { crit: 0, warn: 0, info: 0, ok: 0, nd: 0 };
-  for (const c of checks) summary[c.status]++;
+  const summary: TenantReport['summary'] = { crit: 0, warn: 0, info: 0, ok: 0, nd: 0, accepted: 0 };
+  for (const c of checks) summary[c.accepted ? 'accepted' : c.status]++;
 
   const notes: string[] = [];
   if (snap.exoError) notes.push(`Exchange non letto: ${snap.exoError}`);
@@ -299,6 +343,8 @@ export interface TenantData {
   durationMs: number;
   licenses: LicenseReport;
   tenant: TenantReport;
+  /** Cosa è cambiato rispetto a un aggiornamento precedente. null = non c'è con cosa confrontare. */
+  changes: ChangeSet | null;
 }
 
 /** Riepilogo per il registro e la Panoramica. */
@@ -307,16 +353,46 @@ export interface TenantSummary {
   availableLicenses: number;
   wastedLicenses: number;
   monthlyWaste: number | null;
+  /** Controlli del tenant da sistemare (critici) e da migliorare (avvisi); quelli accettati con nota non contano. */
   crit: number;
   warn: number;
+  /** Controlli non letti (permesso mancante, Exchange non raggiungibile). */
+  nd: number;
+  /** Abbonamenti e utenti con una segnalazione critica o da attenzionare. */
+  licenseCrit: number;
+  licenseWarn: number;
+  /** Segnalazioni accettate con nota, tra controlli e licenze. */
+  accepted: number;
+  /** Cambiamenti da guardare rispetto all'aggiornamento precedente. */
+  changes: number;
+  /** Il prossimo rinnovo o scadenza tra gli abbonamenti a pagamento. */
+  nextRenewal: { name: string; date: string; days: number } | null;
 }
 
-export function evaluateTenantData(snap: TenantSnapshot, opts: LicenseOptions = {}): TenantData {
-  return { takenAt: snap.takenAt, durationMs: snap.durationMs, licenses: evaluateLicenses(snap, opts), tenant: evaluateTenant(snap, opts.now) };
+export interface TenantOptions extends LicenseOptions {
+  /** Aggiornamento con cui confrontare per «cosa è cambiato». */
+  previous?: TenantSnapshot | null;
+}
+
+export function evaluateTenantData(snap: TenantSnapshot, opts: TenantOptions = {}): TenantData {
+  return {
+    takenAt: snap.takenAt,
+    durationMs: snap.durationMs,
+    licenses: evaluateLicenses(snap, opts),
+    tenant: evaluateTenant(snap, opts),
+    changes: opts.previous ? { since: opts.previous.takenAt, items: tenantChanges(opts.previous, snap) } : null,
+  };
 }
 
 export function summarizeTenant(d: TenantData): TenantSummary {
   const l = d.licenses.summary;
+  let next: TenantSummary['nextRenewal'] = null;
+  for (const s of d.licenses.skus) {
+    if (s.free) continue;
+    for (const sub of s.subscriptions) {
+      if (sub.next && sub.daysLeft != null && sub.daysLeft >= 0 && (!next || sub.daysLeft < next.days)) next = { name: s.name, date: sub.next, days: sub.daysLeft };
+    }
+  }
   return {
     takenAt: d.takenAt,
     availableLicenses: l.available,
@@ -324,5 +400,11 @@ export function summarizeTenant(d: TenantData): TenantSummary {
     monthlyWaste: l.monthlyWaste,
     crit: d.tenant.summary.crit,
     warn: d.tenant.summary.warn,
+    nd: d.tenant.summary.nd,
+    licenseCrit: l.crit,
+    licenseWarn: l.warn,
+    accepted: d.tenant.summary.accepted + l.accepted,
+    changes: d.changes?.items.filter((c) => c.sev === 'warn').length ?? 0,
+    nextRenewal: next,
   };
 }

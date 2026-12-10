@@ -1,4 +1,4 @@
-import type { ClientStatus } from '@shared/types';
+import type { ClientStatus, Light } from '@shared/types';
 
 /** "Studio Legale Ferri" → "SF"; ignora le parole di servizio. */
 export function initials(name: string): string {
@@ -31,10 +31,31 @@ export function today(): string {
   return new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
+/** «10 nov»; con l'anno se non è quello in corso: «23 feb 2027». */
+export function day(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+
+const ELIDED = { il: 'l’', al: 'all’', dal: 'dall’' } as const;
+
+/** La data con la sua preposizione: «il 10 nov», «l’8 nov», «dall’11 nov». */
+export function onDay(prep: keyof typeof ELIDED, iso: string): string {
+  const d = day(iso);
+  return /^(1|8|11)\s/.test(d) ? ELIDED[prep] + d : `${prep} ${d}`;
+}
+
 export const STATUS_LABEL: Record<ClientStatus, string> = {
   nuovo: 'Non collegato',
   collegato: 'Collegato',
   'da-ricollegare': 'Da ricollegare',
+};
+
+export const LIGHT_LABEL: Record<Light, string> = {
+  crit: 'Da sistemare',
+  warn: 'Da migliorare',
+  ok: 'In regola',
+  nd: 'Senza dati',
 };
 
 /** Byte leggibili: «12,4 GB», «830 MB». */
@@ -47,6 +68,13 @@ export function bytes(b: number | null | undefined, empty = '—'): string {
   // un decimale solo sotto i 10 GB, e solo se serve: «7,5 GB», «8 GB», «47 GB»
   const digits = i >= 3 && v < 10 ? 1 : 0;
   return `${v.toLocaleString('it-IT', { maximumFractionDigits: digits })} ${units[i]}`;
+}
+
+/** Crescita al mese con il segno: «+3 GB/mese», «−200 MB/mese»; sotto 1 MB «stabile». */
+export function growth(perMonth: number | null | undefined, empty = '—'): string {
+  if (perMonth == null) return empty;
+  if (Math.abs(perMonth) < 1024 ** 2) return 'stabile';
+  return `${perMonth > 0 ? '+' : '−'}${bytes(Math.abs(perMonth))}/mese`;
 }
 
 /** «85%», «85,3%» */
@@ -63,6 +91,11 @@ export function shortDate(iso?: string | null): string {
 export function duration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+}
+
+/** «oggi», «domani», «tra 75 giorni» */
+export function inDays(n: number): string {
+  return n <= 0 ? 'oggi' : n === 1 ? 'domani' : `tra ${n.toLocaleString('it-IT')} giorni`;
 }
 
 /** «1.234,50 €» */

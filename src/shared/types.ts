@@ -1,10 +1,14 @@
 // Contratto tra main process e interfaccia. Unica fonte dei tipi condivisi.
-import type { MailboxReport, MailboxSummary } from '@core/mailboxes';
+import type { MailboxReport, MailboxSummary, Thresholds } from '@core/mailboxes';
 import type { TenantData, TenantSummary } from '@core/tenant';
-export type { Issue, MailboxReport, MailboxRow, MailboxSummary, PolicyView, Severity, TagView } from '@core/mailboxes';
+export type { Issue, MailboxReport, MailboxRow, MailboxSummary, PolicyView, Severity, TagView, Thresholds } from '@core/mailboxes';
 export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionView } from '@core/license-report';
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
 export type { Check, CheckGroup, DomainRow, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
+export type { Trend } from '@core/trend';
+export type { Change, ChangeSet } from '@core/changes';
+export type { Accepted } from '@core/accept';
+export type { ClientLight, Light } from '@core/overview';
 
 export type ClientStatus =
   | 'nuovo' //           mai collegato
@@ -23,6 +27,8 @@ export interface Client {
   loggedAt?: string;
   consentAt?: string;
   lastError?: string;
+  /** Soglie di valutazione proprie del cliente. Assenti = quelle predefinite (DEFAULT_THRESHOLDS). */
+  thresholds?: Thresholds;
 }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
@@ -55,9 +61,11 @@ export interface SyncProgress {
   current: string;
 }
 
-/** Riepilogo dell'ultimo aggiornamento di un cliente, per il registro. */
+/** Riepilogo dell'ultimo aggiornamento delle caselle di un cliente, per il registro. */
 export interface ClientSummary extends MailboxSummary {
   takenAt: string;
+  /** Cambiamenti da guardare rispetto all'aggiornamento precedente. */
+  changes: number;
 }
 
 /** Avanzamento di tenant.sync: token → lettura (Graph ed Exchange insieme) → dns → salvataggio. */
@@ -84,6 +92,19 @@ export interface Api {
     login(id: string): Promise<Result<Client>>;
     /** Verifica silenziosa del token. */
     verify(id: string): Promise<Result<Client>>;
+    /**
+     * Rinnova in silenzio l'accesso di tutti i clienti collegati (all'avvio): tiene vivi i token e scopre
+     * subito chi va ricollegato. Senza rete non cambia nulla. Restituisce l'elenco aggiornato.
+     */
+    renewAll(): Promise<Result<Client[]>>;
+    /** Soglie del cliente; null = torna a quelle predefinite. Lancia un errore leggibile se i valori non vanno. */
+    setThresholds(id: string, values: Thresholds | null): Promise<Result<Client>>;
+  };
+  /** «Accettato con nota»: la segnalazione resta visibile ma non conta più negli stati e nel semaforo. */
+  issues: {
+    /** `key` e `fp` sono quelli della segnalazione (Issue o Check). Se il fatto cambia, l'accettazione decade da sola. */
+    accept(clientId: string, key: string, fp: string, note: string): Promise<Result<true>>;
+    unaccept(clientId: string, key: string): Promise<Result<true>>;
   };
   portals: {
     list(id: string): Promise<Result<Portal[]>>;

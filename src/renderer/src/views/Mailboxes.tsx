@@ -16,11 +16,12 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
-import type { Client, Issue, MailboxReport, MailboxRow, PolicyView, Severity } from '@shared/types';
+import type { Client, MailboxReport, MailboxRow, PolicyView, Severity, Thresholds, Trend } from '@shared/types';
 import { api } from '@/lib/api';
 import { cancelSync, loadReport, progressText, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
-import { bytes, duration, percent, relative, shortDate } from '@/lib/format';
+import { bytes, day, duration, growth, inDays, onDay, percent, relative, shortDate } from '@/lib/format';
 import { CopyButton } from '@/components/ui';
+import { Accept, AcceptedCount } from '@/components/Accept';
 import { useToast } from '@/components/toasts';
 
 export const SEV_LABEL: Record<Severity, string> = { crit: 'Critico', warn: 'Attenzione', info: 'Info', ok: 'OK' };
@@ -33,8 +34,8 @@ export function SevIcon({ sev, size = 14 }: { sev: Severity; size?: number }) {
   return <CircleCheck size={size} className="sev-ico sev-ico--ok" />;
 }
 
-/** Barra di occupazione: ciano sotto la soglia, ambra e rosso sopra. */
-export function Meter({ pct, warn = 80, crit = 90 }: { pct: number | null; warn?: number; crit?: number }) {
+/** Barra di occupazione: ciano sotto la soglia di attenzione, ambra e rosso sopra. */
+export function Meter({ pct, warn, crit }: { pct: number | null; warn: number; crit: number }) {
   const tone = pct == null ? 'none' : pct >= crit ? 'crit' : pct >= warn ? 'warn' : 'ok';
   return (
     <span className={`meter meter--${tone}`} aria-hidden>
@@ -69,7 +70,7 @@ export function SyncButton({ client, compact }: { client: Client; compact?: bool
   );
 }
 
-type SortKey = 'status' | 'name' | 'primary' | 'archive' | 'elc';
+type SortKey = 'status' | 'name' | 'primary' | 'archive' | 'growth' | 'elc';
 type Filter = 'all' | Exclude<Severity, 'ok'> | 'ok';
 
 export function Mailboxes({ client }: { client: Client }) {
@@ -130,6 +131,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
   const busy = !!syncing[client.id];
   const p = progress[client.id];
   const s = report.summary;
+  const t = report.thresholds;
 
   const [filter, setFilter] = useState<Filter>('all');
   const [kind, setKind] = useState<'all' | 'user' | 'shared'>('all');
@@ -155,6 +157,8 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           return r.primary.pct ?? -1;
         case 'archive':
           return r.archive ? (r.archive.pct ?? 0) : -1;
+        case 'growth':
+          return r.growth.primary?.perMonth ?? -Infinity;
         case 'elc':
           return r.elc.daysAgo ?? (r.elc.state === 'never' ? 9999 : -1);
       }
@@ -179,7 +183,14 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
     }
   };
 
-  const TH_TITLE: Record<SortKey, string> = { status: 'Ordina per gravità', name: 'Ordina per nome', primary: 'Ordina per occupazione', archive: 'Ordina per archivio', elc: 'Ultima elaborazione dell’archiviazione' };
+  const TH_TITLE: Record<SortKey, string> = {
+    status: 'Ordina per gravità',
+    name: 'Ordina per nome',
+    primary: 'Ordina per occupazione',
+    archive: 'Ordina per archivio',
+    growth: 'Crescita al mese della casella principale, dallo storico degli aggiornamenti',
+    elc: 'Ultima elaborazione dell’archiviazione',
+  };
   const th = (key: SortKey, label: string, cls?: string) => (
     <th className={cls} title={TH_TITLE[key]}>
       <button
@@ -204,6 +215,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           ) : (
             <span className="muted">
               Aggiornato <b className="toolbar__strong">{relative(report.takenAt)}</b> · {shortDate(report.takenAt)} · in {duration(report.durationMs)}
+              <AcceptedCount n={s.accepted} />
             </span>
           )}
           {busy && p?.phase === 'caselle' && p.total > 0 && (
@@ -233,12 +245,13 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
         </div>
       )}
 
-      <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo caselle">
+      <section className="stats stats--six" aria-label="Riepilogo caselle">
         <Stat i={0} label="Caselle" value={String(s.total)} note={`${s.users} utente · ${s.shared} condivise`} />
-        <Stat i={1} label="Spazio usato" value={bytes(s.usedBytes)} note="caselle principali" />
+        <Stat i={1} label="Spazio usato" value={bytes(s.usedBytes)} note={s.growthPerMonth == null ? 'caselle principali' : `${growth(s.growthPerMonth)} · caselle principali`} />
         <Stat i={2} label="Archivi" value={String(s.archives)} note={s.archives ? `${bytes(s.archiveBytes)} archiviati` : 'nessuno attivo'} />
         <Stat i={3} label="Critiche" value={String(s.crit)} tone={s.crit ? 'crit' : undefined} note="da sistemare subito" />
         <Stat i={4} label="Attenzione" value={String(s.warn)} tone={s.warn ? 'warn' : undefined} note={`${s.info} con note informative`} />
+        <Stat i={5} label="Si riempiono presto" value={String(s.fillSoon)} empty={!s.fillSoon} tone={s.fillSoon ? 'warn' : undefined} note={`di questo passo, entro ${t.fillDays} giorni`} />
       </section>
 
       <div className="filters">
@@ -277,15 +290,16 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
         </label>
       </div>
 
-      <div className="ledger-wrap">
-        <table className="ledger ledger--fixed mbx">
+      <div className="ledger-wrap ledger-wrap--scroll">
+        <table className="ledger ledger--fixed mbx mbx--trend">
           <colgroup>
             <col style={{ width: 46 }} />
             <col />
-            <col style={{ width: '15%' }} />
-            <col style={{ width: '15%' }} />
-            <col style={{ width: 96 }} />
-            <col style={{ width: '28%' }} />
+            <col style={{ width: '14%' }} />
+            <col style={{ width: '14%' }} />
+            <col style={{ width: 124 }} />
+            <col style={{ width: 92 }} />
+            <col style={{ width: '24%' }} />
           </colgroup>
           <thead>
             <tr>
@@ -293,56 +307,78 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
               {th('name', 'Casella')}
               {th('primary', 'Principale')}
               {th('archive', 'Archivio')}
+              {th('growth', 'Crescita')}
               {th('elc', 'Elaborato')}
               <th>Da guardare</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={r.id} style={{ '--i': Math.min(i, 12) } as React.CSSProperties} onClick={() => setOpen(r.id)} aria-selected={open === r.id}>
-                <td className="sev-cell" title={SEV_LABEL[r.status]}>
-                  <SevIcon sev={r.status} size={16} />
-                  <span className="sr-only">{SEV_LABEL[r.status]}</span>
-                </td>
-                <td>
-                  <div className="who__line">
-                    <span className="who__name ellipsis" title={r.name}>
-                      {r.name}
-                    </span>
-                    {r.type === 'shared' && <span className="tag">condivisa</span>}
-                  </div>
-                  <div className="who__sub ellipsis" title={r.address}>
-                    {r.address}
-                  </div>
-                </td>
-                <td>
-                  <UsageCell bytes={r.primary.bytes} quota={r.primary.quota} pct={r.primary.pct} />
-                </td>
-                <td>
-                  {r.archive ? (
-                    <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} auto={r.archive.autoExpanding} />
-                  ) : (
-                    <span className="muted cell-small">non attivo</span>
-                  )}
-                </td>
-                <td className="cell-small">
-                  <ElcText row={r} />
-                </td>
-                <td className="cell-small">
-                  {r.issues.length ? (
-                    <span className="issue-line" title={r.issues.map((i) => i.text).join('\n')}>
-                      <span className="clamp2">{r.issues[0].text}</span>
-                      {r.issues.length > 1 && <span className="more">+{r.issues.length - 1}</span>}
-                    </span>
-                  ) : (
-                    <span className="muted">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {rows.map((r, i) => {
+              const g = r.growth.primary;
+              // le accettate con nota restano nel dettaglio: qui conta ciò che è ancora aperto
+              const pending = r.issues.filter((x) => !x.accepted);
+              return (
+                <tr key={r.id} style={{ '--i': Math.min(i, 12) } as React.CSSProperties} onClick={() => setOpen(r.id)} aria-selected={open === r.id}>
+                  <td className="sev-cell" title={SEV_LABEL[r.status]}>
+                    <SevIcon sev={r.status} size={16} />
+                    <span className="sr-only">{SEV_LABEL[r.status]}</span>
+                  </td>
+                  <td>
+                    <div className="who__line">
+                      <span className="who__name ellipsis" title={r.name}>
+                        {r.name}
+                      </span>
+                      {r.type === 'shared' && <span className="tag">condivisa</span>}
+                    </div>
+                    <div className="who__sub ellipsis" title={r.address}>
+                      {r.address}
+                    </div>
+                  </td>
+                  <td>
+                    <UsageCell bytes={r.primary.bytes} quota={r.primary.quota} pct={r.primary.pct} t={t} />
+                  </td>
+                  <td>
+                    {r.archive ? (
+                      <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} t={t} auto={r.archive.autoExpanding} />
+                    ) : (
+                      <span className="muted cell-small">non attivo</span>
+                    )}
+                  </td>
+                  <td>
+                    {g ? (
+                      <>
+                        <div className={`growth${g.perMonth > 0 ? '' : ' muted'}`}>{growth(g.perMonth)}</div>
+                        {g.daysToFull != null && <div className={`who__sub growth__full${g.daysToFull <= t.fillDays ? ' txt-warn' : ''}`}>piena {inDays(g.daysToFull)}</div>}
+                      </>
+                    ) : (
+                      <span className="muted" title="Serve almeno una settimana di aggiornamenti">
+                        —
+                      </span>
+                    )}
+                  </td>
+                  <td className="cell-small">
+                    <ElcText row={r} />
+                  </td>
+                  <td className="cell-small">
+                    {pending.length ? (
+                      <span className="issue-line" title={pending.map((x) => x.text).join('\n')}>
+                        <span className="clamp2">{pending[0].text}</span>
+                        {pending.length > 1 && <span className="more">+{pending.length - 1}</span>}
+                      </span>
+                    ) : r.issues.length ? (
+                      <span className="muted" title={r.issues.map((x) => `${x.text} — ${x.accepted?.note}`).join('\n')}>
+                        {r.issues.length === 1 ? '1 accettata' : `${r.issues.length} accettate`} con nota
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
             {!rows.length && (
               <tr>
-                <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nessuna casella con questi filtri.
                 </td>
               </tr>
@@ -353,7 +389,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
 
       <Policies policies={report.policies} autoExpand={report.org.autoExpandingArchive} threshold={report.org.autoArchivingThreshold} />
 
-      {openRow && <Drawer row={openRow} onClose={() => setOpen(null)} />}
+      {openRow && <Drawer clientId={client.id} row={openRow} thresholds={t} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -369,7 +405,7 @@ export function Stat({ i, label, value, note, tone, empty }: { i: number; label:
   );
 }
 
-function UsageCell({ bytes: b, quota, pct, auto }: { bytes: number | null; quota: number | null; pct: number | null; auto?: boolean }) {
+function UsageCell({ bytes: b, quota, pct, t, auto }: { bytes: number | null; quota: number | null; pct: number | null; t: Thresholds; auto?: boolean }) {
   return (
     <div className="usage">
       <div className="usage__top">
@@ -379,7 +415,7 @@ function UsageCell({ bytes: b, quota, pct, auto }: { bytes: number | null; quota
           {auto ? ' · auto' : quota ? ` / ${bytes(quota)}` : ''}
         </span>
       </div>
-      <Meter pct={pct} />
+      <Meter pct={pct} warn={t.warn} crit={t.crit} />
     </div>
   );
 }
@@ -478,8 +514,69 @@ function Policies({ policies, autoExpand, threshold }: { policies: PolicyView[];
   );
 }
 
+// ───────────── andamento ─────────────
+/** Crescita di una casella o di un archivio: grafico delle rilevazioni e stima di riempimento. */
+function TrendBlock({ label, trend: g, quota, fillDays }: { label: string; trend: Trend; quota: number | null; fillDays: number }) {
+  const first = g.series[0];
+  const last = g.series[g.series.length - 1];
+  const soon = g.daysToFull != null && g.daysToFull <= fillDays;
+
+  const W = 448;
+  const H = 72;
+  const PAD = 5;
+  const t0 = Date.parse(first.t);
+  const span = Date.parse(last.t) - t0 || 1;
+  const max = Math.max(...g.series.map((p) => p.bytes));
+  // si parte da zero: una crescita piccola su una casella grande deve sembrare piccola.
+  // La quota fa da tetto (tratteggiata) solo se la casella le è abbastanza vicina da leggerci qualcosa.
+  const cap = quota != null && max >= quota * 0.25 ? quota : null;
+  const top = Math.max(cap ?? 0, max * (cap ? 1 : 1.15)) || 1;
+  const y = (b: number) => H - PAD - (b / top) * (H - 2 * PAD);
+  const points = g.series.map((p) => `${(((Date.parse(p.t) - t0) / span) * W).toFixed(1)},${y(p.bytes).toFixed(1)}`).join(' ');
+
+  return (
+    <div className="trend">
+      <div className="trend__head">
+        <span>{label}</span>
+        <b className={g.perMonth > 0 ? undefined : 'muted'}>{growth(g.perMonth)}</b>
+      </div>
+      <div className="trend__plot">
+        <svg className={`trend__chart${soon ? ' trend__chart--soon' : ''}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label}: da ${bytes(first.bytes)} a ${bytes(last.bytes)} in ${g.spanDays} giorni`}>
+          {cap != null && <line className="trend__cap" x1={0} x2={W} y1={y(cap)} y2={y(cap)} vectorEffect="non-scaling-stroke" />}
+          <polygon points={`0,${H} ${points} ${W},${H}`} fill="currentColor" opacity={0.1} />
+          <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          <circle cx={W} cy={y(last.bytes)} r={3} fill="currentColor" />
+        </svg>
+        {cap != null && (
+          <span className="trend__quota" style={{ top: y(cap) }}>
+            quota {bytes(cap)}
+          </span>
+        )}
+      </div>
+      <div className="trend__axis">
+        <span>
+          {day(first.t)} · {bytes(first.bytes)}
+        </span>
+        <span>
+          {day(last.t)} · {bytes(last.bytes)}
+        </span>
+      </div>
+      <p className="trend__note">
+        {g.spanDays} giorni di storico ·{' '}
+        {g.fullAt && g.daysToFull != null ? (
+          <span className={soon ? 'txt-warn' : undefined}>
+            piena {onDay('il', g.fullAt)}, {inDays(g.daysToFull)}
+          </span>
+        ) : (
+          'non si riempie di questo passo'
+        )}
+      </p>
+    </div>
+  );
+}
+
 // ───────────── dettaglio ─────────────
-function Drawer({ row: r, onClose }: { row: MailboxRow; onClose: () => void }) {
+function Drawer({ clientId, row: r, thresholds: t, onClose }: { clientId: string; row: MailboxRow; thresholds: Thresholds; onClose: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -509,10 +606,13 @@ function Drawer({ row: r, onClose }: { row: MailboxRow; onClose: () => void }) {
           </div>
           {r.issues.length > 0 && (
             <ul className="issues">
-              {r.issues.map((i: Issue) => (
-                <li key={i.code + i.text}>
+              {r.issues.map((i) => (
+                <li key={i.key} className={i.accepted ? 'is-accepted' : undefined}>
                   <SevIcon sev={i.sev} />
-                  <span>{i.text}</span>
+                  <div>
+                    {i.text}
+                    <Accept clientId={clientId} item={i} what={`${r.name}: ${i.text}`} />
+                  </div>
                 </li>
               ))}
             </ul>
@@ -521,13 +621,13 @@ function Drawer({ row: r, onClose }: { row: MailboxRow; onClose: () => void }) {
           <h3 className="drawer__h">Spazio</h3>
           <div className="drawer__usage">
             <span>Principale</span>
-            <UsageCell bytes={r.primary.bytes} quota={r.primary.quota} pct={r.primary.pct} />
+            <UsageCell bytes={r.primary.bytes} quota={r.primary.quota} pct={r.primary.pct} t={t} />
             <span>Ripristinabili</span>
-            <UsageCell bytes={r.recoverable.bytes} quota={r.recoverable.quota} pct={r.recoverable.pct} />
+            <UsageCell bytes={r.recoverable.bytes} quota={r.recoverable.quota} pct={r.recoverable.pct} t={t} />
             {r.archive && (
               <>
                 <span>Archivio</span>
-                <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} auto={r.archive.autoExpanding} />
+                <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} t={t} auto={r.archive.autoExpanding} />
               </>
             )}
           </div>
@@ -541,6 +641,16 @@ function Drawer({ row: r, onClose }: { row: MailboxRow; onClose: () => void }) {
                 : 'non attivo'}
             </dd>
           </dl>
+
+          <h3 className="drawer__h">Andamento</h3>
+          {r.growth.primary ? (
+            <>
+              <TrendBlock label="Casella principale" trend={r.growth.primary} quota={r.primary.quota} fillDays={t.fillDays} />
+              {r.archive && r.growth.archive && <TrendBlock label="Archivio" trend={r.growth.archive} quota={r.archive.quota} fillDays={t.fillDays} />}
+            </>
+          ) : (
+            <p className="trend__note">Serve almeno una settimana di aggiornamenti per calcolare l’andamento.</p>
+          )}
 
           <h3 className="drawer__h">Archiviazione</h3>
           <dl className="defs">

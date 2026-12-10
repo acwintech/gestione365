@@ -2427,3 +2427,360 @@ button {
     border-left: 0;
   }
 }
+
+/* ═════════════ Panoramica, andamento, accettazioni (Fase 5) ═════════════ */
+
+/* semaforo del cliente: registro e barra laterale */
+.light {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  vertical-align: middle;
+}
+.light--crit {
+  background: var(--crit);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--crit) 70%, transparent);
+}
+.light--warn {
+  background: var(--warn);
+  box-shadow: var(--neon-warn);
+}
+.light--ok {
+  background: var(--ok);
+  box-shadow: var(--neon-ok);
+}
+/* accesso da rinnovare: lampeggia, qualunque sia il colore */
+.light--relink {
+  animation: blink 1.8s ease-in-out infinite;
+}
+/* mai collegato: vuoto */
+.light--new {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--idle);
+}
+.nav-item .light {
+  width: 8px;
+  height: 8px;
+}
+
+/* registro clienti: molte colonne, margini stretti; se non ci sta, scorre */
+.reg {
+  min-width: 940px;
+}
+.reg th,
+.reg td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.reg th:first-child,
+.reg td:first-child {
+  padding-left: 18px;
+  padding-right: 0;
+}
+.reg .who {
+  gap: 10px;
+}
+.reg__id {
+  flex: 1;
+  min-width: 0;
+}
+.reg__top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.reg__top .badge {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.reg .who__sub {
+  margin-top: 3px;
+  white-space: nowrap;
+}
+.reg__why {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reg__why--crit {
+  color: var(--crit-text);
+}
+.reg__why--warn {
+  color: var(--warn-text);
+}
+.reg__why .more {
+  padding: 2px 4px 1px;
+  font-size: 10px;
+}
+.reg__sep {
+  margin: 0 5px;
+  color: var(--ink-3);
+  opacity: 0.5;
+}
+
+/* sei indicatori: numeri più piccoli; l'ultimo non va mai a capo nell'etichetta */
+.stats--six {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(max-content, 1fr);
+}
+.stats--six .stat {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.stats--six .stat__value {
+  font-size: 30px;
+  white-space: nowrap;
+}
+
+/* caselle: crescita al mese e stima di riempimento */
+.mbx--trend {
+  min-width: 860px;
+}
+.mbx--trend th,
+.mbx--trend td {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.growth {
+  font: 500 12px/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.growth__full {
+  margin-top: 3px;
+  font-family: var(--font-ui);
+}
+.trend + .trend {
+  margin-top: 22px;
+}
+.trend__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.trend__head b {
+  font: 600 13px/1 var(--font-mono);
+  color: var(--ink);
+}
+.trend__head b.muted {
+  color: var(--ink-3);
+}
+.trend__plot {
+  position: relative;
+  margin: 8px 0 5px;
+}
+.trend__chart {
+  display: block;
+  width: 100%;
+  height: 72px;
+  color: var(--accent);
+  overflow: visible;
+}
+.trend__chart--soon {
+  color: var(--warn);
+}
+.trend__cap {
+  stroke: var(--ink-3);
+  stroke-dasharray: 3 4;
+  opacity: 0.7;
+}
+.trend__quota {
+  position: absolute;
+  left: 0;
+  margin-top: 5px;
+  font: 400 10px/1 var(--font-mono);
+  color: var(--ink-3);
+}
+.trend__axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font: 400 11px/1.3 var(--font-mono);
+  color: var(--ink-3);
+}
+.trend__note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* «accettato con nota»: azione discreta sulla segnalazione, nota e data quando è accettata */
+.accept__btn {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 11px/1.4 var(--font-mono);
+  color: var(--ink-3);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.accept__btn:hover:not(:disabled) {
+  color: var(--accent);
+}
+.accept__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.accept {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.is-accepted {
+  color: var(--ink-3);
+}
+.is-accepted > svg {
+  opacity: 0.45;
+}
+.issues li.is-accepted {
+  background: none;
+  border-style: dashed;
+  border-color: var(--rule);
+}
+.check.is-accepted .check__title,
+.check.is-accepted .check__value {
+  color: var(--ink-3);
+  font-weight: 500;
+  text-shadow: none;
+}
+.check__accept {
+  margin-top: 7px;
+}
+.check__accept > .accept__btn {
+  margin-left: 0;
+}
+.check__accept > .accept {
+  margin-top: 0;
+}
+.accept__label {
+  display: flex;
+  justify-content: space-between;
+}
+.input--area {
+  display: block;
+  height: auto;
+  min-height: 84px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: inherit;
+  resize: vertical;
+}
+.btn .kbd {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  background: none;
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* panoramica del cliente: «da guardare» e «cosa è cambiato» affiancati, la connessione sotto */
+.grid-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  align-items: stretch;
+}
+.grid-overview__wide {
+  grid-column: 1 / -1;
+}
+.defs--wide {
+  grid-template-columns: 140px minmax(0, 1fr) 140px minmax(0, 1fr);
+}
+.defs--wide dd {
+  padding-right: 20px;
+}
+.defs--wide > :nth-last-child(-n + 4) {
+  border-bottom: 0;
+}
+.changes {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.changes__i {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 9px 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.changes__i + .changes__i {
+  border-top: 1px solid var(--rule-2);
+}
+.changes__i > svg {
+  margin-top: 2px;
+}
+.changes__i > .dot {
+  width: 5px;
+  height: 5px;
+  margin: 7px 0 0 5px;
+}
+.changes__i--info {
+  color: var(--ink-3);
+}
+.changes__i .tag {
+  margin: 1px 0 0;
+}
+
+/* soglie del cliente: etichetta a sinistra, numero a destra */
+.thresholds {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.thresholds label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.thresholds .input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.thresholds .input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+@media (max-width: 1120px) {
+  .grid-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .defs--wide {
+    grid-template-columns: 140px minmax(0, 1fr);
+  }
+  .defs--wide dd {
+    padding-right: 0;
+  }
+  .defs--wide > :nth-last-child(-n + 4) {
+    border-bottom: 1px solid var(--rule-2);
+  }
+  .defs--wide > :nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+  .stats--six {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stats--six .stat:nth-child(n + 4) {
+    border-top: 1px solid var(--rule-2);
+  }
+  .stats--six .stat:nth-child(3n + 1) {
+    border-left: 0;
+  }
+}

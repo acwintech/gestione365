@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppInfo, Client, Result, Theme } from '@shared/types';
+import type { AppInfo, Client, Result, Theme, Thresholds } from '@shared/types';
 import { api } from './api';
+import { reloadClient } from './tenant';
 import { useToast } from '@/components/toasts';
+
+/** Il rinnovo degli accessi parte una volta sola per avvio (in sviluppo StrictMode ripete gli effetti). */
+let renewed = false;
 
 export type Busy = 'consent' | 'login' | 'verify';
 
@@ -28,6 +32,7 @@ export function useAppState() {
   const refresh = useCallback(async () => {
     const r = await api.clients.list();
     if (r.ok) setClients(r.data);
+    return r.ok ? r.data : null;
   }, []);
 
   useEffect(() => {
@@ -35,11 +40,19 @@ export function useAppState() {
       const [i, t] = await Promise.all([api.app.info(), api.app.getTheme()]);
       if (i.ok) setInfo(i.data);
       if (t.ok) setThemeState(t.data);
-      await refresh();
+      const before = await refresh();
+      if (!before || renewed) return;
+      renewed = true;
+      // rinnovo silenzioso: si dice qualcosa solo se un cliente che era collegato non lo è più
+      const r = await api.clients.renewAll();
+      if (!r.ok) return;
+      setClients(r.data);
+      const lost = r.data.filter((c) => c.status === 'da-ricollegare' && before.some((b) => b.id === c.id && b.status === 'collegato')).length;
+      if (lost) toast('err', lost === 1 ? '1 cliente da ricollegare' : `${lost} clienti da ricollegare`);
     })();
     window.addEventListener('g365:clients-changed', refresh);
     return () => window.removeEventListener('g365:clients-changed', refresh);
-  }, [refresh]);
+  }, [refresh, toast]);
 
   const replace = (c: Client) => setClients((cs) => cs?.map((x) => (x.id === c.id ? c : x)) ?? null);
 
@@ -90,6 +103,15 @@ export function useAppState() {
       const ok = unwrap(await api.clients.remove(id), 'Cliente rimosso, con i suoi accessi');
       if (ok) setClients((cs) => cs?.filter((c) => c.id !== id) ?? null);
       return !!ok;
+    },
+    /** Soglie del cliente (null = predefinite). Restituisce l'errore da mostrare, o null se è andata. */
+    async setThresholds(id: string, values: Thresholds | null): Promise<string | null> {
+      const r = await api.clients.setThresholds(id, values);
+      if (!r.ok) return r.error;
+      replace(r.data);
+      toast('ok', values ? 'Soglie salvate' : 'Soglie predefinite ripristinate');
+      void reloadClient(id);
+      return null;
     },
     consent: (id: string) => run(id, 'consent', () => api.clients.consent(id), 'Consenso concesso, cliente collegato'),
     login: (id: string) => run(id, 'login', () => api.clients.login(id), 'Cliente collegato'),

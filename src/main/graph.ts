@@ -36,8 +36,9 @@ export async function graphFetch(token: string, path: string, { signal, body }: 
       await sleep(retryDelay(r.headers.get('Retry-After'), attempt), undefined, { signal });
       continue;
     }
-    const err = (await r.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new GraphError(err?.error?.message ?? r.statusText, r.status);
+    // Alcune API (stato del servizio) rispondono 403 con il messaggio vuoto: resta almeno il codice.
+    const err = (await r.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+    throw new GraphError(err?.error?.message || err?.error?.code || r.statusText || `Errore ${r.status}`, r.status);
   }
 }
 
@@ -91,7 +92,7 @@ export async function graphBatch<T>(token: string, paths: string[], signal?: Abo
         else if (r.status === 429 && attempt < MAX_TRIES) {
           again.push(i);
           wait = Math.max(wait, retryDelay(r.headers?.['Retry-After'] ?? r.headers?.['retry-after'], attempt));
-        } else out[i] = new GraphError(r.body?.error?.message ?? `Errore ${r.status}`, r.status);
+        } else out[i] = new GraphError(r.body?.error?.message || `Errore ${r.status}`, r.status);
       }
       pending = again;
       if (pending.length) await sleep(wait, undefined, { signal });

@@ -2,6 +2,7 @@
 // Erede del report HTML di legacy/Report-M365Mailbox.ps1, con gli stessi contenuti e quelli nuovi.
 // Tema chiaro da carta, colori freddi dell'app. TypeScript puro: niente Electron.
 import type { MailboxReport, MailboxRow, PolicyView, Severity, Thresholds } from './mailboxes';
+import type { Trend } from './trend';
 import { DEFAULT_THRESHOLDS } from './mailboxes';
 import { brandMark } from './brand-mark';
 
@@ -52,6 +53,13 @@ function bar(p: number | null, t: Thresholds): string {
 
 function usageCell(bytes: number | null, quota: number | null, p: number | null, t: Thresholds, auto = false): string {
   return `<div class="use"><div class="use__top"><b>${p == null ? size(bytes) : pct(p)}</b><span>${p == null ? '' : size(bytes)}${auto ? ' · auto-exp.' : quota ? ` / ${size(quota)}` : ''}</span></div>${bar(p, t)}</div>`;
+}
+
+/** «+3 GB al mese · piena tra 75 giorni» sotto l'occupazione; niente se lo storico non basta o la casella è ferma. */
+function growthLine(g: Trend | null, t: Thresholds): string {
+  if (!g || Math.abs(g.perMonth) < 50 * 1024 ** 2) return '';
+  const soon = g.daysToFull != null && g.daysToFull <= t.fillDays ? ` · piena tra ${g.daysToFull} giorni` : '';
+  return `<span class="mut">${g.perMonth > 0 ? '+' : '−'}${size(Math.abs(g.perMonth))} al mese${soon}</span>`;
 }
 
 function elcCell(r: MailboxRow): string {
@@ -307,7 +315,7 @@ ${
         .map(
           (x) => `<div class="fix__item"><header>${icon(x.status)}<b>${esc(x.name)}</b>${x.type === 'shared' ? '<span class="chip">condivisa</span>' : ''}</header>
 <div class="fix__addr">${esc(x.address)}</div>
-<ul>${x.issues.map((i) => `<li>${icon(i.sev, 10)}${esc(i.text)}</li>`).join('')}</ul></div>`,
+<ul>${x.issues.filter((i) => !i.accepted).map((i) => `<li>${icon(i.sev, 10)}${esc(i.text)}</li>`).join('')}</ul></div>`,
         )
         .join('')}</div>`
     : ''
@@ -344,12 +352,14 @@ ${
       const main = `<tr class="${x.issues.length ? 'has-notes' : ''}">
       <td title="${SEV_LABEL[x.status]}">${icon(x.status)}</td>
       <td class="who"><b>${esc(x.name)}</b><span>${esc(x.address)}</span><span class="kind">${esc(kind)}${x.forwarding ? ` · inoltro ${x.forwarding.external ? 'esterno' : 'interno'}` : ''}</span></td>
-      <td>${usageCell(x.primary.bytes, x.primary.quota, x.primary.pct, t)}</td>
+      <td>${usageCell(x.primary.bytes, x.primary.quota, x.primary.pct, t)}${growthLine(x.growth.primary, t)}</td>
       <td>${x.archive ? usageCell(x.archive.bytes, x.archive.quota, x.archive.pct, t, x.archive.autoExpanding) : '<span class="mut">non attivo</span>'}</td>
       <td>${esc(x.policy.label)}${x.archiveRule ? `<br><span class="mut">${esc(x.archiveRule)}</span>` : ''}</td>
       <td>${elcCell(x)}</td></tr>`;
       const notes = x.issues.length
-        ? `<tr class="notes"><td></td><td colspan="5"><ul>${x.issues.map((i) => `<li>${icon(i.sev, 9)}${esc(i.text)}</li>`).join('')}</ul></td></tr>`
+        ? `<tr class="notes"><td></td><td colspan="5"><ul>${x.issues
+            .map((i) => (i.accepted ? `<li style="opacity:.65">${icon('ok', 9)}${esc(i.text)} — accettato: ${esc(i.accepted.note)}</li>` : `<li>${icon(i.sev, 9)}${esc(i.text)}</li>`))
+            .join('')}</ul></td></tr>`
         : '';
       // un tbody per casella: riga e messaggi restano sulla stessa pagina
       return `<tbody class="mb">${main}${notes}</tbody>`;

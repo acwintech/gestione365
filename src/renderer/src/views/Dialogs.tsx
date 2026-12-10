@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CircleCheck, CircleAlert, Monitor, Moon, Sun } from 'lucide-react';
-import type { AppInfo, Client, Theme } from '@shared/types';
+import type { AppInfo, Client, Theme, Thresholds } from '@shared/types';
+import { DEFAULT_THRESHOLDS } from '@core/mailboxes';
 import { Modal } from '@/components/ui';
 
 export function NameDialog({ title, text, initial = '', cta, onSubmit, onClose }: { title: string; text: string; initial?: string; cta: string; onSubmit: (name: string) => Promise<void>; onClose: () => void }) {
@@ -65,6 +66,89 @@ export function RemoveDialog({ client, onConfirm, onClose }: { client: Client; o
         Cancella da questo Mac i token di accesso e la sessione dei portali di questo cliente. Nel tenant del cliente non
         cambia nulla: l’app resta approvata finché non la rimuove da Entra → Applicazioni aziendali.
       </p>
+    </Modal>
+  );
+}
+
+const THRESHOLD_FIELDS: [keyof Thresholds, string][] = [
+  ['warn', 'Attenzione da (%)'],
+  ['crit', 'Critico da (%)'],
+  ['elcMaxDays', 'Archiviazione ferma dopo (giorni)'],
+  ['inactiveDays', 'Inattivo dopo (giorni)'],
+  ['fillDays', 'Si riempie presto: entro (giorni)'],
+];
+
+/** Soglie di valutazione di un cliente. `onSave` restituisce l'errore da mostrare, o null se è andata (null come valori = predefinite). */
+export function ThresholdsDialog({ client, onSave, onClose }: { client: Client; onSave: (values: Thresholds | null) => Promise<string | null>; onClose: () => void }) {
+  const base = client.thresholds ?? DEFAULT_THRESHOLDS;
+  // solo i campi toccati: gli altri restano quelli in vigore
+  const [typed, setTyped] = useState<Partial<Record<keyof Thresholds, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = Object.keys(typed).length > 0;
+
+  const save = async (values: Thresholds | null) => {
+    setSaving(true);
+    const failed = await onSave(values);
+    // se è andata il dialogo si chiude da fuori
+    if (failed) {
+      setError(failed);
+      setSaving(false);
+    }
+  };
+  const submit = () => {
+    if (!dirty || saving) return;
+    const values = { ...base };
+    // un campo vuoto non è «lascia com'era»: lo decide (e lo dice) chi valida
+    for (const [k, v] of Object.entries(typed) as [keyof Thresholds, string][]) values[k] = v.trim() === '' ? NaN : Number(v);
+    void save(values);
+  };
+
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" style={{ marginRight: 'auto' }} onClick={() => save(null)} disabled={saving || !client.thresholds}>
+            Ripristina predefinite
+          </button>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn btn--primary" onClick={submit} disabled={!dirty || saving}>
+            Salva
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">Soglie di {client.name}</h2>
+      <p className="modal__text">
+        Decidono quando una casella o un utente vengono segnalati. Valgono solo per questo cliente
+        {client.thresholds ? ': ora sono personalizzate.' : ': ora sono quelle predefinite.'}
+      </p>
+      <div className="thresholds">
+        {THRESHOLD_FIELDS.map(([k, label], i) => (
+          <label key={k}>
+            <span>{label}</span>
+            <input
+              className="input mono"
+              type="number"
+              inputMode="numeric"
+              step={1}
+              autoFocus={i === 0}
+              value={typed[k] ?? base[k]}
+              placeholder={String(DEFAULT_THRESHOLDS[k])}
+              onChange={(e) => (setTyped({ ...typed, [k]: e.target.value }), setError(null))}
+              onKeyDown={(e) => e.key === 'Enter' && submit()}
+            />
+          </label>
+        ))}
+      </div>
+      {error && (
+        <div className="field__error" role="alert">
+          {error}
+        </div>
+      )}
     </Modal>
   );
 }

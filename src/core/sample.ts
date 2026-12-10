@@ -2,6 +2,7 @@
 // Le policy ricalcano quelle viste sul primo cliente reale: «Default MRM Policy» (archivio dopo 730 gg)
 // e una policy personalizzata (archivio dopo 365 gg), con i collegamenti nelle tre forme di Exchange.
 import type { DirUser, DnsRaw, ExoRaw, GraphRaw, MailboxSnapshot, RawMailbox, TenantSnapshot } from './raw';
+import type { HistoryPoint } from './trend';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -127,6 +128,43 @@ export function sampleSnapshot(now = Date.now(), domain = 'studioesempio.it'): M
   };
 
   return { takenAt: ago(0), durationMs: 41_000, exo, graph };
+}
+
+/** Crescita inventata delle caselle di esempio, in GB al mese: [principale, archivio]. Chi manca è quasi ferma. */
+const SAMPLE_GROWTH: Record<string, [number, number]> = {
+  u1: [0.2, 0.5],
+  u2: [1.5, 0],
+  u3: [3, 1], // 42,5 GB su 50, +3 GB al mese: piena tra 75 giorni
+  u6: [0.4, 0],
+  u8: [0.3, 0.8],
+  s1: [0.5, 0.3],
+  s2: [0.2, 2],
+};
+
+/**
+ * Storico di esempio per uno snapshot: cinque rilevazioni mensili precedenti, coerenti con i valori attuali.
+ * La rilevazione dello snapshot stesso non c'è: la aggiunge `evaluate`.
+ */
+export function sampleHistory(snap: MailboxSnapshot): Map<string, HistoryPoint[]> {
+  const at = Date.parse(snap.takenAt);
+  const back = (bytes: number | null, perMonth: number, months: number) => (bytes == null ? null : Math.max(0, Math.round(bytes - perMonth * months * GB)));
+  return new Map(
+    snap.exo.mailboxes.map((m) => {
+      const [primary, archive] = SAMPLE_GROWTH[m.id] ?? [0.05, 0.05];
+      return [m.id, [5, 4, 3, 2, 1].map((months) => ({ t: new Date(at - months * 30 * day).toISOString(), primary: back(m.primaryBytes, primary, months), archive: back(m.archiveBytes, archive, months) }))];
+    }),
+  );
+}
+
+/** Com'era il tenant di esempio un mese prima: senza l'inoltro di Franco Testa, senza la casella Info, senza Retention Hold. */
+export function samplePreviousSnapshot(now = Date.now(), domain = 'studioesempio.it'): MailboxSnapshot {
+  const s = sampleSnapshot(now - 30 * day, domain);
+  s.exo.mailboxes = s.exo.mailboxes.filter((m) => m.id !== 's3');
+  for (const m of s.exo.mailboxes) {
+    if (m.id === 'u6') Object.assign(m, { forwardingSmtp: null, deliverAndForward: false });
+    if (m.id === 'u4') m.retentionHold = false;
+  }
+  return s;
 }
 
 /**
@@ -300,4 +338,20 @@ export function sampleTenantSnapshot(now = Date.now(), domain = 'studioesempio.i
     exoError: null,
     dns,
   };
+}
+
+/**
+ * Com'era un mese prima: un solo Global Admin, senza l'app «PDF Merger Free» e l'ospite, due licenze in meno,
+ * SMTP AUTH disattivato, Giulia Marchi ancora attiva.
+ */
+export function samplePreviousTenantSnapshot(now = Date.now(), domain = 'studioesempio.it'): TenantSnapshot {
+  const s = sampleTenantSnapshot(now - 30 * day, domain);
+  const g = s.graph;
+  g.admins = g.admins!.filter((a) => a.id === 'adm');
+  g.apps = g.apps!.filter((a) => a.appId !== 'app-2');
+  g.users = g.users!.filter((u) => u.id !== 'g1');
+  g.users.find((u) => u.id === 'u7')!.enabled = true;
+  g.skus![0].enabled = 8;
+  s.exo!.smtpAuthDisabled = true;
+  return s;
 }

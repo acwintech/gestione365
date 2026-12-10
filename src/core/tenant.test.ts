@@ -7,12 +7,12 @@ import type { TenantSnapshot } from './raw';
 const NOW = Date.parse('2026-12-10T10:00:00Z');
 const HOUR = 3_600_000;
 const sample = () => sampleTenantSnapshot(NOW);
-const check = (id: string, s: TenantSnapshot = sample()) => evaluateTenant(s, NOW).checks.find((c) => c.id === id);
+const check = (id: string, s: TenantSnapshot = sample()) => evaluateTenant(s, { now: NOW }).checks.find((c) => c.id === id);
 const status = (id: string, s?: TenantSnapshot) => check(id, s)?.status;
 
 describe('tenant di esempio', () => {
   it('conta i controlli per gravità', () => {
-    expect(evaluateTenant(sample(), NOW).summary).toEqual({ crit: 2, warn: 6, info: 3, ok: 11, nd: 0 });
+    expect(evaluateTenant(sample(), { now: NOW }).summary).toEqual({ crit: 2, warn: 6, info: 3, ok: 11, nd: 0, accepted: 0 });
   });
   it('accesso condizionale: una policy attiva protegge, quella in sola segnalazione no', () => {
     expect(check('baseline')).toMatchObject({ status: 'ok', value: '1 policy di accesso condizionale attiva' });
@@ -27,19 +27,53 @@ describe('tenant di esempio', () => {
     expect(check('users-mfa')).toMatchObject({ status: 'warn', value: '3 su 9 senza MFA' });
   });
   it('Secure Score con la variazione sul periodo', () => {
-    const r = evaluateTenant(sample(), NOW);
+    const r = evaluateTenant(sample(), { now: NOW });
     expect(r.secureScore).toMatchObject({ pct: 58.3, delta: 1.7, deltaDays: 30 });
     expect(r.secureScore!.history.map((h) => h.pct)).toEqual([56.6, 59.8, 58.3]);
     expect(status('secure-score')).toBe('ok');
   });
   it('domini: il principale in regola, il vecchio con SPF doppio, DKIM spento e DMARC a none', () => {
-    const { domains } = evaluateTenant(sample(), NOW);
+    const { domains } = evaluateTenant(sample(), { now: NOW });
     expect(domains.map((d) => [d.name, d.dns?.status ?? null])).toEqual([
       ['studioesempio.it', 'ok'],
       ['vecchio-studioesempio.it', 'crit'],
       ['studioesempio.onmicrosoft.com', null],
     ]);
-    expect(check('dns')).toMatchObject({ status: 'crit', value: '1 su 2 domini da sistemare', items: ['vecchio-studioesempio.it'] });
+    expect(check('dns')).toMatchObject({
+      status: 'crit',
+      value: '1 su 2 domini da sistemare',
+      items: ['vecchio-studioesempio.it — posta ricevuta da un altro servizio; 2 record SPF: vale come nessuno; DKIM non attivo; DMARC in sola osservazione (p=none)'],
+    });
+  });
+  it('DNS: un problema solo si legge direttamente nella riga, con la sua spiegazione', () => {
+    const s = sample();
+    s.dns = [{ ...s.dns[0], dmarc: { records: ['v=DMARC1; p=none; rua=mailto:x@y.it'], error: null } }];
+    s.graph.domains = s.graph.domains!.filter((d) => d.name !== 'vecchio-studioesempio.it');
+    expect(check('dns', s)).toMatchObject({
+      status: 'warn',
+      value: 'DMARC in sola osservazione (p=none)',
+      detail: '«p=none» è solo monitoraggio: i messaggi falsi vengono comunque consegnati.',
+      items: [],
+    });
+    // con più domini controllati si dice anche quale
+    const two = sample();
+    two.dns[1] = { ...two.dns[0], domain: two.dns[1].domain, dmarc: { records: [], error: null } };
+    two.exo!.dkim![1] = { ...two.exo!.dkim![0], domain: two.dns[1].domain };
+    expect(check('dns', two)!.value).toBe('vecchio-studioesempio.it: DMARC assente');
+  });
+  it('DNS: solo avvisi su più record sono «da migliorare», non «da sistemare»; tutto in regola lo dice', () => {
+    const s = sample();
+    s.dns = [{ ...s.dns[0], dmarc: { records: ['v=DMARC1; p=none'], error: null }, txt: { records: ['v=spf1 include:spf.protection.outlook.com ?all'], error: null } }];
+    s.graph.domains = s.graph.domains!.filter((d) => d.name !== 'vecchio-studioesempio.it');
+    expect(check('dns', s)).toMatchObject({ status: 'warn', value: '1 su 1 dominio da migliorare', items: ['studioesempio.it — SPF neutro (?all); DMARC in sola osservazione (p=none)'] });
+    s.dns = [sample().dns[0]];
+    expect(check('dns', s)).toMatchObject({ status: 'ok', value: '1 dominio in regola', items: [] });
+  });
+  it('DNS che non risponde per nessun dominio: non letto, non «in regola»', () => {
+    const s = sample();
+    const down = { records: [], error: 'ETIMEOUT' };
+    s.dns = s.dns.map((d) => ({ ...d, mx: down, txt: down, dmarc: down, dkim: { selector1: down, selector2: down } }));
+    expect(check('dns', s)).toMatchObject({ status: 'nd', value: 'non letto' });
   });
   it('posta, file, app e servizio', () => {
     expect(status('smtp-auth')).toBe('warn');
@@ -124,7 +158,7 @@ describe('dati non letti', () => {
     const s = sample();
     s.exo = null;
     s.exoError = 'PowerShell portatile non trovato: esegui npm run fetch-pwsh';
-    const r = evaluateTenant(s, NOW);
+    const r = evaluateTenant(s, { now: NOW });
     for (const id of ['smtp-auth', 'auto-forward', 'audit-log', 'auto-expanding', 'retention-policies']) {
       expect(r.checks.find((c) => c.id === id)).toMatchObject({ status: 'nd', detail: s.exoError });
     }
@@ -139,12 +173,12 @@ describe('dati non letti', () => {
     expect(check('service-health', s)).toMatchObject({ status: 'nd', detail: 'Forbidden — accesso negato' });
     // le policy non si leggono e i Security Defaults sono spenti: non si può dire né «protetto» né «scoperto»
     expect(status('baseline', s)).toBe('nd');
-    expect(evaluateTenant(s, NOW).summary.nd).toBe(4);
+    expect(evaluateTenant(s, { now: NOW }).summary.nd).toBe(4);
   });
   it('senza l’elenco dei domini da Graph si mostrano quelli controllati nel DNS', () => {
     const s = sample();
     s.graph.domains = null;
-    expect(evaluateTenant(s, NOW).domains.map((d) => d.name)).toEqual(['studioesempio.it', 'vecchio-studioesempio.it']);
+    expect(evaluateTenant(s, { now: NOW }).domains.map((d) => d.name)).toEqual(['studioesempio.it', 'vecchio-studioesempio.it']);
   });
 });
 
@@ -152,7 +186,7 @@ describe('riepilogo', () => {
   it('unisce licenze e controlli del tenant', () => {
     const d = evaluateTenantData(sample(), { now: NOW, prices: { O365_BUSINESS_PREMIUM: 10 } });
     // senza il report delle caselle anche la condivisa con licenza conta come sprecata
-    expect(summarizeTenant(d)).toEqual({ takenAt: d.takenAt, availableLicenses: 3, wastedLicenses: 3, monthlyWaste: 40, crit: 2, warn: 6 });
+    expect(summarizeTenant(d)).toMatchObject({ takenAt: d.takenAt, availableLicenses: 3, wastedLicenses: 3, monthlyWaste: 40, crit: 2, warn: 6 });
   });
 });
 

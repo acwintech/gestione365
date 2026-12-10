@@ -173,9 +173,10 @@ Anteprima nel browser con dati di esempio (`npm run build` e si apre `out/render
 ### Fase 2 — Login e multi-cliente ✅ in gran parte anticipata nella Fase 1
 Fatto: partizioni per cliente, MSAL con cache cifrata (Portachiavi), consenso admin + login, verifica,
 stato del collegamento, portali già autenticati (8 portali, SharePoint dal dominio del tenant).
-Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditional Access di un cliente vero.
+Fatto dopo: rinnovo silenzioso degli accessi all'avvio (Fase 5), due clienti reali collegati insieme.
+Resta: Conditional Access di un cliente vero.
 
-### Fase 3 — Caselle ✅ (10/12/2026, da provare su un tenant reale)
+### Fase 3 — Caselle ✅ (10/12/2026, provata su due tenant reali)
 - `pwsh/mailboxes.ps1` raccoglie i dati grezzi (token su stdin, avanzamento su stderr, risultato su stdout);
   Graph aggiunge account, licenze (piani di servizio degli abbonamenti) e ultima attività.
 - Ogni aggiornamento è uno **snapshot grezzo** in SQLite (`snapshots`): le regole si applicano in lettura,
@@ -185,9 +186,9 @@ Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditi
 - Vista Caselle: indicatori, filtri, tabella ordinabile, dettaglio, policy con tutti i tag; Panoramica con
   «Da guardare»; registro con i numeri dell'ultimo aggiornamento.
 - Export **PDF** per il cliente (`src/core/report-html.ts` → `printToPDF`) e **CSV** per Excel.
-- Resta: trend e stima di riempimento (servono più snapshot: Fase 5).
+- Trend e stima di riempimento: arrivati con la Fase 5.
 
-### Fase 4 — Licenze e impostazioni del tenant ✅ (10/12/2026, da provare su un tenant reale)
+### Fase 4 — Licenze e impostazioni del tenant ✅ (10/12/2026, provata su due tenant reali)
 - **Un aggiornamento solo per le due sezioni, separato dalle caselle** (secondi, non minuti): Graph
   (`src/main/graph-tenant.ts`) + `pwsh/tenant.ps1` + DNS (`src/main/dns.ts`), salvato come snapshot `tenant`.
   Ogni fonte e ogni singolo dato può mancare da solo: il controllo diventa «non letto» con il motivo.
@@ -210,8 +211,26 @@ Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditi
   mescola); Graph ritenta da solo su 429/503 e l'annullamento ferma anche le letture Graph.
 - Resta: report PDF di Licenze e Tenant per il cliente; i due permessi «futuri» non sono ancora usati.
 
-### Fase 5 — Panoramica e storico
-Snapshot a ogni aggiornamento, panoramica multi-cliente col semaforo, trend e stima di riempimento.
+### Fase 5 — Panoramica e storico ✅ (10/12/2026)
+- **Storico compatto** (`mailbox_history`: cliente, casella, data, byte) scritto a ogni aggiornamento e ricostruito
+  dagli snapshot già salvati: i trend non rileggono gli snapshot.
+- **Trend e stima di riempimento** (`src/core/trend.ts`): retta ai minimi quadrati sugli ultimi sei mesi, crescita
+  al mese e data stimata per casella principale e archivio. Serve almeno una settimana di aggiornamenti.
+  Segnalazione «si riempie presto» (attenzione, mai critico: è una previsione) entro la soglia del cliente.
+- **Panoramica multi-cliente col semaforo** (`src/core/overview.ts`): rosso / ambra / verde / grigio con i motivi;
+  ambra anche per accesso da rinnovare, dati più vecchi di 14 giorni, cambiamenti da guardare.
+- **Accettato con nota** (`src/core/accept.ts`, tabella `accepted_issues`): una segnalazione nota e voluta resta
+  visibile ma non conta in stati e semaforo. Vale per il fatto accettato (la destinazione dell'inoltro, l'elenco
+  degli amministratori, il numero di licenze libere): se cambia, torna aperta da sola.
+- **Cosa è cambiato** (`src/core/changes.ts`): confronto dei dati grezzi con l'ultimo aggiornamento di almeno 20 ore
+  prima (o il più vecchio, se sono tutti recenti). Da guardare: nuovo Global Admin, nuovo inoltro, nuova app o
+  nuovi permessi, policy disattivate, MFA persa, SMTP AUTH riattivato, DNS cambiato, abbonamento scaduto.
+- **Soglie per cliente** (colonna `clients.thresholds`): attenzione, critico, archiviazione ferma, inattività,
+  stima di riempimento. Valgono per caselle, licenze, report PDF.
+- **Rinnovo silenzioso all'avvio** di tutti i clienti collegati: solo un rifiuto di Microsoft porta a «da
+  ricollegare»; senza rete non cambia nulla.
+- CSV con crescita, stima e segnalazioni accettate; PDF con crescita e accettazioni nel dettaglio.
+- Resta: «aggiorna tutti i clienti» con un clic; report PDF di Licenze e Tenant; pulizia degli snapshot vecchi.
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)

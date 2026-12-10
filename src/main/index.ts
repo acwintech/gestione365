@@ -8,7 +8,7 @@ import { registerIpc } from './ipc';
 import { htmlToPdf } from './pdf';
 import { evaluate } from '@core/mailboxes';
 import { mailboxReportHtml } from '@core/report-html';
-import { sampleSnapshot } from '@core/sample';
+import { sampleHistory, sampleSnapshot } from '@core/sample';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -93,7 +93,8 @@ app.whenReady().then(async () => {
   // Sviluppo: `npm run sample-pdf` genera il report PDF del tenant di esempio e chiude.
   const samplePdf = process.env.G365_SAMPLE_PDF;
   if (samplePdf && !app.isPackaged) {
-    const report = evaluate(sampleSnapshot());
+    const snap = sampleSnapshot();
+    const report = evaluate(snap, { history: sampleHistory(snap) });
     const client = { name: 'Studio Esempio', tenantName: 'Studio Esempio S.r.l.', tenantDomain: 'studioesempio.onmicrosoft.com', tenantId: '00000000-1111-2222-3333-444444444444' };
     const { writeFile } = await import('node:fs/promises');
     await writeFile(samplePdf, await htmlToPdf((fontCss) => mailboxReportHtml({ client, report, fontCss }), 'Studio Esempio · Report caselle e archiviazione'));

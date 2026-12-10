@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Copy } from 'lucide-react';
-import type { ClientStatus } from '@shared/types';
-import { initials, STATUS_LABEL } from '@/lib/format';
+import type { ClientLight, ClientStatus } from '@shared/types';
+import { initials, LIGHT_LABEL, STATUS_LABEL } from '@/lib/format';
 
 /** Tonalità fredda stabile per cliente (180–260): stesso nome, stesso colore ovunque. */
 export function hueFor(name: string): number {
@@ -24,6 +25,16 @@ export function Monogram({ name, size, all }: { name: string; size?: 'lg'; all?:
 
 export function StatusDot({ status }: { status: ClientStatus }) {
   return <span className={`dot dot--${status}`} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} />;
+}
+
+/**
+ * Semaforo del cliente: il colore dice come sta, il `title` perché.
+ * Lampeggia se l'accesso va rinnovato, è vuoto se il cliente non è mai stato collegato.
+ */
+export function LightDot({ light, status }: { light: ClientLight; status: ClientStatus }) {
+  const lines = [LIGHT_LABEL[light.light], ...light.reasons];
+  const mark = status === 'da-ricollegare' ? ' light--relink' : status === 'nuovo' ? ' light--new' : '';
+  return <span className={`dot light light--${light.light}${mark}`} role="img" title={lines.join('\n')} aria-label={lines.join(', ')} />;
 }
 
 export function StatusBadge({ status }: { status: ClientStatus }) {
@@ -53,19 +64,36 @@ export function CopyButton({ value, label = 'Copia' }: { value: string; label?: 
   );
 }
 
+/** Dialogo modale, fuori dal flusso della pagina: può aprirsi anche da dentro un pannello o una tabella. */
 export function Modal({ children, onClose, footer }: { children: ReactNode; onClose: () => void; footer: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  // chi aveva il fuoco prima dell'apertura: lo riprende alla chiusura
+  const opener = useRef(document.activeElement);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // in cattura e senza propagare: Esc chiude solo il dialogo, non il pannello che gli sta sotto
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
-  return (
+  useEffect(() => {
+    const el = box.current;
+    return () => {
+      // solo a dialogo davvero rimosso (StrictMode ripete gli effetti con il dialogo ancora aperto)
+      if (!el?.isConnected && opener.current instanceof HTMLElement) opener.current.focus();
+    };
+  }, []);
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true">
+      <div className="modal" role="dialog" aria-modal="true" ref={box}>
         <div className="modal__body">{children}</div>
         <div className="modal__foot">{footer}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

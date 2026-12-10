@@ -4,6 +4,7 @@ import type { Client, Issue, LicenseReport, SkuRow, SubscriptionView, TenantData
 import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
 import { duration, euro, relative, shortDate } from '@/lib/format';
 import { useToast } from '@/components/toasts';
+import { Accept, AcceptedCount } from '@/components/Accept';
 import { Meter, SEV_LABEL, SevIcon, Stat } from './Mailboxes';
 
 /** Pulsante «Aggiorna» di Licenze e Tenant: è un solo aggiornamento per le due sezioni. */
@@ -32,7 +33,7 @@ export function TenantSyncButton({ client }: { client: Client }) {
 }
 
 /** Riga «aggiornato X fa» o avanzamento, con il pulsante; condivisa con la scheda Tenant. */
-export function TenantToolbar({ client, data }: { client: Client; data: TenantData }) {
+export function TenantToolbar({ client, data, accepted }: { client: Client; data: TenantData; accepted: number }) {
   const { syncing, progress } = useTenant();
   const p = progress[client.id];
   return (
@@ -50,6 +51,7 @@ export function TenantToolbar({ client, data }: { client: Client; data: TenantDa
         ) : (
           <span className="muted">
             Aggiornato <b className="toolbar__strong">{relative(data.takenAt)}</b> · {shortDate(data.takenAt)} · in {duration(data.durationMs)}
+            <AcceptedCount n={accepted} />
           </span>
         )}
       </div>
@@ -121,7 +123,7 @@ export function Licenses({ client }: { client: Client }) {
 
   return (
     <>
-      <TenantToolbar client={client} data={data} />
+      <TenantToolbar client={client} data={data} accepted={s.accepted} />
 
       <section className="stats stats--lic" aria-label="Riepilogo licenze">
         <Stat
@@ -197,7 +199,7 @@ export function Licenses({ client }: { client: Client }) {
         </table>
       </div>
 
-      <Users report={lic} />
+      <Users clientId={client.id} report={lic} />
 
       {lic.sharedNeedingLicense.length > 0 && (
         <section style={{ marginTop: 40 }}>
@@ -250,12 +252,14 @@ export function Licenses({ client }: { client: Client }) {
   );
 }
 
-function IssueLines({ issues }: { issues: Issue[] }) {
+/** Ciò che non va su un abbonamento o un utente (`owner`); le segnalazioni accettate con nota restano, attenuate. */
+function IssueLines({ clientId, owner, issues }: { clientId: string; owner: string; issues: Issue[] }) {
   return (
     <ul className="row-issues selectable">
       {issues.map((i) => (
-        <li key={i.code + i.text} className={`row-issues__i--${i.sev}`}>
+        <li key={i.key} className={i.accepted ? 'is-accepted' : `row-issues__i--${i.sev}`}>
           {i.text}
+          <Accept clientId={clientId} item={i} what={`${owner}: ${i.text}`} />
         </li>
       ))}
     </ul>
@@ -308,7 +312,7 @@ function SkuRows({ clientId, sku: k }: { clientId: string; sku: SkuRow }) {
         <tr className="issues-row">
           <td />
           <td colSpan={7}>
-            <IssueLines issues={k.issues} />
+            <IssueLines clientId={clientId} owner={k.name} issues={k.issues} />
           </td>
         </tr>
       )}
@@ -379,7 +383,7 @@ function PriceInput({ clientId, sku }: { clientId: string; sku: SkuRow }) {
   );
 }
 
-function Users({ report }: { report: LicenseReport }) {
+function Users({ clientId, report }: { clientId: string; report: LicenseReport }) {
   const flagged = useMemo(() => report.users.filter((u) => u.status !== 'ok'), [report]);
   const [onlyFlagged, setOnlyFlagged] = useState(flagged.length > 0);
   const [q, setQ] = useState('');
@@ -435,7 +439,7 @@ function Users({ report }: { report: LicenseReport }) {
           </thead>
           <tbody>
             {rows.map((u) => {
-              const inactive = u.issues.some((i) => i.code === 'inactive-licensed' || i.code === 'never-signed-in');
+              const inactive = u.issues.some((i) => !i.accepted && (i.code === 'inactive-licensed' || i.code === 'never-signed-in'));
               return (
                 <tr key={u.id}>
                   <td className="sev-cell" title={SEV_LABEL[u.status]}>
@@ -447,7 +451,7 @@ function Users({ report }: { report: LicenseReport }) {
                       <span className="who__name ellipsis" title={u.name}>
                         {u.name}
                       </span>
-                      {!u.enabled && <span className="tag">disattivato</span>}
+                      {!u.enabled && <span className="tag">{u.shared ? 'accesso diretto disattivato' : 'account disattivato'}</span>}
                       {u.guest && <span className="tag">ospite</span>}
                       {u.shared && <span className="tag">condivisa</span>}
                     </div>
@@ -472,7 +476,7 @@ function Users({ report }: { report: LicenseReport }) {
                       </span>
                     </td>
                   )}
-                  <td>{u.issues.length ? <IssueLines issues={u.issues} /> : <span className="muted">—</span>}</td>
+                  <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} /> : <span className="muted">—</span>}</td>
                   <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>
                 </tr>
               );

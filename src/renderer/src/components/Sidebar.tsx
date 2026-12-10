@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Monitor, Moon, Plus, Search, Settings, Sun } from 'lucide-react';
 import type { Client, Theme } from '@shared/types';
-import { Monogram, StatusDot } from './ui';
+import { useClientLights } from '@/lib/lights';
+import { LightDot, Monogram } from './ui';
 
 const THEME_NEXT: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
 const THEME_LABEL: Record<Theme, string> = { system: 'Tema: come il sistema', light: 'Tema: chiaro', dark: 'Tema: scuro' };
@@ -19,6 +20,7 @@ interface Props {
 export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme, onTheme }: Props) {
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
+  const lights = useClientLights(clients);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -38,7 +40,13 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
     return clients.filter((c) => [c.name, c.tenantName, c.tenantDomain, c.upn].some((v) => v?.toLowerCase().includes(s)));
   }, [clients, q]);
 
-  const toFix = clients.filter((c) => c.status !== 'collegato').length;
+  // «da sistemare» solo i clienti col semaforo rosso; un avviso è «da migliorare»
+  let red = 0;
+  let amber = 0;
+  for (const l of lights.values()) {
+    if (l.light === 'crit') red++;
+    else if (l.light === 'warn') amber++;
+  }
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
@@ -68,7 +76,9 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
           <Monogram name="" all />
           <span>
             <div className="nav-item__name">Tutti i clienti</div>
-            <div className="nav-item__sub">{toFix ? `${toFix} da sistemare` : 'tutti collegati'}</div>
+            <div className="nav-item__sub" title={red && amber ? `${red} da sistemare · ${amber} da migliorare` : undefined}>
+              {red ? `${red} da sistemare` : amber ? `${amber} da migliorare` : 'nessuna segnalazione'}
+            </div>
           </span>
           <span className="nav-item__count">{clients.length}</span>
         </button>
@@ -85,7 +95,7 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
               <div className="nav-item__name">{c.name}</div>
               <div className="nav-item__sub">{c.tenantDomain?.replace('.onmicrosoft.com', '') ?? 'non collegato'}</div>
             </span>
-            <StatusDot status={c.status} />
+            <LightDot light={lights.get(c.id)!} status={c.status} />
           </button>
         ))}
         {q && !filtered.length && <div className="nav-empty">Nessun cliente corrisponde a «{q}».</div>}

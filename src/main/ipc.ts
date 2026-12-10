@@ -2,10 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
-import { evaluate } from '@core/mailboxes';
+import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { TREND_WINDOW_DAYS } from '@core/trend';
+import { NOTE_MAX } from '@core/accept';
 import { tenantConflict } from '@core/clients';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
@@ -128,6 +130,7 @@ export function registerIpc(store: Store, dataDir: string) {
       await getAuth().forget(c, shared ? undefined : c.homeAccountId);
     }
     store.removeClient(id);
+    reports.delete(id);
     return true as const;
   });
   handle('clients:consent', async (id: string) => {
@@ -145,17 +148,43 @@ export function registerIpc(store: Store, dataDir: string) {
       return toPublic(store.updateClient(id, { status: 'collegato', lastError: undefined }));
     });
   });
+  // All'avvio: rinnova in silenzio l'accesso di ogni cliente collegato. Tiene vivi i token di chi non
+  // viene aperto da settimane e dice subito chi va ricollegato.
+  handle('clients:renewAll', async () => {
+    if (!store.getSetting('clientId')) return store.listClients().map(toPublic);
+    for (const c of store.listClients()) {
+      if (!c.homeAccountId || c.status === 'nuovo') continue;
+      try {
+        await getAuth().token(c, GRAPH_SCOPES, true);
+        if (c.status !== 'collegato') store.updateClient(c.id, { status: 'collegato', lastError: undefined });
+      } catch (e) {
+        // Solo un rifiuto di Microsoft cambia lo stato: senza rete, o per un errore passeggero, resta com'è.
+        if (e instanceof AuthError) store.updateClient(c.id, { status: 'da-ricollegare', lastError: e.message });
+      }
+    }
+    return store.listClients().map(toPublic);
+  });
 
   // ---------- Caselle ----------
   const running = new Map<string, AbortController>();
-  const reports = new Map<number, MailboxReport>(); // per id dello snapshot: si valuta una volta sola
+  // Ultimo report valutato per cliente. Dipende dallo snapshot, dallo storico, dalle soglie e dalle
+  // accettazioni del cliente: chi cambia una di queste cose lo toglie da qui.
+  const reports = new Map<string, { snapId: number; report: MailboxReport }>();
 
   function latestReport(clientId: string): MailboxReport | null {
     const snap = store.latestSnapshot<MailboxSnapshot>(clientId, 'mailboxes');
     if (!snap) return null;
-    let r = reports.get(snap.id);
-    if (!r) reports.set(snap.id, (r = evaluate(snap.data)));
-    return r;
+    const cached = reports.get(clientId);
+    if (cached?.snapId === snap.id) return cached.report;
+    const { takenAt } = snap.data;
+    const report = evaluate(snap.data, {
+      thresholds: store.getClient(clientId).thresholds,
+      history: store.mailboxHistory(clientId, new Date(Date.parse(takenAt) - TREND_WINDOW_DAYS * 86_400_000).toISOString()),
+      accepted: store.accepted(clientId),
+      previous: store.baselineSnapshot<MailboxSnapshot>(clientId, 'mailboxes', { id: snap.id, takenAt }),
+    });
+    reports.set(clientId, { snapId: snap.id, report });
+    return report;
   }
 
   handle('mailboxes:get', (id: string) => latestReport(id));
@@ -180,11 +209,9 @@ export function registerIpc(store: Store, dataDir: string) {
       ]);
       send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
       const snap: MailboxSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, exo, graph };
-      const snapId = store.addSnapshot(id, 'mailboxes', snap.takenAt, snap.durationMs, snap);
-      const report = evaluate(snap);
-      reports.set(snapId, report);
+      store.addSnapshot(id, 'mailboxes', snap.takenAt, snap.durationMs, snap);
       if (c.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
-      return report;
+      return latestReport(id)!;
     } finally {
       running.delete(id);
     }
@@ -199,7 +226,7 @@ export function registerIpc(store: Store, dataDir: string) {
     const out: Record<string, ClientSummary> = {};
     for (const c of store.listClients()) {
       const r = latestReport(c.id);
-      if (r) out[c.id] = { ...r.summary, takenAt: r.takenAt };
+      if (r) out[c.id] = { ...r.summary, takenAt: r.takenAt, changes: r.changes?.items.filter((x) => x.sev === 'warn').length ?? 0 };
     }
     return out;
   });
@@ -229,7 +256,7 @@ export function registerIpc(store: Store, dataDir: string) {
     const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     if (res.canceled || !res.filePath) return null;
     const when = new Date(r.takenAt).toLocaleDateString('it-IT');
-    const pdf = await htmlToPdf((fontCss) => mailboxReportHtml({ client: c, report: r, fontCss }), `${c.name} · Report caselle e archiviazione · dati del ${when}`);
+    const pdf = await htmlToPdf((fontCss) => mailboxReportHtml({ client: c, report: r, fontCss, thresholds: r.thresholds }), `${c.name} · Report caselle e archiviazione · dati del ${when}`);
     await writeFile(res.filePath, pdf);
     shell.showItemInFolder(res.filePath);
     return res.filePath;
@@ -237,12 +264,19 @@ export function registerIpc(store: Store, dataDir: string) {
 
   // ---------- Licenze e tenant ----------
   // Un aggiornamento solo per entrambe le sezioni, separato dalle caselle: Graph + pwsh/tenant.ps1 + DNS.
-  // La valutazione si rifà a ogni lettura: dipende anche dai prezzi e dall'ultimo report delle caselle.
+  // La valutazione si rifà a ogni lettura: dipende anche dai prezzi, dalle accettazioni e dall'ultimo report delle caselle.
   const runningTenant = new Map<string, AbortController>();
 
   function tenantData(clientId: string): TenantData | null {
     const snap = store.latestSnapshot<TenantSnapshot>(clientId, 'tenant');
-    return snap ? evaluateTenantData(snap.data, { prices: store.prices(), mailboxes: latestReport(clientId) }) : null;
+    if (!snap) return null;
+    return evaluateTenantData(snap.data, {
+      prices: store.prices(),
+      mailboxes: latestReport(clientId),
+      inactiveDays: store.getClient(clientId).thresholds?.inactiveDays,
+      accepted: store.accepted(clientId),
+      previous: store.baselineSnapshot<TenantSnapshot>(clientId, 'tenant', { id: snap.id, takenAt: snap.data.takenAt }),
+    });
   }
 
   handle('tenant:get', (id: string) => tenantData(id));
@@ -286,7 +320,7 @@ export function registerIpc(store: Store, dataDir: string) {
       const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
       store.addSnapshot(id, 'tenant', snap.takenAt, snap.durationMs, snap);
       if (c.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
-      return evaluateTenantData(snap, { prices: store.prices(), mailboxes: latestReport(id) });
+      return tenantData(id)!;
     } finally {
       runningTenant.delete(id);
     }
@@ -311,6 +345,30 @@ export function registerIpc(store: Store, dataDir: string) {
     if (price !== null && !(typeof price === 'number' && Number.isFinite(price) && price >= 0)) throw new Error('Il prezzo deve essere un numero, zero o più');
     store.setPrice(part, price);
     return true as const;
+  });
+
+  // ---------- Accettato con nota, soglie ----------
+  handle('issues:accept', (clientId: string, key: string, fp: string, note: string) => {
+    if (typeof key !== 'string' || !key || typeof fp !== 'string') throw new Error('Segnalazione non valida');
+    const text = typeof note === 'string' ? note.trim() : '';
+    if (!text) throw new Error('Scrivi una nota: serve a ricordare perché la segnalazione è stata accettata');
+    if (text.length > NOTE_MAX) throw new Error(`La nota può avere al massimo ${NOTE_MAX} caratteri`);
+    store.accept(store.getClient(clientId).id, key, fp, text);
+    reports.delete(clientId);
+    return true as const;
+  });
+  handle('issues:unaccept', (clientId: string, key: string) => {
+    store.unaccept(clientId, key);
+    reports.delete(clientId);
+    return true as const;
+  });
+  handle('clients:setThresholds', (id: string, values: Thresholds | null) => {
+    // Valori uguali a quelli predefiniti non sono «soglie personalizzate»: non si salvano.
+    const t = values === null ? null : resolveThresholds(values);
+    const custom = t && (Object.keys(DEFAULT_THRESHOLDS) as (keyof Thresholds)[]).some((k) => t[k] !== DEFAULT_THRESHOLDS[k]);
+    const c = store.setThresholds(store.getClient(id).id, custom ? t : null);
+    reports.delete(id);
+    return toPublic(c);
   });
 
   // ---------- Portali ----------

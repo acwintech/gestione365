@@ -33,7 +33,8 @@ http qualsiasi. Fuori da Electron l'app usa clienti di esempio (`src/renderer/sr
 ## Dove stanno i dati
 
 `~/Library/Application Support/Gestione 365/`:
-- `gestione365.db`: clienti, impostazioni, snapshot degli aggiornamenti e listino prezzi delle licenze (SQLite);
+- `gestione365.db`: clienti con le loro soglie, impostazioni, snapshot degli aggiornamenti, storico delle caselle,
+  segnalazioni accettate con nota e listino prezzi delle licenze (SQLite);
 - `token-cache.bin`: token, cifrati col Portachiavi;
 - `Partitions/`: sessioni dei portali, una per cliente.
 

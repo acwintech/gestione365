@@ -1,8 +1,11 @@
 import { ArrowRight, Plus } from 'lucide-react';
-import type { Client } from '@shared/types';
-import { Monogram, StatusBadge } from '@/components/ui';
-import { bytes, relative, today } from '@/lib/format';
+import type { Client, Light } from '@shared/types';
+import { LightDot, Monogram, StatusBadge } from '@/components/ui';
+import { bytes, day, growth, relative, shortDate, today } from '@/lib/format';
+import { useClientLights } from '@/lib/lights';
 import { useMailboxes } from '@/lib/mailboxes';
+import { useTenant } from '@/lib/tenant';
+import { Stat } from './Mailboxes';
 
 interface Props {
   clients: Client[];
@@ -10,8 +13,13 @@ interface Props {
   onNew: () => void;
 }
 
+/** Prima chi va guardato: rossi, ambra, verdi, e in fondo chi non ha dati. */
+const LIGHT_ORDER: Record<Light, number> = { crit: 0, warn: 1, ok: 2, nd: 3 };
+
 export function Overview({ clients, onOpen, onNew }: Props) {
-  const { summaries } = useMailboxes();
+  const mailboxes = useMailboxes().summaries;
+  const tenants = useTenant().summaries;
+  const lights = useClientLights(clients);
   if (!clients.length) {
     return (
       <div className="page">
@@ -31,15 +39,10 @@ export function Overview({ clients, onOpen, onNew }: Props) {
     );
   }
 
-  const linked = clients.filter((c) => c.status === 'collegato').length;
+  const count: Record<Light, number> = { crit: 0, warn: 0, ok: 0, nd: 0 };
+  for (const l of lights.values()) count[l.light]++;
   const relink = clients.filter((c) => c.status === 'da-ricollegare').length;
-  const fresh = clients.filter((c) => c.status === 'nuovo').length;
-  // Prima chi va sistemato, poi gli altri in ordine alfabetico
-  const order = { 'da-ricollegare': 0, nuovo: 1, collegato: 2 } as const;
-  const crit = (id: string) => summaries[id]?.crit ?? -1;
-  const rows = [...clients].sort((a, b) => order[a.status] - order[b.status] || crit(b.id) - crit(a.id) || a.name.localeCompare(b.name, 'it'));
-  const totalCrit = Object.entries(summaries).reduce((n, [id, s]) => n + (clients.some((c) => c.id === id) ? s.crit : 0), 0);
-  const synced = clients.filter((c) => summaries[c.id]).length;
+  const rows = [...clients].sort((a, b) => LIGHT_ORDER[lights.get(a.id)!.light] - LIGHT_ORDER[lights.get(b.id)!.light] || a.name.localeCompare(b.name, 'it'));
 
   return (
     <div className="page">
@@ -53,109 +56,149 @@ export function Overview({ clients, onOpen, onNew }: Props) {
       </header>
 
       <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo">
-        <div className="stat" style={{ '--i': 0 } as React.CSSProperties}>
-          <div className="eyebrow">Clienti</div>
-          <div className="stat__value">{clients.length}</div>
-        </div>
-        <div className="stat stat--ok" style={{ '--i': 1 } as React.CSSProperties}>
-          <div className="eyebrow">Collegati</div>
-          <div className="stat__value">{linked}</div>
-        </div>
-        <div className={`stat${relink ? ' stat--warn' : ''}`} style={{ '--i': 2 } as React.CSSProperties}>
-          <div className="eyebrow">Da ricollegare</div>
-          <div className={`stat__value${relink ? '' : ' stat__value--empty'}`}>{relink}</div>
-        </div>
-        <div className="stat" style={{ '--i': 3 } as React.CSSProperties}>
-          <div className="eyebrow">Mai collegati</div>
-          <div className={`stat__value${fresh ? '' : ' stat__value--empty'}`}>{fresh}</div>
-        </div>
-        <div className={`stat${totalCrit ? ' stat--crit' : ''}`} style={{ '--i': 4 } as React.CSSProperties}>
-          <div className="eyebrow">Caselle critiche</div>
-          <div className={`stat__value${synced ? '' : ' stat__value--empty'}`}>{synced ? totalCrit : '—'}</div>
-          <div className="stat__note">{synced ? `su ${synced} ${synced === 1 ? 'cliente aggiornato' : 'clienti aggiornati'}` : 'nessun cliente aggiornato'}</div>
-        </div>
+        <Stat i={0} label="Da sistemare" value={String(count.crit)} empty={!count.crit} tone={count.crit ? 'crit' : undefined} note="almeno un problema critico" />
+        <Stat i={1} label="Da migliorare" value={String(count.warn)} empty={!count.warn} tone={count.warn ? 'warn' : undefined} note="avvisi o cambiamenti" />
+        <Stat i={2} label="In regola" value={String(count.ok)} empty={!count.ok} tone={count.ok ? 'ok' : undefined} note={`su ${clients.length === 1 ? '1 cliente' : `${clients.length} clienti`}`} />
+        <Stat i={3} label="Senza dati" value={String(count.nd)} empty={!count.nd} note="mai collegati o mai aggiornati" />
+        <Stat i={4} label="Da ricollegare" value={String(relink)} empty={!relink} tone={relink ? 'warn' : undefined} note="accesso da rinnovare" />
       </section>
 
       <div className="section-head">
         <h2 className="section-title">Tutti i tenant</h2>
         <span className="muted" style={{ fontSize: 12.5 }}>
-          Numeri dell’ultimo aggiornamento delle caselle di ogni cliente
+          Numeri dell’ultimo aggiornamento di caselle, licenze e tenant
         </span>
       </div>
 
-      <div className="ledger-wrap">
-      <table className="ledger ledger--fixed">
-        <colgroup>
-          <col />
-          <col style={{ width: 142 }} />
-          <col style={{ width: 74 }} />
-          <col style={{ width: 96 }} />
-          <col style={{ width: 78 }} />
-          <col style={{ width: 92 }} />
-          <col style={{ width: 120 }} />
-          <col style={{ width: 36 }} />
-        </colgroup>
-        <thead>
-          <tr>
-            <th>Cliente</th>
-            <th>Stato</th>
-            <th className="num">Caselle</th>
-            <th className="num">Spazio</th>
-            <th className="num">Critiche</th>
-            <th className="num">Attenzione</th>
-            <th>Aggiornato</th>
-            <th aria-hidden />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((c, i) => (
-            <tr key={c.id} style={{ '--i': i } as React.CSSProperties} onClick={() => onOpen(c.id)}>
-              <td>
-                <div className="who">
-                  <Monogram name={c.name} />
-                  <div style={{ minWidth: 0 }}>
-                    <div className="who__name ellipsis">{c.name}</div>
-                    <div className="who__sub ellipsis" title={c.tenantDomain}>
-                      {c.tenantDomain ? c.tenantDomain.replace(/\.onmicrosoft\.com$/i, '') : 'da collegare'}
-                    </div>
-                  </div>
-                </div>
-              </td>
-              <td>
-                <StatusBadge status={c.status} />
-              </td>
-              <SummaryCells id={c.id} />
-              <td style={{ width: 28 }}>
-                <ArrowRight size={15} className="row-go" />
-              </td>
+      <div className="ledger-wrap ledger-wrap--scroll">
+        <table className="ledger ledger--fixed reg">
+          <colgroup>
+            <col style={{ width: 36 }} />
+            <col />
+            <col style={{ width: 76 }} />
+            <col style={{ width: 106 }} />
+            <col style={{ width: 92 }} />
+            <col style={{ width: 76 }} />
+            <col style={{ width: 86 }} />
+            <col style={{ width: 100 }} />
+            <col style={{ width: 30 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>
+                <span className="sr-only">Semaforo</span>
+              </th>
+              <th title="Sotto il nome, il primo motivo del semaforo; a destra lo stato dell’accesso">Cliente</th>
+              <th className="num" title="Caselle critiche / da attenzionare">
+                Caselle
+              </th>
+              <th className="num" title="Spazio usato dalle caselle principali e crescita al mese">
+                Spazio
+              </th>
+              <th className="num" title="Licenze pagate e non assegnate; sotto, quelle assegnate a utenti disattivati o inattivi">
+                Licenze
+              </th>
+              <th className="num" title="Controlli del tenant da sistemare / da migliorare">
+                Tenant
+              </th>
+              <th title="Prossimo rinnovo o scadenza tra gli abbonamenti a pagamento">Rinnovo</th>
+              <th title="Il più vecchio tra l’aggiornamento delle caselle e quello di licenze e tenant">Aggiornato</th>
+              <th aria-hidden />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((c, i) => {
+              const light = lights.get(c.id)!;
+              const m = mailboxes[c.id];
+              const t = tenants[c.id];
+              const domain = c.tenantDomain?.replace(/\.onmicrosoft\.com$/i, '');
+              const renewal = t?.nextRenewal;
+              // il più vecchio dei due: è quello che dice quanto ci si può fidare della riga
+              const oldest = m && t ? (m.takenAt < t.takenAt ? m.takenAt : t.takenAt) : (m ?? t)?.takenAt;
+              return (
+                <tr key={c.id} style={{ '--i': i } as React.CSSProperties} onClick={() => onOpen(c.id)}>
+                  <td>
+                    <LightDot light={light} status={c.status} />
+                  </td>
+                  <td>
+                    <div className="who">
+                      <Monogram name={c.name} />
+                      <div className="reg__id">
+                        {/* nome e accesso sulla prima riga: sotto, il motivo ha tutta la larghezza */}
+                        <div className="reg__top">
+                          <span className="who__name ellipsis" title={c.tenantDomain}>
+                            {c.name}
+                          </span>
+                          <StatusBadge status={c.status} />
+                        </div>
+                        {light.reasons.length ? (
+                          <div className={`who__sub reg__why reg__why--${light.light}`} title={light.reasons.join('\n')}>
+                            <span className="ellipsis">{light.reasons[0]}</span>
+                            {light.reasons.length > 1 && <span className="more">+{light.reasons.length - 1}</span>}
+                          </div>
+                        ) : (
+                          <div className="who__sub ellipsis">{domain ?? 'in regola'}</div>
+                        )}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="num">{m ? <Pair crit={m.crit} warn={m.warn} /> : <span className="placeholder-dash">—</span>}</td>
+                  <td className="num">
+                    {m ? (
+                      <>
+                        {bytes(m.usedBytes)}
+                        {m.growthPerMonth != null && <div className="who__sub">{growth(m.growthPerMonth)}</div>}
+                      </>
+                    ) : (
+                      <span className="placeholder-dash">—</span>
+                    )}
+                  </td>
+                  <td className="num">
+                    {t ? (
+                      <>
+                        <span className={t.availableLicenses ? undefined : 'placeholder-dash'}>{t.availableLicenses}</span>
+                        {t.wastedLicenses > 0 && <div className="who__sub txt-warn">{t.wastedLicenses === 1 ? '1 sprecata' : `${t.wastedLicenses} sprecate`}</div>}
+                      </>
+                    ) : (
+                      <span className="placeholder-dash">—</span>
+                    )}
+                  </td>
+                  <td className="num">{t ? <Pair crit={t.crit} warn={t.warn} /> : <span className="placeholder-dash">—</span>}</td>
+                  <td className="cell-small">
+                    {renewal ? (
+                      <span className={`mono${renewal.days <= 30 ? ' txt-warn' : ''}`} title={`${renewal.name} · ${renewal.days === 0 ? 'oggi' : renewal.days === 1 ? 'domani' : `tra ${renewal.days} giorni`}`}>
+                        {day(renewal.date)}
+                      </span>
+                    ) : (
+                      <span className="placeholder-dash">—</span>
+                    )}
+                  </td>
+                  <td
+                    className={`cell-small${m && t ? '' : ' muted'}`}
+                    title={`Caselle: ${m ? shortDate(m.takenAt) : 'mai lette'}\nLicenze e tenant: ${t ? shortDate(t.takenAt) : 'mai letti'}`}
+                  >
+                    {oldest ? relative(oldest) : 'mai'}
+                  </td>
+                  <td>
+                    <ArrowRight size={15} className="row-go" />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );
 }
 
-function SummaryCells({ id }: { id: string }) {
-  const s = useMailboxes().summaries[id];
-  if (!s)
-    return (
-      <>
-        <td className="num placeholder-dash">—</td>
-        <td className="num placeholder-dash">—</td>
-        <td className="num placeholder-dash">—</td>
-        <td className="num placeholder-dash">—</td>
-        <td className="muted">mai</td>
-      </>
-    );
+/** Critici / da attenzionare: lo zero resta, ma spento. */
+function Pair({ crit, warn }: { crit: number; warn: number }) {
   return (
     <>
-      <td className="num">{s.total}</td>
-      <td className="num">{bytes(s.usedBytes)}</td>
-      <td className={`num${s.crit ? ' num--crit' : ' placeholder-dash'}`}>{s.crit}</td>
-      <td className={`num${s.warn ? ' num--warn' : ' placeholder-dash'}`}>{s.warn}</td>
-      <td className="muted">{relative(s.takenAt)}</td>
+      <span className={crit ? 'num--crit' : 'placeholder-dash'}>{crit}</span>
+      <span className="reg__sep">/</span>
+      <span className={warn ? 'num--warn' : 'placeholder-dash'}>{warn}</span>
     </>
   );
 }

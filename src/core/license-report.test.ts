@@ -5,7 +5,7 @@ import { sampleSnapshot, sampleTenantSnapshot } from './sample';
 import type { TenantSnapshot } from './raw';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
-const mailboxes = evaluate(sampleSnapshot(NOW), undefined, NOW);
+const mailboxes = evaluate(sampleSnapshot(NOW), { now: NOW });
 const report = (s: TenantSnapshot = sampleTenantSnapshot(NOW), opts: LicenseOptions = { mailboxes }) => evaluateLicenses(s, { now: NOW, ...opts });
 const sku = (part: string, r = report()) => r.skus.find((s) => s.part === part)!;
 const user = (id: string, r = report()) => r.users.find((u) => u.id === id)!;

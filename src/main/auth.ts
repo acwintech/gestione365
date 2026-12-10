@@ -148,14 +148,18 @@ export class Auth {
     return acc;
   }
 
-  /** Token silenzioso per il tenant del cliente (refresh automatico). */
-  async token(client: ClientRecord, scopes: string[]): Promise<string> {
+  /**
+   * Token silenzioso per il tenant del cliente (refresh automatico).
+   * `forceRefresh`: non usa il token in cache ma ne chiede uno nuovo, così l'accesso viene davvero verificato.
+   */
+  async token(client: ClientRecord, scopes: string[], forceRefresh = false): Promise<string> {
     const account = await this.account(client);
     try {
       const r = await this.pca.acquireTokenSilent({
         account,
         scopes,
         authority: `https://login.microsoftonline.com/${client.tenantId}`,
+        forceRefresh,
       });
       return r.accessToken;
     } catch (e) {
