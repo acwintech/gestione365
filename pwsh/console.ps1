@@ -56,24 +56,93 @@ function __g365Analyze([string]$Text) {
 }
 
 $__g365Max = 200000
+$__g365MaxRows = 2000
 
-function __g365Run([string]$__g365Input) {
+# Un valore come testo: elenchi uniti con la virgola, null vuoto, testi lunghi tagliati.
+function __g365Str($v, [int]$Max = 400) {
+    if ($null -eq $v) { return '' }
+    if ($v -is [string]) { $t = $v }
+    elseif ($v -is [System.Collections.IEnumerable] -and $v -isnot [System.Collections.IDictionary]) { $t = (@($v) | ForEach-Object { [string]$_ }) -join ', ' }
+    else { $t = [string]$v }
+    if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) + '…' }
+    return $t
+}
+
+# Valori semplici (testo, numeri, date) e oggetti di formattazione (Format-Table/List) restano testo.
+function __g365IsRecord($o) {
+    if ($null -eq $o) { return $false }
+    $b = if ($o -is [psobject]) { $o.PSObject.BaseObject } else { $o }
+    if ($b -is [string] -or $b -is [ValueType] -or $b -is [System.Collections.IDictionary]) { return $false }
+    if ($b.GetType().FullName -like 'Microsoft.PowerShell.Commands.Internal.Format.*') { return $false }
+    return @($o.PSObject.Properties).Count -gt 0
+}
+
+# Le colonne che PowerShell mostrerebbe in tabella: la vista del tipo (file di formato), poi il
+# DefaultDisplayPropertySet, altrimenti le prime proprietà. Name diventa DisplayName quando c'è
+# (in Exchange Online Name è spesso un GUID); Database non dice nulla nel cloud.
+function __g365Columns($o) {
+    $props = @($o.PSObject.Properties.Name)
+    $cols = @()
+    foreach ($t in $o.PSTypeNames) {
+        $fd = Get-FormatData -TypeName ($t -replace '^Deserialized\.', '') -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $fd) { continue }
+        $view = $fd.FormatViewDefinition | Where-Object { $_.Control -is [System.Management.Automation.TableControl] } | Select-Object -First 1
+        if ($view) {
+            $cols = @($view.Control.Rows[0].Columns | Where-Object { $_.DisplayEntry.ValueType -eq 'Property' } | ForEach-Object { $_.DisplayEntry.Value })
+            if ($cols.Count) { break }
+        }
+    }
+    if (-not $cols.Count -and $o.PSStandardMembers.DefaultDisplayPropertySet) { $cols = @($o.PSStandardMembers.DefaultDisplayPropertySet.ReferencedPropertyNames) }
+    if (-not $cols.Count) { $cols = @($props | Where-Object { $_ -notin 'PSComputerName', 'RunspaceId', 'PSShowComputerName' } | Select-Object -First 8) }
+    $cols = @($cols | ForEach-Object { if ($_ -eq 'Name' -and $props -contains 'DisplayName') { 'DisplayName' } else { $_ } } | Where-Object { $_ -ne 'Database' -and $props -contains $_ } | Select-Object -Unique)
+    if (-not $cols.Count) { $cols = @($props | Select-Object -First 8) }
+    return $cols
+}
+
+function __g365Run([string]$__g365Input, [int]$__g365Width = 160) {
     $__g365Errors = [System.Collections.Generic.List[string]]::new()
+    $__g365Warnings = [System.Collections.Generic.List[string]]::new()
     $__g365Started = [DateTime]::UtcNow
     $__g365Text = ''
+    $__g365Table = $null
     try {
         $ErrorActionPreference = 'Continue'
         $__g365Sb = [scriptblock]::Create($__g365Input)
         $__g365Items = @(. $__g365Sb *>&1)
-        $__g365Plain = [System.Collections.Generic.List[object]]::new()
+        $__g365Objs = [System.Collections.Generic.List[object]]::new()
+        $__g365Host = [System.Collections.Generic.List[string]]::new()
         foreach ($i in $__g365Items) {
             if ($i -is [System.Management.Automation.ErrorRecord]) { $__g365Errors.Add($i.Exception.Message) }
-            elseif ($i -is [System.Management.Automation.WarningRecord]) { $__g365Plain.Add('AVVISO: ' + $i.Message) }
-            elseif ($i -is [System.Management.Automation.InformationRecord]) { $__g365Plain.Add([string]$i.MessageData) }
+            elseif ($i -is [System.Management.Automation.WarningRecord]) { $__g365Warnings.Add($i.Message) }
+            elseif ($i -is [System.Management.Automation.InformationRecord]) { $__g365Host.Add([string]$i.MessageData) }
             elseif ($i -is [System.Management.Automation.VerboseRecord] -or $i -is [System.Management.Automation.DebugRecord]) { }
-            else { $__g365Plain.Add($i) }
+            elseif ($null -ne $i) { $__g365Objs.Add($i) }
         }
-        if ($__g365Plain.Count) { $__g365Text = ($__g365Plain | Out-String -Width 160).TrimEnd() }
+        # oggetti tutti dello stesso tipo → tabella vera nell'app; il resto resta testo
+        $__g365AllRecords = $__g365Objs.Count -gt 0 -and -not ($__g365Objs | Where-Object { -not (__g365IsRecord $_) } | Select-Object -First 1)
+        # stesso tipo E stesse proprietà: due PSCustomObject diversi hanno lo stesso nome di tipo
+        if ($__g365AllRecords -and @($__g365Objs | ForEach-Object { $_.PSTypeNames[0] + '|' + (@($_.PSObject.Properties.Name) -join ',') } | Select-Object -Unique).Count -eq 1) {
+            $first = $__g365Objs[0]
+            $cols = __g365Columns $first
+            $rows = [System.Collections.Generic.List[object]]::new()
+            foreach ($o in ($__g365Objs | Select-Object -First $__g365MaxRows)) {
+                $rows.Add([string[]]@(foreach ($c in $cols) { __g365Str $o.$c }))
+            }
+            $__g365Table = [ordered]@{ columns = [string[]]$cols; rows = $rows; total = $__g365Objs.Count; props = $null }
+            if ($__g365Objs.Count -eq 1) {
+                # un oggetto solo: tutte le proprietà (l'app mostra prima quelle piene)
+                $__g365Table.props = [System.Collections.Generic.List[object]]::new()
+                foreach ($p in $first.PSObject.Properties) {
+                    if ($p.Name -in 'PSComputerName', 'RunspaceId', 'PSShowComputerName') { continue }
+                    try { $val = __g365Str $p.Value 2000 } catch { $val = '' }
+                    $__g365Table.props.Add([string[]]@($p.Name, $val))
+                }
+            }
+            if ($__g365Host.Count) { $__g365Text = ($__g365Host -join "`n") }
+        } else {
+            $all = @($__g365Host) + @($__g365Objs)
+            if ($all.Count) { $__g365Text = ($all | Out-String -Width $__g365Width).TrimEnd() }
+        }
     } catch {
         $__g365Errors.Add($_.Exception.Message)
     } finally {
@@ -84,7 +153,9 @@ function __g365Run([string]$__g365Input) {
     return [ordered]@{
         ok        = ($__g365Errors.Count -eq 0)
         output    = $__g365Text
+        table     = $__g365Table
         errors    = @($__g365Errors)
+        warnings  = @($__g365Warnings)
         truncated = $__g365Cut
         ms        = [int]([DateTime]::UtcNow - $__g365Started).TotalMilliseconds
     }
@@ -114,7 +185,11 @@ while ($true) {
             'analyze' { $__g365Res = __g365Analyze ([string]$__g365Req.text) }
             # con il punto la funzione gira nell'ambito dello script: le variabili dell'utente ($m = Get-Mailbox)
             # restano per il comando dopo. Le variabili interne hanno tutte il prefisso __g365.
-            'run' { $__g365Res = . __g365Run ([string]$__g365Req.text) }
+            'run' {
+                $__g365W = [int]$__g365Req.width
+                if ($__g365W -lt 60 -or $__g365W -gt 400) { $__g365W = 160 }
+                $__g365Res = . __g365Run ([string]$__g365Req.text) $__g365W
+            }
             'reconnect' {
                 Connect-ExchangeOnline -AccessToken ([string]$__g365Req.token) -UserPrincipalName $env:EXO_UPN -ShowBanner:$false
                 $__g365Res = [ordered]@{ ok = $true }

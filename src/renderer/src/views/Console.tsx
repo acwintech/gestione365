@@ -1,11 +1,11 @@
 // Scheda Console: una sessione Exchange Online del cliente, con le azioni guidate a fianco.
 // Si apre in sola lettura; «Modifica» dura 10 minuti dall'ultima modifica e ogni modifica chiede conferma.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText, CirclePlay, Eraser, History, LoaderCircle, Lock, PencilLine, Play, Power, RefreshCw, Square, TerminalSquare, TriangleAlert, X } from 'lucide-react';
-import type { Client, ConsoleLogEntry } from '@shared/types';
+import { BookOpenText, PanelRightClose, PanelRightOpen, CirclePlay, Eraser, History, LoaderCircle, Lock, PencilLine, Play, Power, RefreshCw, Square, TerminalSquare, TriangleAlert, X } from 'lucide-react';
+import type { Client, ConsoleLogEntry, ConsoleTable } from '@shared/types';
 import { ACTION_GROUPS, ACTIONS, actionById, initialParams, missingParams, type ActionDef } from '@core/actions';
 import { api } from '@/lib/api';
-import { cancelPending, clearPendingAction, clearScreen, confirmPending, printInfo, refreshStatus, runCommand, setConsoleMode, startConsole, stopConsole, useConsole } from '@/lib/console';
+import { cancelPending, clearPendingAction, clearScreen, confirmPending, printInfo, refreshStatus, runCommand, setConsoleMode, setTermWidth, startConsole, stopConsole, useConsole } from '@/lib/console';
 import { loadReport, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
 import { loadTenant, syncTenant, useTenant } from '@/lib/tenant';
 import { dateTime } from '@/lib/format';
@@ -68,6 +68,7 @@ export function Console({ client }: { client: Client }) {
   const [hint, setHint] = useState<string[]>([]);
   const [showLog, setShowLog] = useState(false);
   const [, tick] = useState(0);
+  const [showActions, setShowActions] = useState(() => localStorage.getItem('g365.console.actions') !== 'off');
   const screen = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -77,6 +78,30 @@ export function Console({ client }: { client: Client }) {
     if (data[id] === undefined) void loadTenant(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => localStorage.setItem('g365.console.actions', showActions ? 'on' : 'off'), [showActions]);
+  // un «Sistema» da un'altra scheda deve trovare il pannello aperto
+  useEffect(() => {
+    if (con.pendingAction) setShowActions(true);
+  }, [con.pendingAction]);
+
+  // quante colonne di testo stanno nel terminale: PowerShell impagina l'output su questa larghezza
+  useEffect(() => {
+    const el = screen.current;
+    if (!el) return;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const measure = () => {
+      const cs = getComputedStyle(el);
+      if (!ctx) return;
+      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const ch = ctx.measureText('0000000000').width / 10 || 7.5;
+      setTermWidth((el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) / ch - 1);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // a fine scorrimento a ogni riga nuova
   useEffect(() => {
@@ -176,7 +201,7 @@ export function Console({ client }: { client: Client }) {
   };
 
   return (
-    <div className={`con${edit ? ' con--edit' : ''}`} style={{ '--h': hueFor(client.name) } as React.CSSProperties}>
+    <div className={`con${edit ? ' con--edit' : ''}${showActions ? '' : ' con--wide'}`} style={{ '--h': hueFor(client.name) } as React.CSSProperties}>
       <section className="con__term">
         <header className="con__bar">
           <Monogram name={client.name} />
@@ -222,6 +247,8 @@ export function Console({ client }: { client: Client }) {
                 <span className="con__prompt">{prompt}</span>
                 {l.text}
               </div>
+            ) : l.kind === 'table' && l.table ? (
+              <OutTable key={l.id} t={l.table} />
             ) : (
               <pre key={l.id} className={`con__line con__line--${l.kind}`}>
                 {l.text}
@@ -251,10 +278,11 @@ export function Console({ client }: { client: Client }) {
             ref={field}
             value={input}
             rows={Math.min(6, input.split('\n').length)}
+            style={{ overflowY: input.split('\n').length > 6 ? 'auto' : 'hidden' }}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
-            placeholder={con.status.state === 'off' ? 'Scrivi un comando: la sessione si apre al primo invio' : 'Comando PowerShell — Tab completa, ↑ ↓ cronologia, Maiusc+Invio va a capo'}
+            placeholder={con.status.state === 'off' ? 'Scrivi un comando: la sessione si apre al primo invio' : 'Comando PowerShell · Tab completa · ↑↓ cronologia'}
             onChange={(e) => (setInput(e.target.value), setHint([]))}
             onKeyDown={onKey}
             aria-label="Comando PowerShell"
@@ -290,14 +318,22 @@ export function Console({ client }: { client: Client }) {
           >
             <RefreshCw size={13} /> Aggiorna caselle
           </button>
+          <button className="btn btn--sm btn--ghost" aria-pressed={showActions} onClick={() => setShowActions(!showActions)} title={showActions ? 'Nascondi le azioni guidate: terminale a tutta larghezza' : 'Mostra le azioni guidate'}>
+            {showActions ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />} Azioni
+          </button>
         </footer>
       </section>
 
-      <Actions client={client} onRun={async (a, cmd) => {
-        await ensureStarted();
-        const r = await runCommand(id, cmd, { action: a.id });
-        if (r?.kind === 'done' && r.ok && a.writes) await afterAction(a);
-      }} />
+      {showActions && (
+        <Actions
+          client={client}
+          onRun={async (a, cmd) => {
+            await ensureStarted();
+            const r = await runCommand(id, cmd, { action: a.id });
+            if (r?.kind === 'done' && r.ok && a.writes) await afterAction(a);
+          }}
+        />
+      )}
 
       {con.confirm && (
         <ConfirmDialog
@@ -313,6 +349,86 @@ export function Console({ client }: { client: Client }) {
         />
       )}
       {showLog && <LogDialog client={client} onClose={() => setShowLog(false)} />}
+    </div>
+  );
+}
+
+// ───────── oggetti restituiti ─────────
+
+/** «49.5 GB (53,150,220,032 bytes)» → «49.5 GB»: i byte esatti restano nel CSV. */
+const shortValue = (v: string) => v.replace(/^([\d.,]+ [KMGT]?B) \([\d.,]+ bytes\)$/, '$1');
+const csv = (rows: string[][]) => rows.map((r) => r.map((v) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(';')).join('\n');
+
+function OutTable({ t }: { t: ConsoleTable }) {
+  const toast = useToast();
+  const [all, setAll] = useState(false);
+  const [filter, setFilter] = useState('');
+  const copy = async (text: string, what: string) => {
+    await navigator.clipboard.writeText(text);
+    toast('ok', `${what} copiato negli appunti`);
+  };
+
+  // un oggetto solo: proprietà → valore (prima quelle della vista, poi a richiesta tutte quelle piene)
+  if (t.props) {
+    const props = t.props;
+    const full = props.filter(([, v]) => v !== '');
+    const shown = all ? full.filter(([k, v]) => !filter || (k + ' ' + v).toLowerCase().includes(filter.toLowerCase())) : t.columns.map((c) => props.find(([k]) => k === c) ?? [c, '']);
+    return (
+      <div className="out out--props">
+        <dl className="out-props">
+          {shown.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd className={v ? undefined : 'is-empty'}>{v ? shortValue(v) : '—'}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="out__foot">
+          <button className="out__btn" onClick={() => setAll(!all)}>
+            {all ? 'Solo le principali' : `Tutte le proprietà (${full.length} con un valore)`}
+          </button>
+          {all && <input className="out__filter" placeholder="Filtra…" value={filter} onChange={(e) => setFilter(e.target.value)} spellCheck={false} />}
+          <span className="con__spacer" />
+          <button className="out__btn" onClick={() => void copy(csv([['Proprietà', 'Valore'], ...props]), 'Elenco')}>
+            Copia CSV
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="out">
+      <table className="out-table">
+        <thead>
+          <tr>
+            {t.columns.map((c) => (
+              <th key={c}>{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {t.rows.map((r, i) => (
+            <tr key={i}>
+              {r.map((v, j) => (
+                <td key={j} title={v.length > 60 ? v : undefined}>
+                  {shortValue(v)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="out__foot">
+        <span>
+          {t.total === 1 ? '1 oggetto' : `${t.total.toLocaleString('it-IT')} oggetti`}
+          {t.rows.length < t.total ? ` · mostrati i primi ${t.rows.length.toLocaleString('it-IT')}` : ''}
+        </span>
+        <span className="con__spacer" />
+        <button className="out__btn" onClick={() => void copy(csv([t.columns, ...t.rows]), 'CSV')}>
+          Copia CSV
+        </button>
+      </div>
     </div>
   );
 }

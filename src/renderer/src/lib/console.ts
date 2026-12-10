@@ -1,14 +1,16 @@
 // Stato della console per cliente, fuori da React: righe a schermo, cronologia dei comandi, stato della
 // sessione e l'azione guidata da aprire (dal pulsante «Sistema»). Cambiando scheda o cliente resta tutto.
 import { useSyncExternalStore } from 'react';
-import type { ConsoleRunResult, ConsoleStatus } from '@shared/types';
+import type { ConsoleRunResult, ConsoleStatus, ConsoleTable } from '@shared/types';
 import { api } from './api';
 
-export type LineKind = 'cmd' | 'out' | 'err' | 'info' | 'warn' | 'ok';
+export type LineKind = 'cmd' | 'out' | 'err' | 'info' | 'warn' | 'ok' | 'table';
 export interface Line {
   id: number;
   kind: LineKind;
   text: string;
+  /** Solo per kind 'table': gli oggetti restituiti dal comando. */
+  table?: ConsoleTable;
 }
 
 interface ClientConsole {
@@ -26,6 +28,9 @@ const MAX_LINES = 2000;
 const MAX_HISTORY = 200;
 
 let state: Record<string, ClientConsole> = {};
+/** Colonne di testo che stanno nel terminale: la vista le aggiorna quando cambia larghezza. */
+let termWidth = 160;
+export const setTermWidth = (cols: number) => void (termWidth = Math.max(60, Math.min(400, Math.floor(cols))));
 let lineId = 0;
 let seq = 0;
 const subs = new Set<() => void>();
@@ -49,11 +54,11 @@ export function openConsoleAction(clientId: string, actionId: string, params: Re
 }
 export const clearPendingAction = (clientId: string) => set(clientId, (c) => ({ ...c, pendingAction: null }));
 
-function print(id: string, kind: LineKind, text: string) {
+function print(id: string, kind: LineKind, text: string, table?: ConsoleTable) {
   // la prima riga vuota di Out-String (davanti alle tabelle) non serve
   const clean = kind === 'out' ? text.replace(/^\s*\n/, '') : text;
-  if (!clean) return;
-  set(id, (c) => ({ ...c, lines: [...c.lines, { id: ++lineId, kind, text: clean }].slice(-MAX_LINES) }));
+  if (!clean && !table) return;
+  set(id, (c) => ({ ...c, lines: [...c.lines, { id: ++lineId, kind, text: clean, table }].slice(-MAX_LINES) }));
 }
 export const clearScreen = (id: string) => set(id, (c) => ({ ...c, lines: [] }));
 
@@ -94,10 +99,12 @@ export async function stopConsole(id: string) {
 function show(id: string, r: ConsoleRunResult, text: string, action?: string) {
   switch (r.kind) {
     case 'done':
+      for (const w of r.warnings) print(id, 'warn', w);
       if (r.output) print(id, 'out', r.output);
+      if (r.table) print(id, 'table', '', r.table);
       for (const e of r.errors) print(id, 'err', e);
       if (r.truncated) print(id, 'warn', 'Output troppo lungo: mostrate solo le prime righe. Filtra con Select-Object -First o Where-Object.');
-      if (r.ok && !r.output && !r.errors.length) print(id, 'ok', r.writes.length ? `Fatto (${(r.ms / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} s).` : 'Nessun risultato.');
+      if (r.ok && !r.output && !r.table && !r.errors.length) print(id, 'ok', r.writes.length ? `Fatto (${(r.ms / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} s).` : 'Nessun risultato.');
       break;
     case 'confirm':
       set(id, (c) => ({ ...c, confirm: { text, writes: r.writes, action } }));
@@ -123,7 +130,7 @@ export async function runCommand(id: string, text: string, opts: { confirmed?: b
     set(id, (c) => ({ ...c, history: [...c.history.filter((h) => h !== command), command].slice(-MAX_HISTORY) }));
   }
   setStatus(id, { ...get(id).status, state: 'busy' });
-  const r = await api.console.run(id, command, opts);
+  const r = await api.console.run(id, command, { ...opts, width: termWidth });
   await refreshStatus(id);
   if (!r.ok) {
     print(id, 'err', r.error);

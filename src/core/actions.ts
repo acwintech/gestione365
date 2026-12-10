@@ -321,7 +321,7 @@ export const ACTIONS: ActionDef[] = [
     description: 'Le regole create dall’utente, con inoltri e cancellazioni: il primo posto dove guardare se una casella è stata compromessa.',
     params: [mailbox()],
     writes: false,
-    build: (p) => `Get-InboxRule -Mailbox ${psq(p.mailbox)} | Format-Table Name, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, DeleteMessage, MoveToFolder -AutoSize -Wrap`,
+    build: (p) => `Get-InboxRule -Mailbox ${psq(p.mailbox)} | Select-Object Name, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, DeleteMessage, MoveToFolder`,
   },
   {
     id: 'message-trace',
@@ -337,7 +337,7 @@ export const ACTIONS: ActionDef[] = [
     build: (p) => {
       const days = Math.min(10, Math.max(1, Math.round(Number(p.days) || 2)));
       const filters = [p.sender?.trim() && `-SenderAddress ${psq(p.sender.trim())}`, p.recipient?.trim() && `-RecipientAddress ${psq(p.recipient.trim())}`].filter(Boolean).join(' ');
-      return `Get-MessageTraceV2 -StartDate (Get-Date).AddDays(-${days}) -EndDate (Get-Date) ${filters} | Format-Table Received, SenderAddress, RecipientAddress, Subject, Status -AutoSize -Wrap`;
+      return `Get-MessageTraceV2 -StartDate (Get-Date).AddDays(-${days}) -EndDate (Get-Date) ${filters} | Select-Object Received, SenderAddress, RecipientAddress, Subject, Status`;
     },
   },
   {
@@ -349,8 +349,9 @@ export const ACTIONS: ActionDef[] = [
     writes: false,
     build: (p) =>
       [
-        `Get-EXOMailboxStatistics -Identity ${psq(p.mailbox)} -Properties LastLogonTime | Format-List DisplayName, TotalItemSize, ItemCount, TotalDeletedItemSize, LastLogonTime`,
-        `Get-EXOMailboxStatistics -Identity ${psq(p.mailbox)} -Archive -ErrorAction SilentlyContinue | Format-List DisplayName, TotalItemSize, ItemCount`,
+        // stesse colonne per principale e archivio: escono come un'unica tabella di due righe
+        `Get-EXOMailboxStatistics -Identity ${psq(p.mailbox)} -Properties LastLogonTime | Select-Object @{ N = 'Casella'; E = { 'principale' } }, DisplayName, TotalItemSize, ItemCount, TotalDeletedItemSize, LastLogonTime`,
+        `Get-EXOMailboxStatistics -Identity ${psq(p.mailbox)} -Archive -Properties LastLogonTime -ErrorAction SilentlyContinue | Select-Object @{ N = 'Casella'; E = { 'archivio' } }, DisplayName, TotalItemSize, ItemCount, TotalDeletedItemSize, LastLogonTime`,
       ].join('\n'),
   },
   {

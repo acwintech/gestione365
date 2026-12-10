@@ -498,7 +498,7 @@ export function registerIpc(store: Store, dataDir: string) {
   });
   handle('console:log', (id: string) => store.consoleLog(id));
 
-  handle('console:run', async (id: string, text: string, opts?: { confirmed?: boolean; action?: string }): Promise<ConsoleRunResult> => {
+  handle('console:run', async (id: string, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }): Promise<ConsoleRunResult> => {
     const command = String(text ?? '').trim();
     if (!command) return { kind: 'invalid', error: 'Comando vuoto' };
     const s = await freshSession(id);
@@ -510,7 +510,7 @@ export function registerIpc(store: Store, dataDir: string) {
     if (a.writes.length && !opts?.confirmed) return { kind: 'confirm', writes: a.writes };
     let r;
     try {
-      r = await s.run(command);
+      r = await s.run(command, Math.round(Number(opts?.width) || 160));
     } catch (e) {
       if (e instanceof ConsoleError) sessions.delete(id);
       throw e;
@@ -521,7 +521,13 @@ export function registerIpc(store: Store, dataDir: string) {
       mode,
       command,
       ok: r.ok,
-      summary: firstLines(r.errors.length ? r.errors.join('\n') : r.output),
+      summary: firstLines(
+        r.errors.length
+          ? r.errors.join('\n')
+          : r.table
+            ? [`${r.table.total} ${r.table.total === 1 ? 'oggetto' : 'oggetti'}`, r.table.columns.join(' · '), ...r.table.rows.slice(0, 5).map((x) => x.join(' · '))].join('\n')
+            : r.output,
+      ),
       action: typeof opts?.action === 'string' ? opts.action.slice(0, 80) : null,
     });
     return { kind: 'done', ...r, writes: a.writes };

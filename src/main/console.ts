@@ -5,6 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { PwshPaths } from './exchange';
+import type { ConsoleTable } from '@shared/types';
 
 const CONNECT_TIMEOUT_MS = 3 * 60_000;
 const IDLE_MS = 30 * 60_000;
@@ -19,7 +20,9 @@ export interface Analysis {
 export interface RunOutput {
   ok: boolean;
   output: string;
+  table: ConsoleTable | null;
   errors: string[];
+  warnings: string[];
   truncated: boolean;
   ms: number;
 }
@@ -122,12 +125,14 @@ export class ConsoleSession {
     return (await this.request('analyze', { text })) as unknown as Analysis;
   }
 
-  async run(text: string): Promise<RunOutput> {
+  async run(text: string, width = 160): Promise<RunOutput> {
     this.busy = true;
     try {
-      const r = (await this.request('run', { text })) as unknown as RunOutput & { error?: string };
-      if (r.error && !r.errors) return { ok: false, output: '', errors: [r.error], truncated: false, ms: 0 };
-      return r;
+      const r = (await this.request('run', { text, width })) as unknown as RunOutput & { error?: string };
+      if (r.error && !r.errors) return { ok: false, output: '', table: null, errors: [r.error], warnings: [], truncated: false, ms: 0 };
+      // ConvertTo-Json: un elenco vuoto o di un solo elemento può arrivare come null o come valore singolo
+      const list = <T,>(v: T[] | T | null | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
+      return { ...r, errors: list(r.errors), warnings: list(r.warnings), table: r.table ?? null };
     } finally {
       this.busy = false;
     }

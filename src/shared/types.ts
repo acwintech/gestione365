@@ -86,9 +86,18 @@ export interface ConsoleStatus {
   /** Fino a quando resta la modalità modifica (ISO); null in sola lettura. */
   editUntil: string | null;
 }
+/** Oggetti restituiti da un comando, già ridotti a testo: le colonne che PowerShell mostrerebbe. */
+export interface ConsoleTable {
+  columns: string[];
+  rows: string[][];
+  /** Oggetti restituiti (le righe arrivano al massimo a 2000). */
+  total: number;
+  /** Un oggetto solo: tutte le sue proprietà, nome e valore. */
+  props: [string, string][] | null;
+}
 /** Esito di un comando: eseguito, da confermare (modifica), bloccato o non valido. */
 export type ConsoleRunResult =
-  | { kind: 'done'; ok: boolean; output: string; errors: string[]; truncated: boolean; ms: number; writes: string[] }
+  | { kind: 'done'; ok: boolean; output: string; table: ConsoleTable | null; errors: string[]; warnings: string[]; truncated: boolean; ms: number; writes: string[] }
   | { kind: 'confirm'; writes: string[] }
   | { kind: 'readonly'; writes: string[] }
   | { kind: 'blocked'; commands: string[] }
@@ -171,7 +180,8 @@ export interface Api {
     /** Apre la sessione (connessione a Exchange): qualche secondo. */
     start(id: string): Promise<Result<ConsoleStatus>>;
     /** Esegue un comando. Una modifica in modalità modifica va confermata: si richiama con `confirmed`. */
-    run(id: string, text: string, opts?: { confirmed?: boolean; action?: string }): Promise<Result<ConsoleRunResult>>;
+    /** `width`: colonne di testo del terminale, per impaginare l'output di Format-Table senza scorrere di lato. */
+    run(id: string, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }): Promise<Result<ConsoleRunResult>>;
     setMode(id: string, mode: ConsoleMode): Promise<Result<ConsoleStatus>>;
     /** Interrompe il comando in corso chiudendo la sessione (PowerShell non ha un «Ctrl+C» da qui). */
     stop(id: string): Promise<Result<ConsoleStatus>>;

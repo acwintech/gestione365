@@ -1,4 +1,4 @@
-import type { Api, AppInfo, Client, ClientSummary, ConsoleLogEntry, ConsoleStatus, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
+import type { Api, AppInfo, Client, ClientSummary, ConsoleLogEntry, ConsoleStatus, ConsoleTable, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
 import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
@@ -264,6 +264,15 @@ function mockConsole(): Api['console'] {
     return { state: s.on ? 'ready' : 'off', mode: edit ? 'edit' : 'read', editUntil: edit ? new Date(s.editUntil).toISOString() : null };
   };
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const width = (w?: number) => Math.min(400, Math.max(60, Math.round(w ?? 160)));
+  // testo impaginato come farebbe Out-String -Width: colonne che stanno nella larghezza data
+  const mockText = (w: number) => {
+    const head = ['DisplayName', 'PrimarySmtpAddress', 'RecipientTypeDetails', 'ArchiveStatus'];
+    const rows = [['Anna Rossi', 'anna.rossi@studioesempio.it', 'UserMailbox', 'Active'], ['Segreteria', 'segreteria@studioesempio.it', 'SharedMailbox', 'None']];
+    const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+    const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i])).join(' ').slice(0, w).trimEnd();
+    return [line(head), line(widths.map((n) => '-'.repeat(n))), ...rows.map(line)].join('\n');
+  };
   const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
   return {
     status: async (id) => ok(st(id)),
@@ -289,12 +298,39 @@ function mockConsole(): Api['console'] {
       if (/Disconnect-ExchangeOnline|Connect-ExchangeOnline/i.test(text)) return ok({ kind: 'blocked', commands: ['Disconnect-ExchangeOnline'] });
       if (writes.length && st(id).mode === 'read') return ok({ kind: 'readonly', writes });
       if (writes.length && !opts?.confirmed) return ok({ kind: 'confirm', writes });
-      const output = writes.length
-        ? ''
-        : 'DisplayName        PrimarySmtpAddress              RecipientTypeDetails\n-----------        ------------------              --------------------\nAnna Rossi         anna.rossi@studioesempio.it     UserMailbox\nSegreteria         segreteria@studioesempio.it     SharedMailbox';
-      const entry: ConsoleLogEntry = { at: new Date().toISOString(), mode: st(id).mode, command: text, ok: true, summary: output.split('\n')[0] ?? '', action: opts?.action ?? null };
+      const people = ['Anna Rossi', 'Bruno Verdi', 'Segreteria', 'Amministrazione', 'Carla Neri', 'Davide Conti', 'Protocollo', 'Elena Galli'];
+      const wide = width(opts?.width);
+      let output = '';
+      let table: ConsoleTable | null = null;
+      if (writes.length) output = '';
+      else if (/Format-(Table|List)|Out-String/i.test(text)) output = mockText(wide);
+      else if (/-Identity/i.test(text))
+        table = {
+          columns: ['DisplayName', 'Alias', 'ProhibitSendQuota'],
+          rows: [['Anna Rossi', 'anna.rossi', '49.5 GB (53,150,220,032 bytes)']],
+          total: 1,
+          props: [
+            ['DisplayName', 'Anna Rossi'],
+            ['PrimarySmtpAddress', 'anna.rossi@studioesempio.it'],
+            ['RecipientTypeDetails', 'UserMailbox'],
+            ['ArchiveStatus', 'Active'],
+            ['RetentionPolicy', 'Default MRM Policy'],
+            ['ForwardingSmtpAddress', ''],
+            ['EmailAddresses', 'SMTP:anna.rossi@studioesempio.it, smtp:anna@studioesempio.onmicrosoft.com, SPO:SPO_8f3c2a1e-77b4-4d0a-9a51-2b1f0c9e6d10@SPO_5e0d1c2b-3a4f-4e6d-8c7b-9a0f1e2d3c4b'],
+            ['ProhibitSendQuota', '49.5 GB (53,150,220,032 bytes)'],
+            ['LitigationHoldEnabled', 'False'],
+          ],
+        };
+      else
+        table = {
+          columns: ['DisplayName', 'Alias', 'ProhibitSendQuota'],
+          rows: people.map((p) => [p, p.toLowerCase().replace(/ /g, '.'), p === 'Segreteria' ? '50 GB (53,687,091,200 bytes)' : '49.5 GB (53,150,220,032 bytes)']),
+          total: people.length,
+          props: null,
+        };
+      const entry: ConsoleLogEntry = { at: new Date().toISOString(), mode: st(id).mode, command: text, ok: true, summary: table ? `${table.total} oggetti` : (output.split('\n')[0] ?? ''), action: opts?.action ?? null };
       log.set(id, [entry, ...(log.get(id) ?? [])]);
-      return ok({ kind: 'done', ok: true, output, errors: [], truncated: false, ms: 380, writes });
+      return ok({ kind: 'done', ok: true, output, table, errors: [], warnings: /Get-Mailbox/i.test(text) && table && table.total > 1 ? ['Per impostazione predefinita vengono restituiti solo i primi 1000 elementi.'] : [], truncated: false, ms: 380, writes });
     },
   };
 }
