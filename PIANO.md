@@ -281,11 +281,18 @@ ruolo dell'admin del cliente.
     del servizio, audit, impostazioni dei report): tutti sulla pagina giusta, già autenticati;
   - «Sistema» dalla scheda Tenant: Console aperta con l'azione compilata, in sola lettura;
   - colonne di `Get-EXOMailbox` (oggetti senza vista): nome, indirizzo e tipo davanti, identificativi fuori.
-- **Ancora da provare su un tenant reale**: un'azione di modifica con conferma e registro; il rinnovo del token
-  dopo un'ora; la chiusura dopo 30 minuti di inattività; la chiusura della sessione su rimozione o nuovo login del
-  cliente; «Sistema» da una casella e il link «Licenze dell'utente» (nei due tenant non c'erano segnalazioni
-  adatte); la risposta automatica su più righe; l'apertura diretta di `admin.cloud.microsoft` (l'host è ammesso, ma
-  nell'unica prova la pagina si è fermata all'accesso Microsoft).
+- **Prima modifica reale** (10/12/2026, Zogheri, casella con meno traffico): «Attiva la risposta automatica» con
+  messaggio su due righe → dialogo «Eseguire su Zogheri?» con il fuoco su «Annulla» → eseguita (2,4 s), letta di
+  nuovo: attiva, a capo come `<br>`. Disattivata dopo 15 secondi con l'azione guidata, poi testi rimessi vuoti come
+  prima dal terminale (configurazione salvata in una variabile di sessione). Registro: tre righe «modifica», con
+  azione e cmdlet, tutte «riuscito». Traccia messaggi: nessun messaggio arrivato nella finestra, quindi nessuna
+  risposta partita.
+- **Ancora da provare su un tenant reale**: il rinnovo del token dopo un'ora; la chiusura dopo 30 minuti di
+  inattività; la chiusura della sessione su rimozione o nuovo login del cliente; «Sistema» da una casella e il link
+  «Licenze dell'utente» (nei due tenant non c'erano segnalazioni adatte).
+- `admin.cloud.microsoft`: la prova ferma all'accesso Microsoft era il primo accesso ai portali di quel cliente
+  (Pancrazi). Le finestre dei portali hanno una sessione del browser per cliente, separata dai token dell'app: la
+  prima volta Microsoft chiede accesso e MFA, poi la sessione resta (su Zogheri era già stata fatta).
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
@@ -294,6 +301,44 @@ ruolo dell'admin del cliente.
   condivisioni esterne di OneDrive/SharePoint
 - versione condivisa per un team (backend + accesso con il nostro Entra)
 - modifiche via Graph dall'app (licenze, utenti): servirebbero permessi di scrittura; per ora i portali
+
+---
+
+## Pilotare l'app da fuori (prove dell'agente)
+
+Per provare l'app vera, con i clienti, i token e il database reali, l'agente la avvia con la porta di debug di
+Chromium e la guida con `agent-browser` via CDP. Serve per le prove su tenant reali: per l'interfaccia con dati
+finti basta l'anteprima nel browser (`out/renderer` servito su `http://127.0.0.1:5199`, con il mock di `lib/api.ts`).
+
+1. **L'app di Andrea deve essere chiusa**: la copia avviata così usa lo stesso database e gli stessi token
+   (`~/Library/Application Support/Gestione 365/`). La finestra compare sullo schermo: durante la prova non va toccata.
+2. Avvio (in background), dalla cartella del progetto:
+   ```bash
+   npx electron-vite build && npx electron --remote-debugging-port=9333 .
+   ```
+   Pronta quando `curl -s http://127.0.0.1:9333/json/list` elenca la pagina «Gestione 365».
+3. Comandi: sempre la stessa sessione di agent-browser collegata alla porta. In zsh una variabile con gli argomenti
+   non si divide in parole, quindi serve una funzione:
+   ```bash
+   B(){ agent-browser --session g365app --cdp 9333 "$@"; }
+   B find text "Zogheri" click
+   B eval "[...document.querySelectorAll('[role=tab]')].find(t=>t.innerText.toUpperCase().includes('CONSOLE')).click();1"
+   B fill ".con__input textarea" "Get-EXOMailbox -ResultSize 10"; B press Enter
+   ```
+   I tab si cliccano con `eval` (il click per nome non li trova). Per sapere quando un comando della Console è finito
+   si guarda `.con__state` («in esecuzione» o «connessione…» = ancora in corso); l'output sono i figli di
+   `.con__screen` aggiunti dopo l'invio. Il dialogo di conferma è `.modal`, il pulsante «Esegui su <cliente>».
+   Si misura con `eval`: niente screenshot nel contesto.
+4. **Modifiche su un tenant reale** (solo se Andrea lo chiede):
+   - scegliere la casella meno esposta: quella dell'admin se esiste, altrimenti la meno trafficata (traccia messaggi
+     degli ultimi 10 giorni);
+   - salvare prima la configurazione in una variabile della sessione (`$g365orig = Get-…`): le variabili restano
+     tra un comando e l'altro e servono per rimetterla identica;
+   - tenere la modifica attiva il meno possibile, rileggere con un `Get-…`, ripristinare e controllare il registro;
+   - per la risposta automatica: verificare con `Get-MessageTraceV2` (ora in UTC) che nessuna risposta sia partita.
+5. Fine: rimettere «Sola lettura», `agent-browser --session g365app close`, poi chiudere i processi avviati. Il
+   `kill` del solo Electron non basta: va chiuso anche `npm exec electron …` che lo ha lanciato
+   (`pgrep -f remote-debugging-port=9333` li elenca tutti).
 
 ---
 
