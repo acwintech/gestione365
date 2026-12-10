@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { useAppState, useThemeAttr } from '@/lib/store';
-import { isMock } from '@/lib/api';
+import { api, isMock } from '@/lib/api';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
 import { ClientView, type TabKey } from '@/views/ClientView';
@@ -9,6 +9,7 @@ import { NameDialog, RemoveDialog, SettingsDialog, ThresholdsDialog } from '@/vi
 import { Setup } from '@/views/Setup';
 import { forgetClient, refreshSummaries } from '@/lib/mailboxes';
 import { forgetTenant, refreshTenantSummaries } from '@/lib/tenant';
+import { OPEN_TAB } from '@/lib/console';
 
 type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'thresholds'; id: string } | { kind: 'settings' } | null;
 
@@ -34,6 +35,17 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // «Sistema» accanto a un problema: porta alla scheda (la Console) del cliente
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const { clientId, tab: t } = (e as CustomEvent<{ clientId: string; tab: TabKey }>).detail;
+      setSelected(clientId);
+      setTab(t);
+    };
+    window.addEventListener(OPEN_TAB, onOpen);
+    return () => window.removeEventListener(OPEN_TAB, onOpen);
+  }, []);
+
   if (!state.info || !state.clients) return null; // caricamento: pochi ms, niente spinner
   if (!state.info.clientId) return <Setup onSave={state.setClientId} />;
 
@@ -41,6 +53,8 @@ export function App() {
   const client = clients.find((c) => c.id === selected) ?? null;
   const dialogClient = dialog && 'id' in dialog ? clients.find((c) => c.id === dialog.id) : undefined;
   const open = (id: string | null) => {
+    // la modalità modifica della console non sopravvive al cambio di cliente
+    if (selected && selected !== id) void api.console.setMode(selected, 'read');
     setSelected(id);
     setTab('panoramica');
   };

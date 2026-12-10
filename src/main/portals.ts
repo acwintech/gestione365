@@ -24,6 +24,50 @@ export function portalsFor(client: ClientRecord): Portal[] {
 
 const open = new Map<string, BrowserWindow>();
 
+/** Host dei portali Microsoft che si possono aprire con un indirizzo preciso (link «Apri nel portale»). */
+const PORTAL_HOST = /^(admin\.microsoft\.com|entra\.microsoft\.com|security\.microsoft\.com|purview\.microsoft\.com|compliance\.microsoft\.com|admin\.exchange\.microsoft\.com|intune\.microsoft\.com|admin\.teams\.microsoft\.com|[a-z0-9-]+-admin\.sharepoint\.com)$/i;
+
+export function isPortalUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && PORTAL_HOST.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Apre una pagina precisa di un portale nella partizione del cliente; riusa la finestra di quel portale. */
+export function openPortalUrl(client: ClientRecord, url: string) {
+  if (!isPortalUrl(url)) throw new Error('Indirizzo non ammesso: solo i portali di amministrazione Microsoft');
+  const host = new URL(url).hostname.toLowerCase();
+  const id = `${client.id}:url:${host}`;
+  const existing = open.get(id);
+  if (existing && !existing.isDestroyed()) {
+    void existing.loadURL(url);
+    existing.focus();
+    return;
+  }
+  const ses = session.fromPartition(client.partition);
+  const win = new BrowserWindow({
+    width: 1360,
+    height: 900,
+    title: `${client.name} — ${host}`,
+    autoHideMenuBar: true,
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true },
+  });
+  win.on('page-title-updated', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url: next }) => {
+    if (/^https:\/\//.test(next)) {
+      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { session: ses, sandbox: true } } };
+    }
+    void shell.openExternal(next);
+    return { action: 'deny' };
+  });
+  win.on('closed', () => open.delete(id));
+  open.set(id, win);
+  void win.loadURL(url);
+}
+
 /** Apre il portale nella partizione del cliente: stessi cookie del login, quindi già autenticato. */
 export function openPortal(client: ClientRecord, key: PortalKey) {
   const portal = portalsFor(client).find((p) => p.key === key);

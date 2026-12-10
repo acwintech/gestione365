@@ -23,6 +23,8 @@ import { bytes, day, duration, growth, inDays, onDay, percent, relative, shortDa
 import { CopyButton } from '@/components/ui';
 import { Accept, AcceptedCount } from '@/components/Accept';
 import { useToast } from '@/components/toasts';
+import { FixButtons } from '@/components/Fix';
+import { fixForMailboxIssue } from '@core/fixes';
 
 export const SEV_LABEL: Record<Severity, string> = { crit: 'Critico', warn: 'Attenzione', info: 'Info', ok: 'OK' };
 const SEV_RANK: Record<Severity, number> = { ok: 0, info: 1, warn: 2, crit: 3 };
@@ -612,6 +614,7 @@ function Drawer({ clientId, row: r, thresholds: t, onClose }: { clientId: string
                   <div>
                     {i.text}
                     <Accept clientId={clientId} item={i} what={`${r.name}: ${i.text}`} />
+                    {!i.accepted && <FixButtons clientId={clientId} fix={fixForMailboxIssue(i.code, r)} />}
                   </div>
                 </li>
               ))}

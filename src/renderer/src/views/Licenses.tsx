@@ -7,6 +7,8 @@ import { duration, euro, relative, shortDate } from '@/lib/format';
 import { useToast } from '@/components/toasts';
 import { Accept, AcceptedCount } from '@/components/Accept';
 import { Meter, SEV_LABEL, SevIcon, Stat } from './Mailboxes';
+import { FixButtons } from '@/components/Fix';
+import { fixForLicenseIssue } from '@core/fixes';
 
 /** Pulsante «Aggiorna» di Licenze e Tenant: è un solo aggiornamento per le due sezioni. */
 export function TenantSyncButton({ client }: { client: Client }) {
@@ -266,13 +268,14 @@ export function Licenses({ client }: { client: Client }) {
 }
 
 /** Ciò che non va su un abbonamento o un utente (`owner`); le segnalazioni accettate con nota restano, attenuate. */
-function IssueLines({ clientId, owner, issues }: { clientId: string; owner: string; issues: Issue[] }) {
+function IssueLines({ clientId, owner, issues, userId }: { clientId: string; owner: string; issues: Issue[]; userId?: string }) {
   return (
     <ul className="row-issues selectable">
       {issues.map((i) => (
         <li key={i.key} className={i.accepted ? 'is-accepted' : `row-issues__i--${i.sev}`}>
           {i.text}
           <Accept clientId={clientId} item={i} what={`${owner}: ${i.text}`} />
+          {!i.accepted && <FixButtons clientId={clientId} fix={fixForLicenseIssue(i.code, userId)} />}
         </li>
       ))}
     </ul>
@@ -489,7 +492,7 @@ function Users({ clientId, report }: { clientId: string; report: LicenseReport }
                       </span>
                     </td>
                   )}
-                  <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} /> : <span className="muted">—</span>}</td>
+                  <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} userId={u.id} /> : <span className="muted">—</span>}</td>
                   <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>
                 </tr>
               );

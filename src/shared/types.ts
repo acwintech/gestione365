@@ -77,6 +77,33 @@ export interface TenantProgress {
 /** Quale report PDF di licenze e tenant: la scheda Licenze o la scheda Tenant. */
 export type TenantReportKind = 'licenze' | 'tenant';
 
+// ---------- Console (Fase 6) ----------
+export type ConsoleMode = 'read' | 'edit';
+export interface ConsoleStatus {
+  /** off = nessuna sessione; starting = connessione a Exchange in corso */
+  state: 'off' | 'starting' | 'ready' | 'busy';
+  mode: ConsoleMode;
+  /** Fino a quando resta la modalità modifica (ISO); null in sola lettura. */
+  editUntil: string | null;
+}
+/** Esito di un comando: eseguito, da confermare (modifica), bloccato o non valido. */
+export type ConsoleRunResult =
+  | { kind: 'done'; ok: boolean; output: string; errors: string[]; truncated: boolean; ms: number; writes: string[] }
+  | { kind: 'confirm'; writes: string[] }
+  | { kind: 'readonly'; writes: string[] }
+  | { kind: 'blocked'; commands: string[] }
+  | { kind: 'invalid'; error: string };
+export interface ConsoleLogEntry {
+  at: string;
+  mode: ConsoleMode;
+  command: string;
+  ok: boolean;
+  /** Prime righe dell'output o dell'errore. */
+  summary: string;
+  /** Azione guidata da cui viene il comando, se c'è. */
+  action: string | null;
+}
+
 export interface Api {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -112,6 +139,8 @@ export interface Api {
   portals: {
     list(id: string): Promise<Result<Portal[]>>;
     open(id: string, key: PortalKey): Promise<Result<true>>;
+    /** Apre una pagina precisa di un portale Microsoft nella partizione del cliente (già autenticato). */
+    openUrl(id: string, url: string): Promise<Result<true>>;
   };
   mailboxes: {
     /** Ultimo aggiornamento salvato, valutato con le regole correnti. null = mai aggiornato. */
@@ -136,6 +165,17 @@ export interface Api {
     setPrice(part: string, price: number | null): Promise<Result<true>>;
     /** Report PDF della scheda Licenze o Tenant; restituisce il percorso salvato, null se annullato. */
     exportPdf(id: string, report: TenantReportKind): Promise<Result<string | null>>;
+  };
+  console: {
+    status(id: string): Promise<Result<ConsoleStatus>>;
+    /** Apre la sessione (connessione a Exchange): qualche secondo. */
+    start(id: string): Promise<Result<ConsoleStatus>>;
+    /** Esegue un comando. Una modifica in modalità modifica va confermata: si richiama con `confirmed`. */
+    run(id: string, text: string, opts?: { confirmed?: boolean; action?: string }): Promise<Result<ConsoleRunResult>>;
+    setMode(id: string, mode: ConsoleMode): Promise<Result<ConsoleStatus>>;
+    /** Interrompe il comando in corso chiudendo la sessione (PowerShell non ha un «Ctrl+C» da qui). */
+    stop(id: string): Promise<Result<ConsoleStatus>>;
+    log(id: string): Promise<Result<ConsoleLogEntry[]>>;
   };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;

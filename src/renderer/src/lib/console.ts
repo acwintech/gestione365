@@ -1,0 +1,148 @@
+// Stato della console per cliente, fuori da React: righe a schermo, cronologia dei comandi, stato della
+// sessione e l'azione guidata da aprire (dal pulsante «Sistema»). Cambiando scheda o cliente resta tutto.
+import { useSyncExternalStore } from 'react';
+import type { ConsoleRunResult, ConsoleStatus } from '@shared/types';
+import { api } from './api';
+
+export type LineKind = 'cmd' | 'out' | 'err' | 'info' | 'warn' | 'ok';
+export interface Line {
+  id: number;
+  kind: LineKind;
+  text: string;
+}
+
+interface ClientConsole {
+  lines: Line[];
+  history: string[];
+  status: ConsoleStatus;
+  /** Comando in attesa di conferma (modifica in modalità modifica). */
+  confirm: { text: string; writes: string[]; action?: string } | null;
+  /** Azione guidata da aprire nel pannello, con i parametri già compilati. */
+  pendingAction: { id: string; params: Record<string, string>; seq: number } | null;
+}
+
+const OFF: ConsoleStatus = { state: 'off', mode: 'read', editUntil: null };
+const MAX_LINES = 2000;
+const MAX_HISTORY = 200;
+
+let state: Record<string, ClientConsole> = {};
+let lineId = 0;
+let seq = 0;
+const subs = new Set<() => void>();
+const set = (id: string, fn: (c: ClientConsole) => ClientConsole) => {
+  state = { ...state, [id]: fn(get(id)) };
+  subs.forEach((f) => f());
+};
+// lo stato vuoto si crea una volta sola: useSyncExternalStore vuole lo stesso oggetto a ogni lettura
+const get = (id: string): ClientConsole => (state[id] ??= { lines: [], history: [], status: OFF, confirm: null, pendingAction: null });
+const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+
+export function useConsole(id: string): ClientConsole {
+  return useSyncExternalStore(subscribe, () => get(id));
+}
+
+/** Il nome della scheda si apre da qui con un evento: chi tiene la scheda attiva (App) ascolta. */
+export const OPEN_TAB = 'g365:open-tab';
+export function openConsoleAction(clientId: string, actionId: string, params: Record<string, string>) {
+  set(clientId, (c) => ({ ...c, pendingAction: { id: actionId, params, seq: ++seq } }));
+  window.dispatchEvent(new CustomEvent(OPEN_TAB, { detail: { clientId, tab: 'console' } }));
+}
+export const clearPendingAction = (clientId: string) => set(clientId, (c) => ({ ...c, pendingAction: null }));
+
+function print(id: string, kind: LineKind, text: string) {
+  // la prima riga vuota di Out-String (davanti alle tabelle) non serve
+  const clean = kind === 'out' ? text.replace(/^\s*\n/, '') : text;
+  if (!clean) return;
+  set(id, (c) => ({ ...c, lines: [...c.lines, { id: ++lineId, kind, text: clean }].slice(-MAX_LINES) }));
+}
+export const clearScreen = (id: string) => set(id, (c) => ({ ...c, lines: [] }));
+
+const setStatus = (id: string, status: ConsoleStatus) => set(id, (c) => ({ ...c, status }));
+
+export async function refreshStatus(id: string) {
+  const r = await api.console.status(id);
+  if (r.ok) setStatus(id, r.data);
+}
+
+export async function startConsole(id: string, name: string) {
+  setStatus(id, { ...get(id).status, state: 'starting' });
+  print(id, 'info', `Connessione a Exchange Online di ${name}…`);
+  const r = await api.console.start(id);
+  if (r.ok) {
+    setStatus(id, r.data);
+    print(id, 'ok', 'Connesso. Sola lettura: passano i comandi Get-*. Per modificare attiva «Modifica».');
+  } else {
+    await refreshStatus(id);
+    print(id, 'err', r.error);
+  }
+}
+
+export async function setConsoleMode(id: string, mode: 'read' | 'edit') {
+  const r = await api.console.setMode(id, mode);
+  if (r.ok) {
+    setStatus(id, r.data);
+    print(id, mode === 'edit' ? 'warn' : 'info', mode === 'edit' ? 'Modalità modifica attiva per 10 minuti dall’ultima modifica. Ogni modifica chiede conferma.' : 'Sola lettura.');
+  }
+}
+
+export async function stopConsole(id: string) {
+  const r = await api.console.stop(id);
+  if (r.ok) setStatus(id, r.data);
+  print(id, 'info', 'Sessione chiusa.');
+}
+
+function show(id: string, r: ConsoleRunResult, text: string, action?: string) {
+  switch (r.kind) {
+    case 'done':
+      if (r.output) print(id, 'out', r.output);
+      for (const e of r.errors) print(id, 'err', e);
+      if (r.truncated) print(id, 'warn', 'Output troppo lungo: mostrate solo le prime righe. Filtra con Select-Object -First o Where-Object.');
+      if (r.ok && !r.output && !r.errors.length) print(id, 'ok', r.writes.length ? `Fatto (${(r.ms / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} s).` : 'Nessun risultato.');
+      break;
+    case 'confirm':
+      set(id, (c) => ({ ...c, confirm: { text, writes: r.writes, action } }));
+      break;
+    case 'readonly':
+      print(id, 'warn', `Sola lettura: il comando modifica il tenant (${r.writes.join(', ')}). Attiva «Modifica» per eseguirlo.`);
+      break;
+    case 'blocked':
+      print(id, 'warn', `${r.commands.join(', ')}: la connessione la gestisce l’app, non si usa dalla console.`);
+      break;
+    case 'invalid':
+      print(id, 'err', `Comando non valido: ${r.error}`);
+      break;
+  }
+}
+
+/** Esegue un comando. Se modifica, la conferma passa da `confirm` (la vista mostra il dialogo). */
+export async function runCommand(id: string, text: string, opts: { confirmed?: boolean; action?: string } = {}): Promise<ConsoleRunResult | null> {
+  const command = text.trim();
+  if (!command) return null;
+  if (!opts.confirmed) {
+    print(id, 'cmd', command);
+    set(id, (c) => ({ ...c, history: [...c.history.filter((h) => h !== command), command].slice(-MAX_HISTORY) }));
+  }
+  setStatus(id, { ...get(id).status, state: 'busy' });
+  const r = await api.console.run(id, command, opts);
+  await refreshStatus(id);
+  if (!r.ok) {
+    print(id, 'err', r.error);
+    return null;
+  }
+  show(id, r.data, command, opts.action);
+  return r.data;
+}
+
+export async function confirmPending(id: string): Promise<ConsoleRunResult | null> {
+  const p = get(id).confirm;
+  set(id, (c) => ({ ...c, confirm: null }));
+  if (!p) return null;
+  return runCommand(id, p.text, { confirmed: true, action: p.action });
+}
+
+export function cancelPending(id: string) {
+  set(id, (c) => ({ ...c, confirm: null }));
+  print(id, 'info', 'Annullato: nessuna modifica eseguita.');
+}
+
+export const printInfo = (id: string, text: string) => print(id, 'info', text);

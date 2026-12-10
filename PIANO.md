@@ -236,12 +236,39 @@ Resta: Conditional Access di un cliente vero.
   (`src/core/retention.ts`: tutto l'ultimo mese, poi l'ultimo di ogni mese; all'avvio e dopo ogni aggiornamento;
   lo storico dei trend non si tocca).
 
+### Fase 6 — Console e correzioni (solo Exchange) ✅ (10/12/2026, provata con un modulo Exchange finto)
+Nessun permesso nuovo: il token Exchange che l'app ha già (`Exchange.Manage`) permette di scrivere nei limiti del
+ruolo dell'admin del cliente.
+- **Console per cliente** (scheda «Console», `pwsh/console.ps1` + `src/main/console.ts`): un processo PowerShell
+  resta aperto e collegato a Exchange Online con il token dell'app (passato su stdin); una richiesta JSON per riga.
+  Le variabili restano tra un comando e l'altro. Si chiude dopo 30 minuti di inattività o con «Chiudi sessione»
+  (che interrompe anche un comando in corso). Il token si rinnova da solo prima di ogni comando.
+- **Sola lettura di partenza**: il comando viene analizzato con il parser di PowerShell; passano solo i cmdlet di
+  lettura (Get, Test, Search, Format, Where…). Tutto il resto (verbi di modifica, comandi sconosciuti, invocazioni
+  dinamiche, metodi statici .NET) è «modifica»: serve la **modalità modifica** (dura 10 minuti dall'ultima modifica,
+  si spegne cambiando cliente) e una **conferma** con il nome del cliente in evidenza. Non è una barriera di
+  sicurezza (l'admin è l'utente stesso): serve a non sbagliare tenant.
+- **Registro** (tabella `console_log`, migrazione v5): data, modalità, comando, esito, prime righe dell'output,
+  azione guidata di provenienza.
+- **Azioni guidate** (`src/core/actions.ts`): 27 moduli in cinque gruppi (archiviazione, caselle, permessi, tenant,
+  diagnosi in sola lettura) con anteprima del comando esatto. Le stringhe sono quotate per PowerShell anche contro
+  gli apostrofi tipografici.
+- **«Sistema» accanto alle segnalazioni** (`src/core/fixes.ts`) in Caselle, Licenze e Tenant: apre l'azione già
+  compilata nella Console; per ciò che passa da Graph (licenze, utenti, accesso condizionale, ruoli, MFA, app) apre
+  invece la **pagina giusta del portale** nella sessione del cliente (`portals:openUrl`, solo host Microsoft di
+  amministrazione). I percorsi dopo il «#» li decide Microsoft: se cambiano si apre la pagina iniziale del portale.
+- Dopo un'azione sul tenant i controlli si rileggono da soli; per le caselle (aggiornamento lungo) c'è «Aggiorna
+  caselle» nella Console.
+- Da provare su un tenant reale: connessione, rinnovo del token dopo un'ora, alcune azioni di modifica, i link ai
+  portali.
+
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
 - altri controlli: regole di posta in arrivo con inoltro esterno, dispositivi Intune, utenti a rischio,
   condivisioni esterne di OneDrive/SharePoint
 - versione condivisa per un team (backend + accesso con il nostro Entra)
+- modifiche via Graph dall'app (licenze, utenti): servirebbero permessi di scrittura; per ora i portali
 
 ---
 

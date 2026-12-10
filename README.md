@@ -34,7 +34,7 @@ http qualsiasi. Fuori da Electron l'app usa clienti di esempio (`src/renderer/sr
 
 `~/Library/Application Support/Gestione 365/`:
 - `gestione365.db`: clienti con le loro soglie, impostazioni, snapshot degli aggiornamenti, storico delle caselle,
-  segnalazioni accettate con nota e listino prezzi delle licenze (SQLite);
+  segnalazioni accettate con nota, listino prezzi delle licenze e registro dei comandi della console (SQLite);
 - `token-cache.bin`: token, cifrati col Portachiavi;
 - `Partitions/`: sessioni dei portali, una per cliente.
 
@@ -45,7 +45,7 @@ src/main/       processo principale: database, login (MSAL), Graph, Exchange (Po
 src/preload/    ponte sicuro verso l'interfaccia (CommonJS: la sandbox non carica preload ESM)
 src/shared/     tipi condivisi (contratto IPC)
 src/core/       regole, export CSV e HTML del report PDF: TypeScript puro, testato
-pwsh/           script PowerShell lanciati dall'app (dati grezzi in JSON)
+pwsh/           script PowerShell lanciati dall'app (dati grezzi in JSON; console.ps1 è la sessione della Console)
 src/renderer/   interfaccia React
 legacy/         lo script PowerShell originale
 spike/          prove della Fase 0, da buttare

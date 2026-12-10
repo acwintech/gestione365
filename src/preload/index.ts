@@ -28,6 +28,15 @@ const api: Api = {
   portals: {
     list: call('portals:list') as Api['portals']['list'],
     open: call('portals:open') as Api['portals']['open'],
+    openUrl: call('portals:openUrl') as Api['portals']['openUrl'],
+  },
+  console: {
+    status: call('console:status') as Api['console']['status'],
+    start: call('console:start') as Api['console']['start'],
+    run: call('console:run') as Api['console']['run'],
+    setMode: call('console:setMode') as Api['console']['setMode'],
+    stop: call('console:stop') as Api['console']['stop'],
+    log: call('console:log') as Api['console']['log'],
   },
   mailboxes: {
     get: call('mailboxes:get') as Api['mailboxes']['get'],

@@ -6,6 +6,8 @@ import { loadTenant, useTenant } from '@/lib/tenant';
 import { Accept } from '@/components/Accept';
 import { SevIcon, Stat } from './Mailboxes';
 import { TenantNeverSynced, TenantToolbar } from './Licenses';
+import { FixButtons } from '@/components/Fix';
+import { fixForCheck } from '@core/fixes';
 
 /** Come SevIcon, più il «non letto»: grigio, perché non è un verdetto. */
 function StatusIcon({ status, size = 14 }: { status: CellStatus; size?: number }) {
@@ -27,6 +29,8 @@ export function Tenant({ client }: { client: Client }) {
   const score = t.secureScore;
   const scoreCheck = t.checks.find((c) => c.id === 'secure-score');
   const total = t.checks.length;
+  // DKIM da attivare: il primo dominio di posta con la firma non in regola (il pulsante «Sistema» lo propone)
+  const dkimDomain = t.domains.find((d) => d.dns && (d.dns.dkim.status === 'crit' || d.dns.dkim.status === 'warn'))?.name;
 
   return (
     <>
@@ -79,7 +83,7 @@ export function Tenant({ client }: { client: Client }) {
             </div>
             <ul className="card checks">
               {checks.map((c) => (
-                <CheckRow key={c.id} clientId={client.id} check={c} />
+                <CheckRow key={c.id} clientId={client.id} check={c} dkimDomain={dkimDomain} />
               ))}
             </ul>
             {g.key === 'posta' && t.domains.length > 0 && <Domains domains={t.domains} />}
@@ -120,7 +124,7 @@ function Sparkline({ history }: { history: SecureScore['history'] }) {
   );
 }
 
-function CheckRow({ clientId, check: c }: { clientId: string; check: Check }) {
+function CheckRow({ clientId, check: c, dkimDomain }: { clientId: string; check: Check; dkimDomain?: string }) {
   // si accetta solo ciò che è segnalato: non un controllo in regola, né uno non letto
   const acceptable = c.status === 'crit' || c.status === 'warn' || c.status === 'info';
   return (
@@ -137,6 +141,7 @@ function CheckRow({ clientId, check: c }: { clientId: string; check: Check }) {
         {acceptable && (
           <div className="check__accept">
             <Accept clientId={clientId} item={c} what={`${c.title}: ${c.value}`} />
+            {!c.accepted && <FixButtons clientId={clientId} fix={fixForCheck(c.id, { dkimDomain })} />}
           </div>
         )}
       </div>

@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { Client, ClientStatus, Thresholds } from '@shared/types';
+import type { Client, ClientStatus, ConsoleLogEntry, Thresholds } from '@shared/types';
 import { resolveThresholds } from '@core/mailboxes';
 import type { Acceptance } from '@core/accept';
 import type { HistoryPoint } from '@core/trend';
@@ -66,6 +66,18 @@ const MIGRATIONS: string[] = [
    ) WITHOUT ROWID;
    ALTER TABLE clients ADD COLUMN thresholds TEXT;
    ${HISTORY_FROM_SNAPSHOTS};`,
+  // v5 — registro dei comandi della console: cosa è stato eseguito su quale cliente, quando, con che esito
+  `CREATE TABLE console_log (
+     id        INTEGER PRIMARY KEY AUTOINCREMENT,
+     client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     at        TEXT NOT NULL,
+     mode      TEXT NOT NULL,
+     command   TEXT NOT NULL,
+     ok        INTEGER NOT NULL,
+     summary   TEXT NOT NULL,
+     action    TEXT
+   );
+   CREATE INDEX console_log_client ON console_log (client_id, at DESC);`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -295,6 +307,26 @@ export class Store {
 
   unaccept(clientId: string, key: string) {
     this.db.prepare('DELETE FROM accepted_issues WHERE client_id = ? AND key = ?').run(clientId, key);
+  }
+
+  /** Registra un comando eseguito dalla console. */
+  logCommand(clientId: string, e: ConsoleLogEntry) {
+    this.db
+      .prepare('INSERT INTO console_log (client_id, at, mode, command, ok, summary, action) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(clientId, e.at, e.mode, e.command, e.ok ? 1 : 0, e.summary, e.action);
+  }
+
+  /** Ultimi comandi della console di un cliente, dal più recente. */
+  consoleLog(clientId: string, limit = 300): ConsoleLogEntry[] {
+    const rows = this.db.prepare('SELECT at, mode, command, ok, summary, action FROM console_log WHERE client_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(clientId, limit) as unknown as {
+      at: string;
+      mode: ConsoleLogEntry['mode'];
+      command: string;
+      ok: number;
+      summary: string;
+      action: string | null;
+    }[];
+    return rows.map((r) => ({ ...r, ok: r.ok === 1 }));
   }
 
   getSetting(key: string): string | undefined {

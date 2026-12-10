@@ -9,6 +9,7 @@ import { loadTenant, refreshTenantSummaries, useTenant } from '@/lib/tenant';
 import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
 import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
+import { Console } from './Console';
 import { CopyButton, Menu, Monogram, StatusBadge } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 
@@ -17,6 +18,7 @@ const TABS = [
   { key: 'caselle', label: 'Caselle' },
   { key: 'licenze', label: 'Licenze' },
   { key: 'tenant', label: 'Tenant' },
+  { key: 'console', label: 'Console' },
   { key: 'portali', label: 'Portali' },
 ] as const;
 export type TabKey = (typeof TABS)[number]['key'];
@@ -111,6 +113,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
         {tab === 'caselle' && <Mailboxes client={client} />}
         {tab === 'licenze' && <Licenses client={client} />}
         {tab === 'tenant' && <Tenant client={client} />}
+        {tab === 'console' && <Console client={client} />}
         {tab === 'portali' && <Portals client={client} />}
       </div>
     </div>

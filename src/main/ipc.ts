@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -19,7 +19,8 @@ import { collectGraph, getOrganization } from './graph';
 import { collectTenantGraph } from './graph-tenant';
 import { checkDomains } from './dns';
 import { pwshPaths, runScript } from './exchange';
-import { openPortal, portalsFor } from './portals';
+import { openPortal, openPortalUrl, portalsFor } from './portals';
+import { ConsoleError, ConsoleSession } from './console';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -417,5 +418,116 @@ export function registerIpc(store: Store, dataDir: string) {
   handle('portals:open', (id: string, key: PortalKey) => {
     openPortal(store.getClient(id), key);
     return true as const;
+  });
+
+  handle('portals:openUrl', (id: string, url: string) => {
+    openPortalUrl(store.getClient(id), String(url));
+    return true as const;
+  });
+
+  // ---------- Console (Fase 6) ----------
+  // Una sessione Exchange per cliente. Si apre in sola lettura: la modalità modifica dura EDIT_MS
+  // dall'ultima modifica eseguita e la tiene il processo principale, non la vista.
+  const EDIT_MS = 10 * 60_000;
+  const sessions = new Map<string, ConsoleSession>();
+  const starting = new Map<string, Promise<ConsoleSession>>();
+  const editUntil = new Map<string, number>();
+
+  const modeOf = (id: string): ConsoleMode => ((editUntil.get(id) ?? 0) > Date.now() ? 'edit' : 'read');
+  const consoleStatus = (id: string): ConsoleStatus => {
+    const s = sessions.get(id);
+    const mode = modeOf(id);
+    return {
+      state: starting.has(id) ? 'starting' : !s || s.closed ? 'off' : s.busy ? 'busy' : 'ready',
+      mode,
+      editUntil: mode === 'edit' ? new Date(editUntil.get(id)!).toISOString() : null,
+    };
+  };
+
+  async function openSession(id: string): Promise<ConsoleSession> {
+    const live = sessions.get(id);
+    if (live && !live.closed) return live;
+    const pending = starting.get(id);
+    if (pending) return pending;
+    const p = (async () => {
+      const c = store.getClient(id);
+      if (!c.upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
+      const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
+      const s = new ConsoleSession(paths, token, c.upn, () => {
+        if (sessions.get(id) === s) sessions.delete(id);
+      });
+      await s.ready;
+      sessions.set(id, s);
+      return s;
+    })();
+    starting.set(id, p);
+    try {
+      return await p;
+    } finally {
+      starting.delete(id);
+    }
+  }
+
+  /** Il token Exchange dura circa un'ora: prima di ogni comando, se MSAL ne ha uno nuovo, la sessione si ricollega. */
+  async function freshSession(id: string): Promise<ConsoleSession> {
+    const s = await openSession(id);
+    // prima del rinnovo: un rinnovo finirebbe in coda dietro il comando in corso
+    if (s.busy) throw new Error('Un comando è già in esecuzione: aspetta o interrompi');
+    const c = store.getClient(id);
+    const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
+    if (token !== s.token) await s.reconnect(token);
+    return s;
+  }
+
+  const firstLines = (s: string, n = 12) => s.split('\n').filter((l) => l.trim()).slice(0, n).join('\n').slice(0, 2000);
+
+  handle('console:status', (id: string) => consoleStatus(id));
+  handle('console:start', async (id: string) => {
+    await openSession(id);
+    return consoleStatus(id);
+  });
+  handle('console:setMode', (id: string, mode: ConsoleMode) => {
+    if (mode === 'edit') editUntil.set(id, Date.now() + EDIT_MS);
+    else editUntil.delete(id);
+    return consoleStatus(id);
+  });
+  handle('console:stop', (id: string) => {
+    sessions.get(id)?.close();
+    sessions.delete(id);
+    return consoleStatus(id);
+  });
+  handle('console:log', (id: string) => store.consoleLog(id));
+
+  handle('console:run', async (id: string, text: string, opts?: { confirmed?: boolean; action?: string }): Promise<ConsoleRunResult> => {
+    const command = String(text ?? '').trim();
+    if (!command) return { kind: 'invalid', error: 'Comando vuoto' };
+    const s = await freshSession(id);
+    const a = await s.analyze(command);
+    if (!a.ok) return { kind: 'invalid', error: a.error ?? 'Comando non valido' };
+    if (a.blocked.length) return { kind: 'blocked', commands: a.blocked };
+    const mode = modeOf(id);
+    if (a.writes.length && mode === 'read') return { kind: 'readonly', writes: a.writes };
+    if (a.writes.length && !opts?.confirmed) return { kind: 'confirm', writes: a.writes };
+    let r;
+    try {
+      r = await s.run(command);
+    } catch (e) {
+      if (e instanceof ConsoleError) sessions.delete(id);
+      throw e;
+    }
+    if (a.writes.length) editUntil.set(id, Date.now() + EDIT_MS); // la modalità modifica dura dall'ultima modifica
+    store.logCommand(id, {
+      at: new Date().toISOString(),
+      mode,
+      command,
+      ok: r.ok,
+      summary: firstLines(r.errors.length ? r.errors.join('\n') : r.output),
+      action: typeof opts?.action === 'string' ? opts.action.slice(0, 80) : null,
+    });
+    return { kind: 'done', ...r, writes: a.writes };
+  });
+
+  app.on('will-quit', () => {
+    for (const s of sessions.values()) s.close();
   });
 }

@@ -1,4 +1,4 @@
-import type { Api, AppInfo, Client, ClientSummary, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
+import type { Api, AppInfo, Client, ClientSummary, ConsoleLogEntry, ConsoleStatus, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
 import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
@@ -167,7 +167,9 @@ function createMockApi(): Api {
     portals: {
       list: async (id) => ok(portals(find(id))),
       open: async () => ok(true as const),
+      openUrl: async () => ok(true as const),
     },
+    console: mockConsole(),
     mailboxes: {
       get: async (id) => (await wait(150), ok(reportOf(id))),
       sync: async (id) => {
@@ -250,3 +252,49 @@ function createMockApi(): Api {
 
 export const api: Api = window.api ?? createMockApi();
 export const isMock = !window.api;
+
+/** Console finta per l'anteprima nel browser: niente PowerShell, risposte di esempio. */
+function mockConsole(): Api['console'] {
+  const state = new Map<string, { on: boolean; editUntil: number }>();
+  const log = new Map<string, ConsoleLogEntry[]>();
+  const READ = /^(Get|Test|Search|Find|Measure|Select|Where|Sort|Format|Group|Compare|Resolve|ConvertTo|ConvertFrom|ForEach|Out|Write)-/i;
+  const st = (id: string): ConsoleStatus => {
+    const s = state.get(id) ?? { on: false, editUntil: 0 };
+    const edit = s.editUntil > Date.now();
+    return { state: s.on ? 'ready' : 'off', mode: edit ? 'edit' : 'read', editUntil: edit ? new Date(s.editUntil).toISOString() : null };
+  };
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const ok = <T,>(data: T): Result<T> => ({ ok: true, data });
+  return {
+    status: async (id) => ok(st(id)),
+    start: async (id) => {
+      await pause(900);
+      state.set(id, { on: true, editUntil: state.get(id)?.editUntil ?? 0 });
+      return ok(st(id));
+    },
+    setMode: async (id, mode) => {
+      const s = state.get(id) ?? { on: false, editUntil: 0 };
+      state.set(id, { ...s, editUntil: mode === 'edit' ? Date.now() + 600_000 : 0 });
+      return ok(st(id));
+    },
+    stop: async (id) => {
+      state.set(id, { on: false, editUntil: state.get(id)?.editUntil ?? 0 });
+      return ok(st(id));
+    },
+    log: async (id) => ok(log.get(id) ?? []),
+    run: async (id, text, opts) => {
+      await pause(400);
+      const names = [...text.matchAll(/\b([A-Za-z]+-[A-Za-z0-9]+)\b/g)].map((m) => m[1]);
+      const writes = [...new Set(names.filter((n) => !READ.test(n)))];
+      if (/Disconnect-ExchangeOnline|Connect-ExchangeOnline/i.test(text)) return ok({ kind: 'blocked', commands: ['Disconnect-ExchangeOnline'] });
+      if (writes.length && st(id).mode === 'read') return ok({ kind: 'readonly', writes });
+      if (writes.length && !opts?.confirmed) return ok({ kind: 'confirm', writes });
+      const output = writes.length
+        ? ''
+        : 'DisplayName        PrimarySmtpAddress              RecipientTypeDetails\n-----------        ------------------              --------------------\nAnna Rossi         anna.rossi@studioesempio.it     UserMailbox\nSegreteria         segreteria@studioesempio.it     SharedMailbox';
+      const entry: ConsoleLogEntry = { at: new Date().toISOString(), mode: st(id).mode, command: text, ok: true, summary: output.split('\n')[0] ?? '', action: opts?.action ?? null };
+      log.set(id, [entry, ...(log.get(id) ?? [])]);
+      return ok({ kind: 'done', ok: true, output, errors: [], truncated: false, ms: 380, writes });
+    },
+  };
+}
