@@ -95,7 +95,17 @@ function __g365Columns($o) {
         }
     }
     if (-not $cols.Count -and $o.PSStandardMembers.DefaultDisplayPropertySet) { $cols = @($o.PSStandardMembers.DefaultDisplayPropertySet.ReferencedPropertyNames) }
-    if (-not $cols.Count) { $cols = @($props | Where-Object { $_ -notin 'PSComputerName', 'RunspaceId', 'PSShowComputerName' } | Select-Object -First 8) }
+    if (-not $cols.Count) {
+        $own = @($props | Where-Object { $_ -notin 'PSComputerName', 'RunspaceId', 'PSShowComputerName' })
+        # Senza una vista (gli oggetti di Get-EXO*) le prime proprietà sono identificativi: se non ci stanno tutte,
+        # davanti nome, indirizzo e tipo, e gli identificativi fuori. Non dopo Select-Object: lì colonne e ordine
+        # li ha scelti chi ha scritto il comando.
+        if ($own.Count -gt 8 -and $o.PSTypeNames[0] -notlike 'Selected.*') {
+            $lead = @('DisplayName', 'Name' | Where-Object { $own -contains $_ } | Select-Object -First 1) + @('PrimarySmtpAddress', 'RecipientTypeDetails' | Where-Object { $own -contains $_ })
+            $own = $lead + @($own | Where-Object { $_ -notin $lead -and $_ -notmatch 'Guid$|ObjectId$|^(Id|Identity|Name|DistinguishedName|OrganizationId|ExchangeVersion)$' })
+        }
+        $cols = @($own | Select-Object -First 8)
+    }
     $cols = @($cols | ForEach-Object { if ($_ -eq 'Name' -and $props -contains 'DisplayName') { 'DisplayName' } else { $_ } } | Where-Object { $_ -ne 'Database' -and $props -contains $_ } | Select-Object -Unique)
     if (-not $cols.Count) { $cols = @($props | Select-Object -First 8) }
     return $cols

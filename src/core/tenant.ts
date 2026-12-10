@@ -27,8 +27,35 @@ export const CHECK_GROUPS: { key: CheckGroup; title: string }[] = [
  */
 export const CHECK_STATUS_LABEL: Record<CellStatus, string> = { crit: 'Da sistemare', warn: 'Da migliorare', info: 'Nota', ok: 'In regola', nd: 'Non letto' };
 
+/** Tutti i controlli del tenant. Come per i codici delle caselle: chi ne dipende (fixes.ts) li prende da qui. */
+export const CHECK_IDS = [
+  'baseline',
+  'mfa-policy',
+  'legacy-auth',
+  'ca-report-only',
+  'global-admins',
+  'admin-mfa',
+  'users-mfa',
+  'dir-sync',
+  'secure-score',
+  'dns',
+  'smtp-auth',
+  'auto-forward',
+  'audit-log',
+  'auto-expanding',
+  'auto-archiving',
+  'retention-policies',
+  'onedrive',
+  'sharepoint',
+  'concealed-names',
+  'oauth-apps',
+  'app-secrets',
+  'service-health',
+] as const;
+export type CheckId = (typeof CHECK_IDS)[number];
+
 export interface Check {
-  id: string;
+  id: CheckId;
   group: CheckGroup;
   title: string;
   /** nd = non letto (permesso mancante, Exchange non raggiungibile): `detail` dice perché. */
@@ -86,13 +113,13 @@ export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = 
   const now = opts.now ?? Date.now();
   const checks: Check[] = [];
   /** `facts`: ciò che identifica la segnalazione quando gli elementi mostrati contengono numeri che cambiano da soli. */
-  const add = (group: CheckGroup, id: string, title: string, status: CellStatus, value: string, detail: string | null = null, items: string[] = [], facts: string[] = items) => {
+  const add = (group: CheckGroup, id: CheckId, title: string, status: CellStatus, value: string, detail: string | null = null, items: string[] = [], facts: string[] = items) => {
     const key = `check:${id}`;
     const fp = facts.slice().sort().join('\n');
     const open = status === 'crit' || status === 'warn' || status === 'info';
     checks.push({ id, group, title, status, value, detail, items, key, fp, accepted: open ? acceptanceFor(opts.accepted, key, fp) : undefined });
   };
-  const unread = (group: CheckGroup, id: string, title: string, reason: string) => add(group, id, title, 'nd', 'non letto', reason);
+  const unread = (group: CheckGroup, id: CheckId, title: string, reason: string) => add(group, id, title, 'nd', 'non letto', reason);
   const why = (part: string) => g.errors.find((e) => e.part === part)?.message ?? 'Dato non disponibile.';
   const exoWhy = snap.exoError ?? 'Exchange non ha restituito questo dato.';
 
@@ -280,7 +307,7 @@ export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = 
     );
 
   // ───────── File e report ─────────
-  const storage = (id: string, title: string, list: TenantSnapshot['graph']['oneDrive'], part: string, one: string, many: string) => {
+  const storage = (id: 'onedrive' | 'sharepoint', title: string, list: TenantSnapshot['graph']['oneDrive'], part: string, one: string, many: string) => {
     if (!list) return unread('dati', id, title, why(part));
     if (!list.length) return add('dati', id, title, 'ok', 'non usato');
     const used = list.reduce((t, a) => t + a.used, 0);

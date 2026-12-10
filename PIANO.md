@@ -236,7 +236,7 @@ Resta: Conditional Access di un cliente vero.
   (`src/core/retention.ts`: tutto l'ultimo mese, poi l'ultimo di ogni mese; all'avvio e dopo ogni aggiornamento;
   lo storico dei trend non si tocca).
 
-### Fase 6 — Console e correzioni (solo Exchange) ✅ (10/12/2026, provata con un modulo Exchange finto)
+### Fase 6 — Console e correzioni (solo Exchange) ✅ (10/12/2026, provata in lettura su due tenant reali)
 Nessun permesso nuovo: il token Exchange che l'app ha già (`Exchange.Manage`) permette di scrivere nei limiti del
 ruolo dell'admin del cliente.
 - **Console per cliente** (scheda «Console», `pwsh/console.ps1` + `src/main/console.ts`): un processo PowerShell
@@ -256,18 +256,36 @@ ruolo dell'admin del cliente.
   prime righe dell'output, azione guidata di provenienza. Il comando si registra prima di eseguirlo: se la sessione
   cade a metà resta come «interrotto».
 - **Test** (`src/main/console.test.ts`): analisi ed esecuzione provate sulla console vera, con il PowerShell
-  portatile e un modulo Exchange finto; senza `npm run fetch-pwsh` si saltano.
+  portatile e un modulo Exchange finto; senza `npm run fetch-pwsh` si saltano. Per ognuna delle 27 azioni
+  l'analisi deve vedere «modifica» esattamente dove l'azione la dichiara.
 - **Azioni guidate** (`src/core/actions.ts`): 27 moduli in cinque gruppi (archiviazione, caselle, permessi, tenant,
   diagnosi in sola lettura) con anteprima del comando esatto. Le stringhe sono quotate per PowerShell anche contro
   gli apostrofi tipografici.
 - **«Sistema» accanto alle segnalazioni** (`src/core/fixes.ts`) in Caselle, Licenze e Tenant: apre l'azione già
   compilata nella Console; per ciò che passa da Graph (licenze, utenti, accesso condizionale, ruoli, MFA, app) apre
   invece la **pagina giusta del portale** nella sessione del cliente (`portals:openUrl`, solo host Microsoft di
-  amministrazione). I percorsi dopo il «#» li decide Microsoft: se cambiano si apre la pagina iniziale del portale.
+  amministrazione, compreso `admin.cloud.microsoft` a cui oggi `admin.microsoft.com` reindirizza). I percorsi dopo
+  il «#» li decide Microsoft: se cambiano si apre la pagina iniziale del portale. I codici delle segnalazioni sono
+  tipi (`MAILBOX_ISSUE_CODES`, `LICENSE_ISSUE_CODES`, `CHECK_IDS`): un codice nuovo o rinominato non compila finché
+  `fixes.ts` non dice che cosa proporre.
 - Dopo un'azione sul tenant i controlli si rileggono da soli; per le caselle (aggiornamento lungo) c'è «Aggiorna
   caselle» nella Console.
-- Da provare su un tenant reale: connessione, rinnovo del token dopo un'ora, alcune azioni di modifica, i link ai
-  portali.
+- **Provato su due tenant reali** (10/12/2026, app in sviluppo guidata da fuori, solo lettura: «Modifica» mai
+  attivata):
+  - connessione a Exchange in meno di 5 secondi su entrambi; due sessioni insieme, ognuna sulla sua organizzazione;
+  - comandi di lettura come tabella, oggetto singolo (151 proprietà) e testo; variabili tra un comando e l'altro;
+  - `exit` rifiutato, `Set-Mailbox` fermato in sola lettura senza dialogo, `break` senza l'output del comando prima;
+  - azioni di diagnosi: policy e tag, spazio, accessi, regole, traccia (`Get-MessageTraceV2` c'è e restituisce dati);
+  - processo PowerShell ucciso da fuori: la scheda avvisa, al comando dopo si riconnette e le variabili sono perse;
+  - otto link ai portali (accesso condizionale, ruoli, registrazione MFA, app aziendali, Secure Score, integrità
+    del servizio, audit, impostazioni dei report): tutti sulla pagina giusta, già autenticati;
+  - «Sistema» dalla scheda Tenant: Console aperta con l'azione compilata, in sola lettura;
+  - colonne di `Get-EXOMailbox` (oggetti senza vista): nome, indirizzo e tipo davanti, identificativi fuori.
+- **Ancora da provare su un tenant reale**: un'azione di modifica con conferma e registro; il rinnovo del token
+  dopo un'ora; la chiusura dopo 30 minuti di inattività; la chiusura della sessione su rimozione o nuovo login del
+  cliente; «Sistema» da una casella e il link «Licenze dell'utente» (nei due tenant non c'erano segnalazioni
+  adatte); la risposta automatica su più righe; l'apertura diretta di `admin.cloud.microsoft` (l'host è ammesso, ma
+  nell'unica prova la pagina si è fermata all'accesso Microsoft).
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)

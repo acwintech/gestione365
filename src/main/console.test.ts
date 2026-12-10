@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ACTIONS, buildCommand, initialParams } from '@core/actions';
 import { ConsoleSession } from './console';
 import { pwshPaths } from './exchange';
 
@@ -12,6 +13,8 @@ const FAKE_EXCHANGE = `
 function Connect-ExchangeOnline { param($AccessToken, $UserPrincipalName, [switch]$ShowBanner) }
 function Get-Mailbox { [pscustomobject]@{ DisplayName = 'Anna Rossi'; PrimarySmtpAddress = 'anna@studio.it' } }
 function Set-Mailbox { param($Identity, $Type) }
+# come gli oggetti veri di Get-EXOMailbox: nessuna vista, e le prime proprietà sono identificativi
+function Get-EXOMailbox { [pscustomobject][ordered]@{ ExternalDirectoryObjectId = '1'; UserPrincipalName = 'anna@studio.it'; Alias = 'anna'; DisplayName = 'Anna Rossi'; EmailAddresses = 'SMTP:anna@studio.it'; PrimarySmtpAddress = 'anna@studio.it'; RecipientType = 'UserMailbox'; RecipientTypeDetails = 'UserMailbox'; Identity = 'anna'; Id = 'anna'; ExchangeVersion = '1'; Name = '0f1e'; DistinguishedName = 'CN=0f1e'; OrganizationId = 'o'; Guid = '2' } }
 `;
 
 describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
@@ -80,5 +83,20 @@ describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
   it('gli oggetti arrivano come tabella, gli errori come errori', async () => {
     expect((await s.run('Get-Mailbox')).table).toMatchObject({ columns: ['DisplayName', 'PrimarySmtpAddress'], rows: [['Anna Rossi', 'anna@studio.it']], total: 1 });
     expect(await s.run("throw 'non va'")).toMatchObject({ ok: false, errors: ['non va'] });
+  });
+
+  it('senza una vista: davanti nome, indirizzo e tipo, fuori gli identificativi; dopo Select-Object decide il comando', async () => {
+    expect((await s.run('Get-EXOMailbox')).table!.columns).toEqual(['DisplayName', 'PrimarySmtpAddress', 'RecipientTypeDetails', 'UserPrincipalName', 'Alias', 'EmailAddresses', 'RecipientType']);
+    const chosen = ['Guid', 'ExternalDirectoryObjectId', 'Alias', 'Id', 'Identity', 'OrganizationId', 'ExchangeVersion', 'RecipientType'];
+    expect((await s.run(`Get-EXOMailbox | Select-Object ${chosen.join(', ')}, DisplayName`)).table!.columns).toEqual(chosen);
+  });
+
+  // L'azione dichiara se modifica (la scheda chiede la modalità modifica), ma la conferma la decide
+  // l'analisi: le due cose devono coincidere per ogni comando che un'azione può produrre.
+  const params = { mailbox: 'anna.rossi@studio.it', user: 'bruno@studio.it', policy: 'Default MRM Policy', domain: 'studio.it', message: 'Assente', pct: '90', rights: 'Reviewer', days: '2', sender: 'x@y.it', recipient: 'z@y.it' };
+  it.each(ACTIONS.map((a) => [a.id, a] as const))('azione «%s»: l’analisi la vede come la dichiara', async (_id, a) => {
+    const r = await s.analyze(buildCommand(a, initialParams(a, params)));
+    expect(r).toMatchObject({ ok: true, blocked: [] });
+    expect(r.writes.length > 0, `modifiche viste: ${r.writes.join(', ') || 'nessuna'}`).toBe(a.writes);
   });
 });

@@ -5,6 +5,10 @@
 // I percorsi dei portali dopo il «#» li decide Microsoft e possono cambiare: nel caso peggiore il link
 // apre la pagina iniziale del portale, già autenticata sul cliente.
 
+import type { LicenseIssueCode } from './license-report';
+import type { MailboxIssueCode } from './mailboxes';
+import type { CheckId } from './tenant';
+
 export interface Fix {
   /** Azione della console con i parametri già compilati. */
   action?: { id: string; params: Record<string, string> };
@@ -42,8 +46,11 @@ export interface FixMailbox {
 const isGuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const act = (id: string, params: Record<string, string> = {}): Fix => ({ action: { id, params } });
 
-/** Segnalazione di una casella (codici di core/mailboxes.ts). */
-export function fixForMailboxIssue(code: string, m: FixMailbox): Fix | null {
+// Gli switch qui sotto non hanno «default»: un codice nuovo o rinominato non compila finché non si decide
+// qui che cosa proporre (anche niente: i casi che restituiscono null sono elencati apposta).
+
+/** Segnalazione di una casella. */
+export function fixForMailboxIssue(code: MailboxIssueCode, m: FixMailbox): Fix | null {
   const mailbox = m.address;
   // senza l'id di Entra non c'è la pagina dell'utente: si apre l'elenco delle licenze
   const userLicenses: Fix = { portal: { url: isGuid(m.id) ? PORTAL.userLicenses(m.id) : PORTAL.licenses, label: 'Licenze dell’utente' } };
@@ -81,24 +88,38 @@ export function fixForMailboxIssue(code: string, m: FixMailbox): Fix | null {
     case 'disabled-licensed':
     case 'inactive':
       return userLicenses;
-    default:
+    // elementi ripristinabili pieni, archivio auto-expanding al limite: nessun rimedio in un clic
+    case 'recoverable-high':
+    case 'archive-limit':
       return null;
   }
 }
 
-/** Segnalazione di un utente o di un abbonamento (codici di core/license-report.ts). */
-export function fixForLicenseIssue(code: string, userId?: string): Fix | null {
-  if (code.startsWith('sku-') || code === 'trial-ending') {
-    return code === 'sku-renewal' || code === 'sku-grace' || code === 'sku-suspended' || code === 'trial-ending'
-      ? { portal: { url: PORTAL.subscriptions, label: 'Abbonamenti' } }
-      : { portal: { url: PORTAL.licenses, label: 'Licenze' } };
+/** Segnalazione di un utente o di un abbonamento. */
+export function fixForLicenseIssue(code: LicenseIssueCode, userId?: string): Fix {
+  switch (code) {
+    case 'sku-renewal':
+    case 'sku-grace':
+    case 'sku-suspended':
+    case 'trial-ending':
+      return { portal: { url: PORTAL.subscriptions, label: 'Abbonamenti' } };
+    case 'sku-over':
+    case 'sku-available':
+    case 'sku-wasted':
+      return { portal: { url: PORTAL.licenses, label: 'Licenze' } };
+    case 'license-partial':
+    case 'license-error':
+    case 'disabled-licensed':
+    case 'inactive-licensed':
+    case 'never-signed-in':
+    case 'duplicate-exchange':
+    case 'guest-licensed':
+      return userId && isGuid(userId) ? { portal: { url: PORTAL.userLicenses(userId), label: 'Licenze dell’utente' } } : { portal: { url: PORTAL.licenses, label: 'Licenze' } };
   }
-  if (userId && isGuid(userId)) return { portal: { url: PORTAL.userLicenses(userId), label: 'Licenze dell’utente' } };
-  return { portal: { url: PORTAL.licenses, label: 'Licenze' } };
 }
 
-/** Controllo del tenant (id di core/tenant.ts). `domain`: per DKIM, il primo dominio da sistemare. */
-export function fixForCheck(id: string, opts: { dkimDomain?: string } = {}): Fix | null {
+/** Controllo del tenant. `dkimDomain`: per DKIM, il primo dominio da sistemare. */
+export function fixForCheck(id: CheckId, opts: { dkimDomain?: string } = {}): Fix | null {
   switch (id) {
     case 'smtp-auth':
       return act('disable-smtp-auth');
@@ -132,7 +153,12 @@ export function fixForCheck(id: string, opts: { dkimDomain?: string } = {}): Fix
       return { portal: { url: PORTAL.reportSettings, label: 'Impostazioni dei report' } };
     case 'service-health':
       return { portal: { url: PORTAL.serviceHealth, label: 'Integrità del servizio' } };
-    default:
+    // sincronizzazione con AD, stato dell'archiviazione, spazio di OneDrive e SharePoint: informativi
+    case 'dir-sync':
+    case 'auto-expanding':
+    case 'retention-policies':
+    case 'onedrive':
+    case 'sharepoint':
       return null;
   }
 }

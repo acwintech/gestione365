@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileText, Info, KeyRound, LoaderCircle, RefreshCw, Search, Square } from 'lucide-react';
-import type { Client, Issue, LicenseReport, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
+import type { Client, LicenseReport, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
 import { api } from '@/lib/api';
 import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
 import { duration, euro, relative, shortDate } from '@/lib/format';
@@ -268,7 +268,7 @@ export function Licenses({ client }: { client: Client }) {
 }
 
 /** Ciò che non va su un abbonamento o un utente (`owner`); le segnalazioni accettate con nota restano, attenuate. */
-function IssueLines({ clientId, owner, issues, userId }: { clientId: string; owner: string; issues: Issue[]; userId?: string }) {
+function IssueLines({ clientId, owner, issues, userId }: { clientId: string; owner: string; issues: SkuRow['issues']; userId?: string }) {
   return (
     <ul className="row-issues selectable">
       {issues.map((i) => (

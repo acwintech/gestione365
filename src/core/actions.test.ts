@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ACTIONS, actionById, buildCommand, initialParams, missingParams, psq } from './actions';
 import { PORTAL, fixForCheck, fixForLicenseIssue, fixForMailboxIssue } from './fixes';
+import { LICENSE_ISSUE_CODES } from './license-report';
+import { MAILBOX_ISSUE_CODES } from './mailboxes';
+import { CHECK_IDS } from './tenant';
 
 const READ_VERB = /^(Get|Format|Where|Select|Sort|Measure)-/;
 const sample: Record<string, string> = { mailbox: 'anna.rossi@studio.it', user: 'bruno@studio.it', policy: 'Default MRM Policy', domain: 'studio.it', message: 'Assente', pct: '90', rights: 'Reviewer', days: '2', sender: 'x@y.it', hidden: 'true', automap: 'false' };
@@ -58,19 +61,22 @@ describe('correzioni («Sistema»)', () => {
     expect(fixForMailboxIssue('shared-license', m)!.portal!.url).toBe(PORTAL.userLicenses(m.id));
     expect(fixForMailboxIssue('shared-signin', m)!.portal!.url).toContain('/userId/11111111-2222-3333-4444-555555555555');
     expect(fixForMailboxIssue('shared-signin', { id: 'anna@studio.it', address: 'anna@studio.it' })).toBeNull();
-    expect(fixForLicenseIssue('sku-renewal')!.portal!.url).toBe(PORTAL.subscriptions);
+    expect(fixForLicenseIssue('sku-renewal').portal!.url).toBe(PORTAL.subscriptions);
   });
-  it('ogni azione proposta esiste e i suoi parametri sono tra quelli dell’azione', () => {
+  it('per ogni codice: l’azione proposta esiste, con i suoi parametri, e il portale è tra quelli ammessi', () => {
     const fixes = [
-      ...['no-archive', 'archive-high', 'elc-disabled', 'retention-hold', 'elc-stale', 'policy-unresolved', 'forward-internal'].map((c) => fixForMailboxIssue(c, m)),
-      ...['smtp-auth', 'auto-forward', 'audit-log', 'auto-archiving'].map((c) => fixForCheck(c)),
-      fixForCheck('dns', { dkimDomain: 'studio.it' }),
+      ...MAILBOX_ISSUE_CODES.flatMap((c) => [fixForMailboxIssue(c, m), fixForMailboxIssue(c, { ...m, archive: { bytes: 1 } })]),
+      ...LICENSE_ISSUE_CODES.map((c) => fixForLicenseIssue(c, m.id)),
+      ...CHECK_IDS.map((c) => fixForCheck(c, { dkimDomain: 'studio.it' })),
     ];
-    for (const f of fixes) {
-      const a = actionById(f!.action!.id);
-      expect(a, f!.action!.id).toBeDefined();
-      for (const k of Object.keys(f!.action!.params)) expect(a!.params.map((x) => x.key)).toContain(k);
+    const actions = fixes.flatMap((f) => (f?.action ? [f.action] : []));
+    expect(actions.length).toBeGreaterThan(20);
+    for (const { id, params } of actions) {
+      const a = actionById(id);
+      expect(a, id).toBeDefined();
+      for (const k of Object.keys(params)) expect(a!.params.map((x) => x.key), id).toContain(k);
     }
+    for (const f of fixes) if (f?.portal) expect(new URL(f.portal.url).hostname, f.portal.url).toMatch(/^(admin|entra|security|purview|admin\.exchange)\.microsoft\.com$/);
   });
   it('i link dei portali sono https verso i portali di amministrazione Microsoft', () => {
     const urls: string[] = [...Object.values(PORTAL).flatMap((v) => (typeof v === 'string' ? [v] : [])), PORTAL.userLicenses(m.id), PORTAL.entraUser(m.id)];

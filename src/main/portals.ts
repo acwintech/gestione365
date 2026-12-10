@@ -24,8 +24,11 @@ export function portalsFor(client: ClientRecord): Portal[] {
 
 const open = new Map<string, BrowserWindow>();
 
-/** Host dei portali Microsoft che si possono aprire con un indirizzo preciso (link «Apri nel portale»). */
-const PORTAL_HOST = /^(admin\.microsoft\.com|entra\.microsoft\.com|security\.microsoft\.com|purview\.microsoft\.com|compliance\.microsoft\.com|admin\.exchange\.microsoft\.com|intune\.microsoft\.com|admin\.teams\.microsoft\.com|[a-z0-9-]+-admin\.sharepoint\.com)$/i;
+/**
+ * Host dei portali Microsoft che si possono aprire con un indirizzo preciso (link «Apri nel portale»).
+ * admin.cloud.microsoft è il nuovo indirizzo di admin.microsoft.com, che oggi vi reindirizza.
+ */
+const PORTAL_HOST = /^(admin\.microsoft\.com|admin\.cloud\.microsoft|entra\.microsoft\.com|security\.microsoft\.com|purview\.microsoft\.com|compliance\.microsoft\.com|admin\.exchange\.microsoft\.com|intune\.microsoft\.com|admin\.teams\.microsoft\.com|[a-z0-9-]+-admin\.sharepoint\.com)$/i;
 
 export function isPortalUrl(url: string): boolean {
   try {

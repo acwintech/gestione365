@@ -10,9 +10,42 @@ import { SEVERITY_RANK, type Severity } from './severity';
 
 export { SEVERITY_RANK, type Severity };
 
-export interface Issue {
+/**
+ * Tutti i codici delle segnalazioni di una casella. Chi ne dipende altrove (es. «Sistema» in fixes.ts) li
+ * prende da qui: un codice rinominato o nuovo diventa un errore di compilazione, non un pulsante che sparisce.
+ */
+export const MAILBOX_ISSUE_CODES = [
+  'primary-full',
+  'primary-high',
+  'recoverable-high',
+  'fill-soon',
+  'no-archive-full',
+  'no-archive',
+  'elc-disabled',
+  'retention-hold',
+  'policy-unresolved',
+  'no-archive-rule',
+  'archive-rule-long',
+  'elc-never',
+  'elc-stale',
+  'archive-full',
+  'archive-high',
+  'archive-limit',
+  'archive-fill-soon',
+  'shared-license',
+  'forward-external',
+  'forward-internal',
+  'shared-signin',
+  'disabled-licensed',
+  'user-no-license',
+  'inactive',
+] as const;
+export type MailboxIssueCode = (typeof MAILBOX_ISSUE_CODES)[number];
+
+/** `C`: i codici possibili per chi la produce (caselle, licenze). */
+export interface Issue<C extends string = string> {
   sev: Exclude<Severity, 'ok'>;
-  code: string;
+  code: C;
   text: string;
   /** Chiave stabile della segnalazione, per accettarla: «mailbox:<id>:<codice>». */
   key: string;
@@ -22,16 +55,16 @@ export interface Issue {
   accepted?: Accepted;
 }
 
-export interface IssueList {
-  issues: Issue[];
+export interface IssueList<C extends string = string> {
+  issues: Issue<C>[];
   /** `fp`: il fatto accettato, se può cambiare; `sub`: distingue più segnalazioni con lo stesso codice. */
-  add: (sev: Issue['sev'], code: string, text: string, fp?: string, sub?: string) => void;
+  add: (sev: Issue['sev'], code: C, text: string, fp?: string, sub?: string) => void;
 }
 
 /** Raccoglie le segnalazioni di una riga (casella, utente, abbonamento) e vi applica le accettazioni. */
-export function issueList(prefix: string, accepted: AcceptedIssues | undefined): IssueList {
-  const issues: Issue[] = [];
-  const add: IssueList['add'] = (sev, code, text, fp = '', sub = '') => {
+export function issueList<C extends string>(prefix: string, accepted: AcceptedIssues | undefined): IssueList<C> {
+  const issues: Issue<C>[] = [];
+  const add: IssueList<C>['add'] = (sev, code, text, fp = '', sub = '') => {
     const key = `${prefix}:${code}${sub && `:${sub}`}`;
     issues.push({ sev, code, text, key, fp, accepted: acceptanceFor(accepted, key, fp) });
   };
@@ -119,7 +152,7 @@ export interface MailboxRow {
   upn: string;
   type: 'user' | 'shared';
   status: Severity;
-  issues: Issue[];
+  issues: Issue<MailboxIssueCode>[];
   items: number | null;
   primary: Usage;
   recoverable: Usage;
@@ -245,7 +278,7 @@ const gbText = (b: number) => `${(b / GB).toLocaleString('it-IT', { maximumFract
 
 export function evaluateMailbox(m: RawMailbox, ctx: Context): MailboxRow {
   const { t } = ctx;
-  const { issues, add } = issueList(`mailbox:${m.id}`, ctx.accepted);
+  const { issues, add } = issueList<MailboxIssueCode>(`mailbox:${m.id}`, ctx.accepted);
   const shared = m.type === 'SharedMailbox';
 
   const primary = usage(m.primaryBytes, m.primaryQuota);

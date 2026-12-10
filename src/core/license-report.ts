@@ -7,6 +7,25 @@ import type { AcceptedIssues } from './accept';
 
 const DAY = 86_400_000;
 
+/** Tutti i codici delle segnalazioni di utenti e abbonamenti (vedi MAILBOX_ISSUE_CODES in mailboxes.ts). */
+export const LICENSE_ISSUE_CODES = [
+  'sku-suspended',
+  'sku-grace',
+  'sku-over',
+  'trial-ending',
+  'sku-renewal',
+  'sku-available',
+  'sku-wasted',
+  'license-partial',
+  'license-error',
+  'disabled-licensed',
+  'inactive-licensed',
+  'never-signed-in',
+  'duplicate-exchange',
+  'guest-licensed',
+] as const;
+export type LicenseIssueCode = (typeof LICENSE_ISSUE_CODES)[number];
+
 export interface SubscriptionView {
   status: string;
   trial: boolean;
@@ -30,7 +49,7 @@ export interface SkuRow {
   /** Abbonamento gratuito o di prova «virale»: non entra nei conti. */
   free: boolean;
   status: Severity;
-  issues: Issue[];
+  issues: Issue<LicenseIssueCode>[];
   subscriptions: SubscriptionView[];
   /** Assegnate a utenti disattivati o inattivi. */
   wasted: number;
@@ -53,7 +72,7 @@ export interface LicensedUser {
   lastSeen: string | null;
   daysInactive: number | null;
   status: Severity;
-  issues: Issue[];
+  issues: Issue<LicenseIssueCode>[];
   monthly: number | null;
 }
 
@@ -133,9 +152,9 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     subsBySku.set(s.skuId, list);
   }
 
-  const skuIssues = new Map<string, IssueList>();
+  const skuIssues = new Map<string, IssueList<LicenseIssueCode>>();
   const skus: SkuRow[] = (graph.skus ?? []).map((s) => {
-    const list = issueList(`sku:${s.part}`, opts.accepted);
+    const list = issueList<LicenseIssueCode>(`sku:${s.part}`, opts.accepted);
     const { issues, add } = list;
     const total = s.enabled + s.warning;
     const price = prices[s.part] ?? null;
@@ -183,7 +202,7 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
   const users: LicensedUser[] = [];
   for (const u of graph.users ?? []) {
     if (!u.licenses.length) continue;
-    const { issues, add } = issueList(`user:${u.id}`, opts.accepted);
+    const { issues, add } = issueList<LicenseIssueCode>(`user:${u.id}`, opts.accepted);
     const assigned = u.licenses.map((l) => skuById.get(l.skuId)).filter((s): s is SkuRow => !!s);
     const paid = assigned.filter((s) => !s.free);
     const shared = sharedIds.has(u.id);
