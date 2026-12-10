@@ -1,0 +1,70 @@
+# Registrare l'app in Entra (una volta sola)
+
+L'app "Gestione 365" è **una sola registrazione multi-tenant nel nostro tenant**. Ogni cliente la
+approva al primo login (admin consent). Niente segreti né certificati: è un'app *public client*,
+il login lo fa sempre una persona.
+
+## 1. Nuova registrazione
+
+[entra.microsoft.com](https://entra.microsoft.com) → **Applicazioni** → **Registrazioni app** → **Nuova registrazione**
+
+| Campo | Valore |
+|---|---|
+| Nome | `Gestione 365` (è il nome che vedranno gli admin dei clienti nella schermata di consenso) |
+| Tipi di account supportati | **Account in qualsiasi directory organizzativa (qualsiasi tenant Microsoft Entra ID - Multi-tenant)** |
+| URI di reindirizzamento | piattaforma **Client pubblico/nativo (dispositivi mobili e desktop)** → `https://login.microsoftonline.com/common/oauth2/nativeclient` |
+
+→ **Registra**. Copia l'**ID applicazione (client)** dalla pagina Panoramica.
+
+## 2. Autorizzazioni API
+
+**Autorizzazioni API** → **Aggiungi un'autorizzazione**.
+
+**Microsoft Graph** → **Autorizzazioni delegate** — tutte in sola lettura:
+
+| Permesso | A cosa serve |
+|---|---|
+| `User.Read.All` | utenti, stato account, licenze assegnate |
+| `Directory.Read.All` | ruoli admin, gruppi, domini |
+| `Organization.Read.All` | dati del tenant, abbonamenti e licenze (`subscribedSkus`) |
+| `Reports.Read.All` | report di utilizzo caselle (ultima attività) |
+| `ReportSettings.Read.All` | sapere se i report sono anonimizzati |
+| `Policy.Read.All` | Security Defaults, Conditional Access |
+| `AuditLog.Read.All` | ultimo accesso degli utenti (`signInActivity`) |
+| `SecurityEvents.Read.All` | Secure Score |
+| `UserAuthenticationMethod.Read.All` | metodi MFA registrati |
+
+Poi **Aggiungi un'autorizzazione** → scheda **API usate dall'organizzazione** → cerca
+**Office 365 Exchange Online** → **Autorizzazioni delegate** → spunta:
+
+| Permesso | Note |
+|---|---|
+| `Exchange.Manage` | quello che usa PowerShell Exchange: **è il punto da verificare nello spike** |
+
+> Exchange non ha un permesso delegato "solo lettura": cosa si può fare lo decidono i **ruoli
+> dell'admin** che fa login. L'app esegue soltanto cmdlet `Get-*` ed `Export-MailboxDiagnosticLogs`.
+
+**Non** serve "Concedi consenso amministratore" nel nostro tenant, a meno di voler provare l'app
+anche sul nostro.
+
+## 3. Configurare lo spike
+
+```bash
+cp spike/config.example.json spike/config.json
+# incolla il client ID in spike/config.json
+```
+
+`spike/config.json` è nel `.gitignore`.
+
+## 4. Primo login su un cliente
+
+- Serve un **Global Admin** del cliente, solo la prima volta: nella schermata di consenso spunta
+  **«Consenso per conto dell'organizzazione»** e accetta.
+- Se il login lo farà un admin non globale, fai dare prima il consenso a un Global Admin con questo link
+  (sostituisci tenant e client ID):
+  `https://login.microsoftonline.com/<tenant>.onmicrosoft.com/adminconsent?client_id=<client-id>`
+- Ruoli dell'account che userai poi: **Lettore globale** + **Amministratore di Exchange**
+  (o Global Admin). Con il solo Lettore globale `Export-MailboxDiagnosticLogs` può essere negato.
+
+**Revoca**: nel tenant del cliente, Entra → **Applicazioni aziendali** → `Gestione 365` → Elimina.
+I token salvati sul Mac smettono di funzionare subito.

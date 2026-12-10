@@ -1,0 +1,16 @@
+.DS_Store
+node_modules/
+dist/
+out/
+# PowerShell portatile e moduli: si scaricano con scripts/fetch-pwsh.sh
+resources/pwsh/
+resources/modules/
+# configurazione locale (client ID, tenant di prova)
+spike/config.json
+# output dei report
+Report_Mailbox_*/
+*.log
+# legami gestiti da setup.py di _shared
+.claude/skills/
+.claude/agents/
+.agents/

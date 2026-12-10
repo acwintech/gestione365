@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Gestione 365 — spike</title>
+<style>
+  body { font: 14px -apple-system, system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 300px 1fr; height: 100vh; color: #1d232b; }
+  aside { border-right: 1px solid #e2e5ea; padding: 16px; overflow: auto; background: #f6f7f9; }
+  main { padding: 16px; overflow: auto; }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  .client { background: #fff; border: 1px solid #e2e5ea; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .client b { display: block; }
+  .mut { color: #66707c; font-size: 12px; word-break: break-all; }
+  .btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  button { font: inherit; font-size: 12px; padding: 4px 8px; border: 1px solid #c9ced6; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { background: #eef0f3; }
+  form { display: flex; gap: 6px; margin-bottom: 14px; }
+  input { flex: 1; font: inherit; padding: 4px 8px; border: 1px solid #c9ced6; border-radius: 6px; }
+  pre { background: #0f1419; color: #d7dde4; padding: 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+  .warn { background: #fff4e0; border: 1px solid #f0c36d; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Clienti</h1>
+  <div id="cfg"></div>
+  <form id="add"><input id="name" placeholder="Nome cliente"><button>Aggiungi</button></form>
+  <div id="list"></div>
+</aside>
+<main>
+  <h1>Esito</h1>
+  <pre id="out">Aggiungi un cliente, fai il login, poi prova Graph ed Exchange.</pre>
+</main>
+<script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+# Gestione 365 — Piano
+
+App desktop per Mac che tiene collegati più tenant Microsoft 365 di clienti diversi, permette di
+passare dall'uno all'altro e mostra caselle, archiviazione, licenze e impostazioni del tenant.
+Evoluzione di `Report-M365Mailbox.ps1`, che resta la fonte di verità delle regole di valutazione.
+
+---
+
+## Decisioni prese
+
+| Tema | Decisione | Perché |
+|---|---|---|
+| Tipo di app | **Desktop, Electron + TypeScript + React (Vite)** | browser integrato con sessioni separate per cliente; i token dei clienti restano sul Mac, non su un server |
+| Accesso ai tenant | **Un login per cliente** con un admin del cliente (niente GDAP: non siamo partner) | — |
+| App Entra | **Una** app multi-tenant registrata nel nostro tenant; ogni cliente la approva una volta (admin consent) al primo login | un solo client ID da gestire; permessi uguali per tutti |
+| Permessi | **Solo lettura** | come lo script: l'app non modifica nulla nei tenant |
+| Exchange | **PowerShell portatile dentro l'app** (`PwshProvider`) dietro un'interfaccia `ExchangeProvider` | strada supportata da Microsoft; riusa lo script; il REST diretto si aggiunge dopo solo se conviene |
+| Graph | **TypeScript puro** | API ufficiale e stabile, più veloce senza PowerShell in mezzo |
+| Dati | **SQLite locale** in `~/Library/Application Support/Gestione365/` | storico e trend; un solo utente |
+| Token | cache MSAL **cifrata col Portachiavi** (`safeStorage`) | sul Mac ci sono token admin di tutti i clienti |
+| Utenti | **solo io per ora** | la logica sta in `src/core/` senza dipendenze da Electron, così un domani può passare su un server condiviso senza riscriverla |
+
+Nulla da installare nel sistema: Node 26, npm e git ci sono già. PowerShell viene scaricato
+**dentro la cartella del progetto** (`resources/pwsh/`), non installato sul Mac.
+
+---
+
+## Come funziona il login (il cuore dell'app)
+
+1. Aggiungo un cliente → l'app apre una finestra nella **partizione di quel cliente** (`persist:tenant-<id>`).
+2. L'admin del cliente fa login (con MFA). Al primo accesso approva l'app (serve un Global Admin).
+3. L'app intercetta il redirect, scambia il codice (PKCE) con MSAL e salva i token cifrati.
+4. I cookie restano nella partizione → **i portali Microsoft si aprono già loggati come quel cliente**.
+5. Cambio cliente dalla sidebar: i token si rinnovano da soli. Se scadono, l'app chiede di rifare il login.
+6. Per Exchange: l'app chiede un token per `https://outlook.office365.com` e lo passa a
+   `Connect-ExchangeOnline -AccessToken … -UserPrincipalName …` nel processo PowerShell di quel cliente.
+
+---
+
+## Cosa mostra (v1)
+
+### Panoramica multi-cliente
+Una riga per cliente con un semaforo: caselle critiche/da attenzionare, spazio totale, licenze libere,
+problemi di configurazione, data dell'ultimo aggiornamento, stato del login (valido / da rifare).
+
+### Caselle — porting dello script
+Tutto quello che fa oggi lo script, più qualche colonna:
+
+- occupazione della casella principale e degli Elementi ripristinabili (% sulla quota)
+- archivio: attivo, dimensione, %, auto-expanding
+- policy di conservazione e regola "sposta in archivio dopo N giorni"
+- ultima elaborazione del Managed Folder Assistant ed elementi spostati (= **l'archiviazione gira davvero**)
+- blocchi: Retention Hold, ElcProcessingDisabled, Litigation Hold
+- **nuovo** — licenza assegnata all'utente della casella
+- **nuovo** — inoltro attivo (`ForwardingSmtpAddress` / `ForwardingAddress`), evidenziato se esterno
+- **nuovo** — casella condivisa con **accesso diretto abilitato** (rischio di sicurezza)
+- **nuovo** — account disabilitato ma con licenza ancora assegnata
+- **nuovo** — ultima attività della casella (dal report Graph di utilizzo)
+- trend: crescita in GB/mese e **stima di quando si riempie** (dallo storico)
+
+### Licenze
+- per ogni abbonamento: totali / assegnate / **libere**, con **nome leggibile** (non `O365_BUSINESS_PREMIUM`)
+- scadenza o rinnovo degli abbonamenti, se il tenant lo espone
+- licenze su **utenti disabilitati** → soldi buttati
+- licenze su utenti **senza accessi da 90+ giorni** (richiede Entra ID P1 per `signInActivity`; altrimenti
+  ripiego sull'ultima attività della casella)
+- caselle condivise che **richiedono** una licenza (archivio attivo o > 50 GB) ma non ce l'hanno
+
+### Impostazioni del tenant
+**Archiviazione e caselle**
+- auto-expanding archive a livello di tenant, soglia dell'auto-archiving
+- policy di conservazione presenti e a quante caselle sono assegnate
+
+**Identità e accesso**
+- Security Defaults attivi **oppure** policy di Conditional Access presenti (almeno una delle due deve esserci)
+- numero di **Global Admin** (sano: da 2 a 4) e se hanno MFA registrata
+- utenti **senza metodi MFA registrati**
+- Secure Score attuale e confronto con l'ultima rilevazione
+
+**Posta**
+- domini: verificati, predefinito
+- **DNS** per ogni dominio, controllato direttamente dall'app senza API: MX, SPF, DKIM, DMARC (con policy `p=`)
+- DKIM attivo in Exchange per ogni dominio
+- **SMTP AUTH** disattivato a livello tenant
+- **inoltro automatico esterno** consentito o bloccato (policy anti-spam in uscita)
+- **audit log unificato** attivo
+
+**Report**
+- se i nomi nei report di utilizzo sono **anonimizzati**: in quel caso il report Graph non dice di chi è
+  la casella; l'app lo segnala e indica come disattivarlo
+
+### Portali
+Un pulsante per Admin Center, Exchange, Entra, Defender e Purview, già loggati come il cliente selezionato.
+
+### Export
+Report HTML/PDF da consegnare al cliente (stesso stile dello script attuale) e CSV.
+
+---
+
+## Fonti dei dati
+
+| Dato | Fonte |
+|---|---|
+| utenti, licenze, abbonamenti, ruoli admin, MFA, Security Defaults, CA, Secure Score, report di utilizzo | Graph (TypeScript) |
+| caselle, statistiche e archivio, retention policy/tag, diagnostica MFA, OrganizationConfig, DKIM, TransportConfig, policy anti-spam in uscita, AdminAuditLogConfig | Exchange (PowerShell portatile) |
+| MX, SPF, DMARC, record DKIM | DNS diretto (`node:dns`) |
+
+**Permessi delegati dell'app** (solo lettura, da confermare nello spike):
+Graph `User.Read.All`, `Directory.Read.All`, `Organization.Read.All`, `Reports.Read.All`,
+`ReportSettings.Read.All`, `Policy.Read.All`, `AuditLog.Read.All`, `SecurityEvents.Read.All`,
+`UserAuthenticationMethod.Read.All` · Office 365 Exchange Online: lo scope delegato accettato da
+`Connect-ExchangeOnline -AccessToken` (da verificare: `Exchange.Manage` o il nuovo `Exchange.AdminAPI.Manage`).
+
+**Ruolo dell'admin del cliente**: Global Reader + Exchange Administrator, oppure Global Admin.
+Con la sola lettura `Export-MailboxDiagnosticLogs` può essere negato → "Ultima elaborazione" = n/d.
+
+---
+
+## Struttura del progetto
+
+```
+Gestione 365/
+├─ PIANO.md
+├─ legacy/Report-M365Mailbox.ps1      lo script attuale, riferimento
+├─ package.json                       electron-vite, electron-builder, vitest
+├─ src/
+│  ├─ core/        regole di valutazione, tipi, calcoli — TypeScript puro, testato con vitest
+│  ├─ main/
+│  │  ├─ auth/     finestre di login per partizione, MSAL, cache nel Portachiavi
+│  │  ├─ graph/    client Graph
+│  │  ├─ exchange/ ExchangeProvider + PwshProvider (un processo pwsh per cliente, JSON su stdin/stdout)
+│  │  ├─ dns/      controlli MX/SPF/DKIM/DMARC
+│  │  ├─ db/       SQLite: clienti, snapshot, storico
+│  │  └─ ipc/      API esposte al renderer
+│  ├─ preload/
+│  └─ renderer/    React: sidebar clienti, Panoramica, Caselle, Licenze, Tenant, Portali
+├─ pwsh/           script PowerShell usati dall'app (restituiscono JSON)
+├─ resources/pwsh/ PowerShell portatile + modulo Exchange — scaricati da uno script, NON versionati
+└─ scripts/fetch-pwsh.ts
+```
+
+---
+
+## Fasi
+
+### Fase 0 — Spike (1–2 giorni). Prima di tutto il resto
+Obiettivo: togliere i dubbi tecnici prima di costruire.
+
+1. Registrare l'app multi-tenant in Entra (guida passo passo nel README).
+2. PowerShell portatile arm64 parte **da dentro la cartella del progetto** e carica `ExchangeOnlineManagement`.
+3. Login in una finestra Electron con partizione dedicata → token Graph + token Exchange.
+4. `Connect-ExchangeOnline -AccessToken` **accetta il token della nostra app** ← punto più critico.
+5. Lo script restituisce JSON da quella sessione.
+6. Il login nel browser integrato passa le Conditional Access di 1–2 clienti reali.
+7. Aprendo `admin.microsoft.com` nella stessa partizione si è già loggati.
+
+**Esito**: va / non va per ogni punto. Se il 4 non va → ripiego: login di PowerShell gestito dal modulo
+(device code dentro l'app) e si valuta il REST diretto.
+
+### Fase 1 — Scheletro
+electron-vite + React + TypeScript, SQLite, sidebar clienti (aggiungi / rinomina / rimuovi), build locale.
+
+### Fase 2 — Login e multi-cliente
+Partizioni per cliente, MSAL con cache cifrata, cambio cliente, stato del login, pulsanti per i portali.
+
+### Fase 3 — Caselle
+Porting delle regole in `src/core/` **con test** che confrontano i risultati dello script su dati di esempio.
+Vista Caselle con card, tabella filtrabile e ordinabile, dettaglio della singola casella. Export HTML/PDF/CSV.
+
+### Fase 4 — Licenze e impostazioni del tenant
+Sezioni Licenze e Tenant come sopra, con i controlli DNS.
+
+### Fase 5 — Panoramica e storico
+Snapshot a ogni aggiornamento, panoramica multi-cliente col semaforo, trend e stima di riempimento.
+
+### Più avanti (non in v1)
+- aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
+- `RestProvider` per Exchange, se PowerShell risulta troppo lento
+- altri controlli: regole di posta in arrivo con inoltro esterno, app OAuth di terze parti con permessi ampi,
+  dispositivi Intune, OneDrive/SharePoint (spazio e condivisioni esterne)
+- versione condivisa per un team (backend + accesso con il nostro Entra)
+
+---
+
+## Rischi
+
+| Rischio | Mitigazione |
+|---|---|
+| `-AccessToken` non accetta il token della nostra app | verificato nello spike; ripiego: login gestito dal modulo |
+| Conditional Access di un cliente blocca il login da browser integrato | ripiego: login nel browser di sistema con redirect su loopback (lo supporta MSAL Node) |
+| il report Graph di utilizzo ha 1–2 giorni di ritardo | i dati "veri" delle caselle arrivano da Exchange; Graph serve per l'ultima attività |
+| firma e notarizzazione dell'app con .NET dentro | per uso personale non servono (build locale); da affrontare solo se l'app va distribuita |
+| token admin di molti clienti sul Mac | Portachiavi, solo permessi di lettura, rimozione del cliente = cancellazione di token e partizione |
