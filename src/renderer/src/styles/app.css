@@ -1625,6 +1625,16 @@ button {
   margin: 0;
   flex-shrink: 0;
 }
+/* il nome resta intero: se le etichette non ci stanno, vanno a capo sotto */
+.who__line {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.who__line > .who__name {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: min(100%, 14ch);
+}
 .tag--accent {
   margin: 0;
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);

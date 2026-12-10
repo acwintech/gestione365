@@ -85,6 +85,11 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // In sviluppo il Dock mostrerebbe l'icona di Electron: si usa quella dell'app (build/icon.png).
+  // Nell'app impacchettata l'icona arriva da build/icon.icns.
+  const devIcon = path.join(app.getAppPath(), 'build', 'icon.png');
+  if (!app.isPackaged && process.platform === 'darwin' && existsSync(devIcon)) app.dock?.setIcon(devIcon);
+
   // Sviluppo: `npm run sample-pdf` genera il report PDF del tenant di esempio e chiude.
   const samplePdf = process.env.G365_SAMPLE_PDF;
   if (samplePdf && !app.isPackaged) {

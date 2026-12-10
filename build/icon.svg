@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Icona di Gestione 365. Griglia macOS: corpo 824×824 centrato, raggio 185. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f1d33"/>
+      <stop offset="1" stop-color="#03060b"/>
+    </linearGradient>
+    <radialGradient id="aurora" cx="0.82" cy="0.02" r="0.8">
+      <stop offset="0" stop-color="#22e1ff" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#22e1ff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#22e1ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aurora2" cx="0.1" cy="0.05" r="0.65">
+      <stop offset="0" stop-color="#4f7dff" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#4f7dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gridfade" cx="0.6" cy="0.25" r="0.75">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="gridmask"><rect width="1024" height="1024" fill="url(#gridfade)"/></mask>
+    <pattern id="grid" width="51.5" height="51.5" x="100" y="100" patternUnits="userSpaceOnUse">
+      <path d="M51.5 0H0V51.5" fill="none" stroke="#a9dcff" stroke-opacity="0.09" stroke-width="2"/>
+    </pattern>
+    <linearGradient id="arc" x1="760" y1="512" x2="270" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4f7dff"/>
+      <stop offset="1" stop-color="#22e1ff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.16"/>
+    </linearGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0"/>
+    </filter>
+    <clipPath id="body"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.38"/>
+    </filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="22" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="dotglow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- corpo -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#shadow)"/>
+  <g clip-path="url(#body)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#grid)" mask="url(#gridmask)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#aurora2)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#aurora)"/>
+    <rect x="100" y="100" width="824" height="824" filter="url(#grain)" opacity="0.035"/>
+  </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+
+  <!-- indicatore di occupazione: arco di 270°, aperto in basso -->
+  <g transform="rotate(135 512 512)" fill="none" stroke-linecap="round">
+    <circle cx="512" cy="512" r="248" stroke="#c9e6ff" stroke-opacity="0.16" stroke-width="58" stroke-dasharray="1168.6 2000"/>
+    <circle cx="512" cy="512" r="248" stroke="url(#arc)" stroke-width="58" stroke-dasharray="836 2000" filter="url(#glow)"/>
+  </g>
+
+  <!-- registro: tre clienti con lo stato -->
+  <g>
+    <circle cx="420" cy="446" r="19" fill="#00f5a0" filter="url(#dotglow)"/>
+    <rect x="462" y="433" width="168" height="26" rx="13" fill="#dce7f5" fill-opacity="0.92"/>
+    <circle cx="420" cy="512" r="19" fill="#ffb21e" filter="url(#dotglow)"/>
+    <rect x="462" y="499" width="124" height="26" rx="13" fill="#dce7f5" fill-opacity="0.75"/>
+    <circle cx="420" cy="578" r="19" fill="#22e1ff" filter="url(#dotglow)"/>
+    <rect x="462" y="565" width="146" height="26" rx="13" fill="#dce7f5" fill-opacity="0.58"/>
+  </g>
+</svg>

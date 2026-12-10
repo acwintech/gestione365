@@ -15,7 +15,8 @@
     "spike": "electron spike/main.mjs",
     "spike:selftest": "electron spike/main.mjs --selftest",
     "test": "vitest run",
-    "sample-pdf": "electron-vite build && G365_SAMPLE_PDF=\"${OUT:-report-esempio.pdf}\" electron ."
+    "sample-pdf": "electron-vite build && G365_SAMPLE_PDF=\"${OUT:-report-esempio.pdf}\" electron .",
+    "icon": "electron scripts/render-icon.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",
