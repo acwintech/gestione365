@@ -1,10 +1,17 @@
-import { app, ipcMain, nativeTheme, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, Result, Theme, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, Theme, PortalKey } from '@shared/types';
+import type { MailboxSnapshot } from '@core/raw';
+import { evaluate } from '@core/mailboxes';
+import { mailboxesCsv } from '@core/csv';
+import { mailboxReportHtml } from '@core/report-html';
+import { htmlToPdf } from './pdf';
 import { Store, toPublic, type ClientRecord } from './db';
-import { Auth, AuthError, GRAPH_SCOPES, type LoginResult } from './auth';
-import { getOrganization } from './graph';
+import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './auth';
+import { collectGraph, getOrganization } from './graph';
+import { pwshPaths, runMailboxScript } from './exchange';
 import { openPortal, portalsFor } from './portals';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,7 +25,8 @@ export function registerIpc(store: Store, dataDir: string) {
     return auth;
   };
 
-  const pwshPath = path.join(app.getAppPath(), 'resources', 'pwsh', 'pwsh');
+  const paths = pwshPaths(app.getAppPath());
+  const pwshPath = paths.pwsh;
   const info = (): AppInfo => ({
     version: app.getVersion(),
     clientId: store.getSetting('clientId') ?? null,
@@ -28,10 +36,11 @@ export function registerIpc(store: Store, dataDir: string) {
   });
 
   // Ogni handler restituisce Result<T>: niente eccezioni che attraversano l'IPC.
-  const handle = <A extends unknown[], T>(channel: string, fn: (...args: A) => T | Promise<T>) =>
-    ipcMain.handle(channel, async (_e, ...args): Promise<Result<T>> => {
+  // `this` è il WebContents che ha chiamato (per gli eventi di avanzamento e i dialoghi).
+  const handle = <A extends unknown[], T>(channel: string, fn: (this: WebContents, ...args: A) => T | Promise<T>) =>
+    ipcMain.handle(channel, async (e, ...args): Promise<Result<T>> => {
       try {
-        return { ok: true, data: await fn(...(args as A)) };
+        return { ok: true, data: await fn.call(e.sender, ...(args as A)) };
       } catch (e) {
         const err = e as Error & { code?: string };
         return { ok: false, error: err.message, code: err instanceof AuthError ? err.code : undefined };
@@ -78,7 +87,7 @@ export function registerIpc(store: Store, dataDir: string) {
     store.setSetting('clientId', v);
     return info();
   });
-  handle('app:getTheme', () => (store.getSetting('theme') as Theme | undefined) ?? 'dark');
+  handle('app:getTheme', () => (store.getSetting('theme') as Theme | undefined) ?? 'system');
   handle('app:setTheme', (theme: Theme) => {
     store.setSetting('theme', theme);
     nativeTheme.themeSource = theme;
@@ -117,6 +126,95 @@ export function registerIpc(store: Store, dataDir: string) {
       await getAuth().token(c, GRAPH_SCOPES);
       return toPublic(store.updateClient(id, { status: 'collegato', lastError: undefined }));
     });
+  });
+
+  // ---------- Caselle ----------
+  const running = new Map<string, AbortController>();
+  const reports = new Map<number, MailboxReport>(); // per id dello snapshot: si valuta una volta sola
+
+  function latestReport(clientId: string): MailboxReport | null {
+    const snap = store.latestSnapshot<MailboxSnapshot>(clientId, 'mailboxes');
+    if (!snap) return null;
+    let r = reports.get(snap.id);
+    if (!r) reports.set(snap.id, (r = evaluate(snap.data)));
+    return r;
+  }
+
+  handle('mailboxes:get', (id: string) => latestReport(id));
+
+  handle('mailboxes:sync', async function (id: string) {
+    if (running.has(id)) throw new Error('Aggiornamento già in corso per questo cliente');
+    const c = store.getClient(id);
+    if (!c.upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
+    const sender = this;
+    const send = (p: Omit<SyncProgress, 'clientId'>) => {
+      if (!sender.isDestroyed()) sender.send('sync:progress', { ...p, clientId: id } satisfies SyncProgress);
+    };
+    const ac = new AbortController();
+    running.set(id, ac);
+    const started = Date.now();
+    try {
+      send({ phase: 'token', done: 0, total: 0, current: '' });
+      const [exoToken, graphToken] = await withAuthErrors(c, () => Promise.all([getAuth().token(c, EXO_SCOPES), getAuth().token(c, GRAPH_SCOPES)]));
+      const [exo, graph] = await Promise.all([
+        runMailboxScript(paths, exoToken, c.upn, (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
+        collectGraph(graphToken),
+      ]);
+      send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
+      const snap: MailboxSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, exo, graph };
+      const snapId = store.addSnapshot(id, 'mailboxes', snap.takenAt, snap.durationMs, snap);
+      const report = evaluate(snap);
+      reports.set(snapId, report);
+      if (c.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
+      return report;
+    } finally {
+      running.delete(id);
+    }
+  });
+
+  handle('mailboxes:cancel', (id: string) => {
+    running.get(id)?.abort();
+    return true as const;
+  });
+
+  handle('mailboxes:summaries', () => {
+    const out: Record<string, ClientSummary> = {};
+    for (const c of store.listClients()) {
+      const r = latestReport(c.id);
+      if (r) out[c.id] = { ...r.summary, takenAt: r.takenAt };
+    }
+    return out;
+  });
+
+  handle('mailboxes:exportCsv', async function (id: string) {
+    const c = store.getClient(id);
+    const r = latestReport(id);
+    if (!r) throw new Error('Nessun dato da esportare: aggiorna prima le caselle');
+    const day = r.takenAt.slice(0, 10);
+    const safe = c.name.replace(/[\\/:*?"<>|]/g, '-');
+    const win = BrowserWindow.fromWebContents(this);
+    const opts = { defaultPath: path.join(app.getPath('downloads'), `${safe} — caselle ${day}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] };
+    const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (res.canceled || !res.filePath) return null;
+    await writeFile(res.filePath, mailboxesCsv(r), 'utf8');
+    return res.filePath;
+  });
+
+  handle('mailboxes:exportPdf', async function (id: string) {
+    const c = store.getClient(id);
+    const r = latestReport(id);
+    if (!r) throw new Error('Nessun dato da esportare: aggiorna prima le caselle');
+    const day = r.takenAt.slice(0, 10);
+    const safe = c.name.replace(/[\\/:*?"<>|]/g, '-');
+    const win = BrowserWindow.fromWebContents(this);
+    const opts = { defaultPath: path.join(app.getPath('downloads'), `${safe} — report caselle ${day}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+    const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (res.canceled || !res.filePath) return null;
+    const when = new Date(r.takenAt).toLocaleDateString('it-IT');
+    const pdf = await htmlToPdf((fontCss) => mailboxReportHtml({ client: c, report: r, fontCss }), `${c.name} · Report caselle e archiviazione · dati del ${when}`);
+    await writeFile(res.filePath, pdf);
+    shell.showItemInFolder(res.filePath);
+    return res.filePath;
   });
 
   // ---------- Portali ----------

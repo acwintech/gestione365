@@ -36,3 +36,31 @@ export const STATUS_LABEL: Record<ClientStatus, string> = {
   collegato: 'Collegato',
   'da-ricollegare': 'Da ricollegare',
 };
+
+/** Byte leggibili: «12,4 GB», «830 MB». */
+export function bytes(b: number | null | undefined, empty = '—'): string {
+  if (b == null) return empty;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = b;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) (v /= 1024), i++;
+  // un decimale solo sotto i 10 GB, e solo se serve: «7,5 GB», «8 GB», «47 GB»
+  const digits = i >= 3 && v < 10 ? 1 : 0;
+  return `${v.toLocaleString('it-IT', { maximumFractionDigits: digits })} ${units[i]}`;
+}
+
+/** «85%», «85,3%» */
+export function percent(p: number | null | undefined, empty = '—'): string {
+  if (p == null) return empty;
+  return `${p.toLocaleString('it-IT', { maximumFractionDigits: p < 10 ? 1 : 0 })}%`;
+}
+
+export function shortDate(iso?: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+export function duration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+}

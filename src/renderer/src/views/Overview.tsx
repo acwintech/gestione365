@@ -1,7 +1,8 @@
 import { ArrowRight, Plus } from 'lucide-react';
 import type { Client } from '@shared/types';
 import { Monogram, StatusBadge } from '@/components/ui';
-import { relative, today } from '@/lib/format';
+import { bytes, relative, today } from '@/lib/format';
+import { useMailboxes } from '@/lib/mailboxes';
 
 interface Props {
   clients: Client[];
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function Overview({ clients, onOpen, onNew }: Props) {
+  const { summaries } = useMailboxes();
   if (!clients.length) {
     return (
       <div className="page">
@@ -34,7 +36,10 @@ export function Overview({ clients, onOpen, onNew }: Props) {
   const fresh = clients.filter((c) => c.status === 'nuovo').length;
   // Prima chi va sistemato, poi gli altri in ordine alfabetico
   const order = { 'da-ricollegare': 0, nuovo: 1, collegato: 2 } as const;
-  const rows = [...clients].sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name, 'it'));
+  const crit = (id: string) => summaries[id]?.crit ?? -1;
+  const rows = [...clients].sort((a, b) => order[a.status] - order[b.status] || crit(b.id) - crit(a.id) || a.name.localeCompare(b.name, 'it'));
+  const totalCrit = Object.entries(summaries).reduce((n, [id, s]) => n + (clients.some((c) => c.id === id) ? s.crit : 0), 0);
+  const synced = clients.filter((c) => summaries[c.id]).length;
 
   return (
     <div className="page">
@@ -47,7 +52,7 @@ export function Overview({ clients, onOpen, onNew }: Props) {
         </div>
       </header>
 
-      <section className="stats" aria-label="Riepilogo">
+      <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo">
         <div className="stat" style={{ '--i': 0 } as React.CSSProperties}>
           <div className="eyebrow">Clienti</div>
           <div className="stat__value">{clients.length}</div>
@@ -64,12 +69,17 @@ export function Overview({ clients, onOpen, onNew }: Props) {
           <div className="eyebrow">Mai collegati</div>
           <div className={`stat__value${fresh ? '' : ' stat__value--empty'}`}>{fresh}</div>
         </div>
+        <div className={`stat${totalCrit ? ' stat--crit' : ''}`} style={{ '--i': 4 } as React.CSSProperties}>
+          <div className="eyebrow">Caselle critiche</div>
+          <div className={`stat__value${synced ? '' : ' stat__value--empty'}`}>{synced ? totalCrit : '—'}</div>
+          <div className="stat__note">{synced ? `su ${synced} ${synced === 1 ? 'cliente aggiornato' : 'clienti aggiornati'}` : 'nessun cliente aggiornato'}</div>
+        </div>
       </section>
 
       <div className="section-head">
         <h2 className="section-title">Tutti i tenant</h2>
         <span className="muted" style={{ fontSize: 12.5 }}>
-          Caselle e licenze compariranno dopo la prima sincronizzazione
+          Numeri dell’ultimo aggiornamento delle caselle di ogni cliente
         </span>
       </div>
 
@@ -78,20 +88,22 @@ export function Overview({ clients, onOpen, onNew }: Props) {
         <colgroup>
           <col />
           <col style={{ width: 142 }} />
-          <col style={{ width: '25%' }} />
-          <col style={{ width: 108 }} />
-          <col style={{ width: 82 }} />
-          <col style={{ width: 86 }} />
+          <col style={{ width: 74 }} />
+          <col style={{ width: 96 }} />
+          <col style={{ width: 78 }} />
+          <col style={{ width: 92 }} />
+          <col style={{ width: 120 }} />
           <col style={{ width: 36 }} />
         </colgroup>
         <thead>
           <tr>
             <th>Cliente</th>
             <th>Stato</th>
-            <th>Account</th>
-            <th>Ultimo accesso</th>
-            <th className="num" title="Caselle critiche — disponibile con la sincronizzazione">Critiche</th>
-            <th className="num" title="Licenze libere — disponibile con la sincronizzazione">Lic. libere</th>
+            <th className="num">Caselle</th>
+            <th className="num">Spazio</th>
+            <th className="num">Critiche</th>
+            <th className="num">Attenzione</th>
+            <th>Aggiornato</th>
             <th aria-hidden />
           </tr>
         </thead>
@@ -112,10 +124,7 @@ export function Overview({ clients, onOpen, onNew }: Props) {
               <td>
                 <StatusBadge status={c.status} />
               </td>
-              <td className="mono muted ellipsis" title={c.upn}>{c.upn ?? '—'}</td>
-              <td className="muted">{relative(c.loggedAt)}</td>
-              <td className="num placeholder-dash">—</td>
-              <td className="num placeholder-dash">—</td>
+              <SummaryCells id={c.id} />
               <td style={{ width: 28 }}>
                 <ArrowRight size={15} className="row-go" />
               </td>
@@ -125,5 +134,28 @@ export function Overview({ clients, onOpen, onNew }: Props) {
       </table>
       </div>
     </div>
+  );
+}
+
+function SummaryCells({ id }: { id: string }) {
+  const s = useMailboxes().summaries[id];
+  if (!s)
+    return (
+      <>
+        <td className="num placeholder-dash">—</td>
+        <td className="num placeholder-dash">—</td>
+        <td className="num placeholder-dash">—</td>
+        <td className="num placeholder-dash">—</td>
+        <td className="muted">mai</td>
+      </>
+    );
+  return (
+    <>
+      <td className="num">{s.total}</td>
+      <td className="num">{bytes(s.usedBytes)}</td>
+      <td className={`num${s.crit ? ' num--crit' : ' placeholder-dash'}`}>{s.crit}</td>
+      <td className={`num${s.warn ? ' num--warn' : ' placeholder-dash'}`}>{s.warn}</td>
+      <td className="muted">{relative(s.takenAt)}</td>
+    </>
   );
 }

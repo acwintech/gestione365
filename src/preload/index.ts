@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Api } from '@shared/types';
+import type { Api, SyncProgress } from '@shared/types';
 
 const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
@@ -22,6 +22,21 @@ const api: Api = {
   portals: {
     list: call('portals:list') as Api['portals']['list'],
     open: call('portals:open') as Api['portals']['open'],
+  },
+  mailboxes: {
+    get: call('mailboxes:get') as Api['mailboxes']['get'],
+    sync: call('mailboxes:sync') as Api['mailboxes']['sync'],
+    cancel: call('mailboxes:cancel') as Api['mailboxes']['cancel'],
+    summaries: call('mailboxes:summaries') as Api['mailboxes']['summaries'],
+    exportCsv: call('mailboxes:exportCsv') as Api['mailboxes']['exportCsv'],
+    exportPdf: call('mailboxes:exportPdf') as Api['mailboxes']['exportPdf'],
+  },
+  events: {
+    onSyncProgress(cb) {
+      const fn = (_e: Electron.IpcRendererEvent, p: SyncProgress) => cb(p);
+      ipcRenderer.on('sync:progress', fn);
+      return () => ipcRenderer.removeListener('sync:progress', fn);
+    },
   },
 };
 

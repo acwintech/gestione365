@@ -1,4 +1,6 @@
 // Contratto tra main process e interfaccia. Unica fonte dei tipi condivisi.
+import type { MailboxReport, MailboxSummary } from '@core/mailboxes';
+export type { Issue, MailboxReport, MailboxRow, MailboxSummary, PolicyView, Severity, TagView } from '@core/mailboxes';
 
 export type ClientStatus =
   | 'nuovo' //           mai collegato
@@ -40,6 +42,20 @@ export interface Portal {
   url: string | null; // null = non disponibile (es. SharePoint senza dominio del tenant)
 }
 
+/** Avanzamento di un aggiornamento, inviato dal main process durante mailboxes.sync. */
+export interface SyncProgress {
+  clientId: string;
+  phase: 'token' | 'connessione' | 'configurazione' | 'caselle' | 'salvataggio';
+  done: number;
+  total: number;
+  current: string;
+}
+
+/** Riepilogo dell'ultimo aggiornamento di un cliente, per il registro. */
+export interface ClientSummary extends MailboxSummary {
+  takenAt: string;
+}
+
 export interface Api {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -62,5 +78,20 @@ export interface Api {
   portals: {
     list(id: string): Promise<Result<Portal[]>>;
     open(id: string, key: PortalKey): Promise<Result<true>>;
+  };
+  mailboxes: {
+    /** Ultimo aggiornamento salvato, valutato con le regole correnti. null = mai aggiornato. */
+    get(id: string): Promise<Result<MailboxReport | null>>;
+    /** Legge caselle (Exchange) e utenti/licenze (Graph), salva lo snapshot e lo restituisce valutato. */
+    sync(id: string): Promise<Result<MailboxReport>>;
+    cancel(id: string): Promise<Result<true>>;
+    summaries(): Promise<Result<Record<string, ClientSummary>>>;
+    /** Chiede dove salvare e scrive il CSV. null = annullato. */
+    exportCsv(id: string): Promise<Result<string | null>>;
+    /** Report PDF del cliente (stile del vecchio report HTML). null = annullato. */
+    exportPdf(id: string): Promise<Result<string | null>>;
+  };
+  events: {
+    onSyncProgress(cb: (p: SyncProgress) => void): () => void;
   };
 }

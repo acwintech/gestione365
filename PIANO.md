@@ -171,9 +171,17 @@ Fatto: partizioni per cliente, MSAL con cache cifrata (Portachiavi), consenso ad
 stato del collegamento, portali già autenticati (8 portali, SharePoint dal dominio del tenant).
 Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditional Access di un cliente vero.
 
-### Fase 3 — Caselle
-Porting delle regole in `src/core/` **con test** che confrontano i risultati dello script su dati di esempio.
-Vista Caselle con card, tabella filtrabile e ordinabile, dettaglio della singola casella. Export HTML/PDF/CSV.
+### Fase 3 — Caselle ✅ (10/12/2026, da provare su un tenant reale)
+- `pwsh/mailboxes.ps1` raccoglie i dati grezzi (token su stdin, avanzamento su stderr, risultato su stdout);
+  Graph aggiunge account, licenze (piani di servizio degli abbonamenti) e ultima attività.
+- Ogni aggiornamento è uno **snapshot grezzo** in SQLite (`snapshots`): le regole si applicano in lettura,
+  quindi valgono anche sui dati vecchi, e lo storico della Fase 5 ha già i numeri.
+- Regole in `src/core/mailboxes.ts` (porting dello script + controlli nuovi), testate con vitest sul tenant
+  di esempio `src/core/sample.ts`.
+- Vista Caselle: indicatori, filtri, tabella ordinabile, dettaglio, policy con tutti i tag; Panoramica con
+  «Da guardare»; registro con i numeri dell'ultimo aggiornamento.
+- Export **PDF** per il cliente (`src/core/report-html.ts` → `printToPDF`) e **CSV** per Excel.
+- Resta: trend e stima di riempimento (servono più snapshot: Fase 5).
 
 ### Fase 4 — Licenze e impostazioni del tenant
 Sezioni Licenze e Tenant come sopra, con i controlli DNS.

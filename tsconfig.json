@@ -23,6 +23,9 @@
       "@shared/*": [
         "./src/shared/*"
       ],
+      "@core/*": [
+        "./src/core/*"
+      ],
       "@/*": [
         "./src/renderer/src/*"
       ]

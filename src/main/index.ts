@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 import type { Theme } from '@shared/types';
 import { Store } from './db';
 import { registerIpc } from './ipc';
+import { htmlToPdf } from './pdf';
+import { evaluate } from '@core/mailboxes';
+import { mailboxReportHtml } from '@core/report-html';
+import { sampleSnapshot } from '@core/sample';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -80,7 +84,19 @@ function createWindow() {
   else void win.loadFile(path.join(HERE, '../renderer/index.html'));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Sviluppo: `npm run sample-pdf` genera il report PDF del tenant di esempio e chiude.
+  const samplePdf = process.env.G365_SAMPLE_PDF;
+  if (samplePdf && !app.isPackaged) {
+    const report = evaluate(sampleSnapshot());
+    const client = { name: 'Studio Esempio', tenantName: 'Studio Esempio S.r.l.', tenantDomain: 'studioesempio.onmicrosoft.com', tenantId: '00000000-1111-2222-3333-444444444444' };
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(samplePdf, await htmlToPdf((fontCss) => mailboxReportHtml({ client, report, fontCss }), 'Studio Esempio · Report caselle e archiviazione'));
+    if (process.env.G365_SAMPLE_HTML) await writeFile(process.env.G365_SAMPLE_HTML, mailboxReportHtml({ client, report }));
+    quitting = true;
+    app.quit();
+    return;
+  }
   const dataDir = app.getPath('userData');
   const store = new Store(dataDir);
 
@@ -92,7 +108,7 @@ app.whenReady().then(() => {
       if (clientId && !/^0{8}-/.test(clientId)) store.setSetting('clientId', clientId);
     }
   }
-  nativeTheme.themeSource = (store.getSetting('theme') as Theme | undefined) ?? 'dark';
+  nativeTheme.themeSource = (store.getSetting('theme') as Theme | undefined) ?? 'system';
 
   registerIpc(store, dataDir);
   createWindow();
@@ -110,6 +126,7 @@ app.on('before-quit', (e) => {
 
 // Su Mac l'app resterebbe aperta senza finestre: qui invece si chiude sempre.
 app.on('window-all-closed', () => {
+  if (process.env.G365_SAMPLE_PDF && !app.isPackaged) return; // la finestra di stampa non è l'app
   quitting = true;
   app.quit();
 });

@@ -18,6 +18,8 @@ Altri comandi:
 | `npm run build` | build di produzione in `out/` |
 | `npm start` | avvia la build di produzione |
 | `npm run typecheck` | controllo TypeScript |
+| `npm test` | test delle regole e degli export (vitest) |
+| `npm run sample-pdf` | genera `report-esempio.pdf` dal tenant di esempio (per lavorare sulla grafica) |
 | `npm run report -- -ClientName "Cliente"` | report caselle legacy con PowerShell portatile |
 
 Al primo avvio l'app chiede il **client ID** dell'app registrata in Entra
@@ -40,6 +42,8 @@ http qualsiasi. Fuori da Electron l'app usa clienti di esempio (`src/renderer/sr
 src/main/       processo principale: database, login (MSAL), Graph, portali, IPC
 src/preload/    ponte sicuro verso l'interfaccia (CommonJS: la sandbox non carica preload ESM)
 src/shared/     tipi condivisi (contratto IPC)
+src/core/       regole, export CSV e HTML del report PDF: TypeScript puro, testato
+pwsh/           script PowerShell lanciati dall'app (dati grezzi in JSON)
 src/renderer/   interfaccia React
 legacy/         lo script PowerShell originale
 spike/          prove della Fase 0, da buttare

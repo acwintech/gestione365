@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
 import type { Client, Portal } from '@shared/types';
 import { api } from '@/lib/api';
 import type { AppState, Busy } from '@/lib/store';
-import { dateTime, relative } from '@/lib/format';
+import { bytes, dateTime, relative } from '@/lib/format';
+import { loadReport, useMailboxes } from '@/lib/mailboxes';
+import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
 import { CopyButton, Menu, Monogram, StatusBadge } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 
@@ -93,8 +95,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove }: Pr
       </div>
 
       <div key={tab} style={{ animation: 'fade .3s var(--ease) both' }}>
-        {tab === 'panoramica' && <Summary client={client} busy={busy} state={state} />}
-        {tab === 'caselle' && <Upcoming {...UPCOMING.caselle} />}
+        {tab === 'panoramica' && <Summary client={client} busy={busy} state={state} onTab={onTab} />}
+        {tab === 'caselle' && <Mailboxes client={client} />}
         {tab === 'licenze' && <Upcoming {...UPCOMING.licenze} />}
         {tab === 'tenant' && <Upcoming {...UPCOMING.tenant} />}
         {tab === 'portali' && <Portals client={client} />}
@@ -115,8 +117,22 @@ function ConnectButton({ client, busy, state }: { client: Client; busy?: Busy; s
 }
 
 // ───────────── Panoramica ─────────────
-function Summary({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
+function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; state: AppState; onTab: (t: TabKey) => void }) {
+  const { reports } = useMailboxes();
+  const report = reports[client.id];
+  useEffect(() => {
+    if (report === undefined && client.status !== 'nuovo') void loadReport(client.id);
+  }, [client.id, client.status, report]);
   if (client.status === 'nuovo') return <ConnectGuide client={client} busy={busy} state={state} />;
+  const s = report?.summary;
+  const attention = s ? s.crit + s.warn : 0;
+  const stats: [string, string | null, string, string?][] = [
+    ['Caselle', s ? String(s.total) : null, s ? `${s.users} utente · ${s.shared} condivise` : 'utente e condivise'],
+    ['Spazio usato', s ? bytes(s.usedBytes) : null, 'caselle principali'],
+    ['Archivi', s ? String(s.archives) : null, s?.archives ? `${bytes(s.archiveBytes)} archiviati` : 'attivi'],
+    ['Licenze libere', null, 'con la sezione Licenze'],
+    ['Da guardare', s ? String(attention) : null, s ? `${s.crit} critiche · ${s.warn} attenzione` : 'critici e avvisi', s?.crit ? 'crit' : attention ? 'warn' : undefined],
+  ];
 
   return (
     <>
@@ -132,16 +148,10 @@ function Summary({ client, busy, state }: { client: Client; busy?: Busy; state: 
       )}
 
       <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Indicatori">
-        {[
-          ['Caselle', 'utente e condivise'],
-          ['Spazio usato', 'caselle principali'],
-          ['Archivi', 'attivi e in regola'],
-          ['Licenze libere', 'su tutti gli abbonamenti'],
-          ['Da guardare', 'critici e avvisi'],
-        ].map(([label, note], i) => (
-          <div className="stat" key={label} style={{ '--i': i } as React.CSSProperties}>
+        {stats.map(([label, value, note, tone], i) => (
+          <div className={`stat${tone ? ` stat--${tone}` : ''}`} key={label} style={{ '--i': i } as React.CSSProperties}>
             <div className="eyebrow">{label}</div>
-            <div className="stat__value stat__value--empty">—</div>
+            <div className={`stat__value${value == null ? ' stat__value--empty' : ''}`}>{value ?? '—'}</div>
             <div className="stat__note">{note}</div>
           </div>
         ))}
@@ -183,34 +193,65 @@ function Summary({ client, busy, state }: { client: Client; busy?: Busy; state: 
           </div>
         </section>
 
-        <section className="card panel">
-          <div className="panel__head">
-            <div>
-              <span className="panel__tag">roadmap / fase 3–4</span>
-              <h2 className="section-title">Prossimamente qui</h2>
-            </div>
-          </div>
-          <p className="muted" style={{ fontSize: 13, margin: '0 0 6px' }}>
-            Con la sincronizzazione questa pagina diventa il quadro del tenant: cosa va bene, cosa va guardato, cosa sta
-            per riempirsi.
-          </p>
-          <ul className="feature-list" style={{ borderTopColor: 'var(--rule)', marginTop: 14 }}>
-            {[
-              ['Caselle quasi piene', 'con la stima di quando si riempiono'],
-              ['Archiviazione', 'policy applicate e ultimo passaggio'],
-              ['Licenze sprecate', 'su utenti disattivati o inattivi'],
-              ['Configurazione', 'MFA, DNS della posta, inoltri esterni'],
-            ].map(([b, s], i) => (
-              <li key={b} style={{ '--i': i } as React.CSSProperties}>
-                <span className="n">{String(i + 1).padStart(2, '0')}</span>
-                <b>{b}</b>
-                <span>{s}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Attention client={client} onTab={onTab} />
       </div>
     </>
+  );
+}
+
+/** Pannello «Da guardare»: le caselle critiche e in attenzione dell'ultimo aggiornamento. */
+function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => void }) {
+  const { reports } = useMailboxes();
+  const report = reports[client.id];
+  const flagged = report ? report.rows.filter((r) => r.status === 'crit' || r.status === 'warn').sort((a, b) => (a.status === b.status ? 0 : a.status === 'crit' ? -1 : 1)) : [];
+
+  return (
+    <section className="card panel">
+      <div className="panel__head">
+        <div>
+          <span className="panel__tag">{report ? `caselle / ${relative(report.takenAt)}` : 'caselle / mai lette'}</span>
+          <h2 className="section-title">Da guardare</h2>
+        </div>
+        {report && <SyncButton client={client} compact />}
+      </div>
+      {report === undefined && <p className="muted">Caricamento…</p>}
+      {report === null && (
+        <>
+          <p className="muted" style={{ fontSize: 13, margin: '0 0 16px' }}>
+            Le caselle di questo cliente non sono ancora state lette. Il primo aggiornamento dice cosa va bene, cosa va
+            guardato e cosa sta per riempirsi.
+          </p>
+          <SyncButton client={client} />
+        </>
+      )}
+      {report && !flagged.length && (
+        <p className="all-good">
+          <SevIcon sev="ok" size={16} /> Nessuna casella critica o in attenzione su {report.summary.total}.
+        </p>
+      )}
+      {report && flagged.length > 0 && (
+        <ul className="flagged">
+          {flagged.slice(0, 6).map((r) => (
+            <li key={r.id}>
+              <button onClick={() => onTab('caselle')}>
+                <SevIcon sev={r.status} />
+                <span className="flagged__name ellipsis">{r.name}</span>
+                <span className="flagged__why ellipsis" title={r.issues[0]?.text}>
+                  {r.issues[0]?.text ?? SEV_LABEL[r.status]}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {report && (
+        <div className="panel__actions">
+          <button className="btn btn--sm" onClick={() => onTab('caselle')}>
+            {flagged.length > 6 ? `Tutte le ${flagged.length} da guardare` : 'Tutte le caselle'} <ArrowRight size={13} />
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -276,23 +317,6 @@ function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; st
 
 // ───────────── In arrivo ─────────────
 const UPCOMING = {
-  caselle: {
-    phase: 'Fase 3',
-    lead: (
-      <>
-        Caselle e <em>archiviazione</em>, casella per casella.
-      </>
-    ),
-    text: 'Lo stesso controllo dello script, ma sempre a portata di clic e con lo storico per vedere come cresce lo spazio.',
-    items: [
-      ['Occupazione', 'principale ed elementi ripristinabili, sulla quota reale'],
-      ['Archivio', 'attivo, dimensione, auto-expanding fino a 1,5 TB'],
-      ['Policy di conservazione', 'tutti i tag, con la regola che sposta in archivio'],
-      ['Ultima elaborazione', 'la prova che l’archiviazione gira davvero'],
-      ['Licenza delle condivise', 'Plan 2 o Exchange Online Archiving dove serve'],
-      ['Trend', 'GB al mese e stima di quando si riempie'],
-    ],
-  },
   licenze: {
     phase: 'Fase 4',
     lead: (

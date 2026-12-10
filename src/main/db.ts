@@ -22,7 +22,19 @@ const MIGRATIONS: string[] = [
      last_error      TEXT
    );
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // v2 — snapshot grezzi di ogni aggiornamento (caselle ora, licenze/tenant poi): base dello storico
+  `CREATE TABLE snapshots (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     client_id   TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     kind        TEXT NOT NULL,
+     taken_at    TEXT NOT NULL,
+     duration_ms INTEGER NOT NULL,
+     data        TEXT NOT NULL
+   );
+   CREATE INDEX snapshots_latest ON snapshots (client_id, kind, taken_at DESC);`,
 ];
+
+export type SnapshotKind = 'mailboxes';
 
 interface ClientRow {
   id: string;
@@ -143,6 +155,21 @@ export class Store {
 
   removeClient(id: string) {
     this.db.prepare('DELETE FROM clients WHERE id = ?').run(id);
+  }
+
+  addSnapshot(clientId: string, kind: SnapshotKind, takenAt: string, durationMs: number, data: unknown): number {
+    const r = this.db
+      .prepare('INSERT INTO snapshots (client_id, kind, taken_at, duration_ms, data) VALUES (?, ?, ?, ?, ?)')
+      .run(clientId, kind, takenAt, durationMs, JSON.stringify(data));
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Ultimo snapshot di un tipo per cliente. */
+  latestSnapshot<T>(clientId: string, kind: SnapshotKind): { id: number; data: T } | undefined {
+    const row = this.db
+      .prepare('SELECT id, data FROM snapshots WHERE client_id = ? AND kind = ? ORDER BY taken_at DESC LIMIT 1')
+      .get(clientId, kind) as { id: number; data: string } | undefined;
+    return row ? { id: row.id, data: JSON.parse(row.data) as T } : undefined;
   }
 
   getSetting(key: string): string | undefined {

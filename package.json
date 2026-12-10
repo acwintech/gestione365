@@ -12,7 +12,9 @@
     "fetch-pwsh": "bash scripts/fetch-pwsh.sh",
     "report": "bash scripts/report.sh",
     "spike": "electron spike/main.mjs",
-    "spike:selftest": "electron spike/main.mjs --selftest"
+    "spike:selftest": "electron spike/main.mjs --selftest",
+    "test": "vitest run",
+    "sample-pdf": "electron-vite build && G365_SAMPLE_PDF=\"${OUT:-report-esempio.pdf}\" electron ."
   },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",
@@ -28,7 +30,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@azure/msal-node": "^7.2.4"

@@ -1,4 +1,7 @@
-import type { Api, AppInfo, Client, Portal, PortalKey, Result, Theme } from '@shared/types';
+import type { Api, AppInfo, Client, ClientSummary, MailboxReport, Portal, PortalKey, Result, SyncProgress, Theme } from '@shared/types';
+import type { MailboxSnapshot } from '@core/raw';
+import { evaluate } from '@core/mailboxes';
+import { sampleSnapshot } from '@core/sample';
 
 declare global {
   interface Window {
@@ -13,7 +16,7 @@ declare global {
 function createMockApi(): Api {
   const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
   const ok = <T>(data: T): Result<T> => ({ ok: true, data });
-  let theme: Theme = 'dark';
+  let theme: Theme = 'system';
   let clientId: string | null = '11111111-2222-3333-4444-555555555555';
   const now = Date.now();
   const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -56,6 +59,19 @@ function createMockApi(): Api {
     return all.map(([key, name, description, url]) => ({ key, name, description, url }));
   };
 
+  // caselle: due clienti già aggiornati con il tenant di esempio, gli altri mai
+  const snaps = new Map<string, MailboxSnapshot>();
+  const sampleFor = (c: Client, minutesAgo: number, only?: string[]) => {
+    const s = sampleSnapshot(now - minutesAgo * 60_000, c.tenantDomain!.replace('.onmicrosoft.com', '.it'));
+    if (only) s.exo.mailboxes = s.exo.mailboxes.filter((m) => only.includes(m.id));
+    return s;
+  };
+  snaps.set('a', sampleFor(find('a'), 95));
+  snaps.set('c', sampleFor(find('c'), 60 * 26, ['u1', 'u3', 'u6', 's3', 's2']));
+  const reportOf = (id: string): MailboxReport | null => (snaps.has(id) ? evaluate(snaps.get(id)!) : null);
+  const listeners = new Set<(p: SyncProgress) => void>();
+  const running = new Set<string>();
+
   return {
     app: {
       info: async () => ok(info()),
@@ -91,6 +107,48 @@ function createMockApi(): Api {
     portals: {
       list: async (id) => ok(portals(find(id))),
       open: async () => ok(true as const),
+    },
+    mailboxes: {
+      get: async (id) => (await wait(150), ok(reportOf(id))),
+      sync: async (id) => {
+        const c = find(id);
+        if (c.status !== 'collegato') return { ok: false, error: 'Cliente non ancora collegato' };
+        running.add(id);
+        const emit = (p: Omit<SyncProgress, 'clientId'>) => listeners.forEach((l) => l({ ...p, clientId: id }));
+        const prev = snaps.get(id) ?? sampleFor(c, 0);
+        emit({ phase: 'token', done: 0, total: 0, current: '' });
+        await wait(500);
+        emit({ phase: 'connessione', done: 0, total: 0, current: '' });
+        await wait(900);
+        emit({ phase: 'configurazione', done: 0, total: 0, current: '' });
+        await wait(500);
+        const list = prev.exo.mailboxes;
+        for (let i = 0; i < list.length; i++) {
+          if (!running.has(id)) return { ok: false, error: 'Aggiornamento annullato' };
+          emit({ phase: 'caselle', done: i + 1, total: list.length, current: list[i].address });
+          await wait(260);
+        }
+        running.delete(id);
+        snaps.set(id, { ...prev, takenAt: new Date().toISOString(), durationMs: 5200 });
+        return ok(reportOf(id)!);
+      },
+      cancel: async (id) => (running.delete(id), ok(true as const)),
+      summaries: async () => {
+        const out: Record<string, ClientSummary> = {};
+        for (const id of snaps.keys()) {
+          const r = reportOf(id);
+          if (r && clients.some((c) => c.id === id)) out[id] = { ...r.summary, takenAt: r.takenAt };
+        }
+        return ok(out);
+      },
+      exportCsv: async () => (await wait(300), ok('~/Downloads/esempio — caselle.csv')),
+      exportPdf: async () => (await wait(900), ok('~/Downloads/esempio — report caselle.pdf')),
+    },
+    events: {
+      onSyncProgress(cb) {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
     },
   };
 }

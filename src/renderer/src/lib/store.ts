@@ -11,7 +11,7 @@ export function useAppState() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [clients, setClients] = useState<Client[] | null>(null);
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
-  const [theme, setThemeState] = useState<Theme>('dark');
+  const [theme, setThemeState] = useState<Theme>('system');
 
   const unwrap = useCallback(
     <T,>(r: Result<T>, okText?: string): T | undefined => {
@@ -37,6 +37,8 @@ export function useAppState() {
       if (t.ok) setThemeState(t.data);
       await refresh();
     })();
+    window.addEventListener('g365:clients-changed', refresh);
+    return () => window.removeEventListener('g365:clients-changed', refresh);
   }, [refresh]);
 
   const replace = (c: Client) => setClients((cs) => cs?.map((x) => (x.id === c.id ? c : x)) ?? null);
