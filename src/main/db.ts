@@ -7,6 +7,7 @@ import { resolveThresholds } from '@core/mailboxes';
 import type { Acceptance } from '@core/accept';
 import type { HistoryPoint } from '@core/trend';
 import { BASELINE_MIN_AGE_MS } from '@core/changes';
+import { snapshotsToPrune, type SnapshotMeta } from '@core/retention';
 
 /** Una riga di storico per ogni casella di uno snapshot delle caselle (JSON1 di SQLite). */
 const HISTORY_FROM_SNAPSHOTS = `
@@ -209,11 +210,37 @@ export class Store {
       const id = Number(r.lastInsertRowid);
       if (kind === 'mailboxes') this.db.prepare(`${HISTORY_FROM_SNAPSHOTS} AND s.id = ?`).run(id);
       this.db.exec('COMMIT');
+      this.pruneSnapshots({ clientId });
       return id;
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
     }
+  }
+
+  /**
+   * Cancella gli snapshot che non servono più (regola in core/retention.ts). Lo storico dei trend resta.
+   * `clientId` limita la pulizia a un cliente (dopo un aggiornamento); `compact` restituisce lo spazio al disco.
+   */
+  pruneSnapshots(opts: { clientId?: string; compact?: boolean } = {}): number {
+    const rows = (
+      opts.clientId
+        ? this.db.prepare('SELECT id, client_id AS clientId, kind, taken_at AS takenAt FROM snapshots WHERE client_id = ?').all(opts.clientId)
+        : this.db.prepare('SELECT id, client_id AS clientId, kind, taken_at AS takenAt FROM snapshots').all()
+    ) as unknown as SnapshotMeta[];
+    const ids = snapshotsToPrune(rows);
+    if (!ids.length) return 0;
+    const del = this.db.prepare('DELETE FROM snapshots WHERE id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const id of ids) del.run(id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    if (opts.compact) this.db.exec('VACUUM');
+    return ids.length;
   }
 
   /** Ultimo snapshot di un tipo per cliente. */

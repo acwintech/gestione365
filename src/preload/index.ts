@@ -43,6 +43,7 @@ const api: Api = {
     cancel: call('tenant:cancel') as Api['tenant']['cancel'],
     summaries: call('tenant:summaries') as Api['tenant']['summaries'],
     setPrice: call('tenant:setPrice') as Api['tenant']['setPrice'],
+    exportPdf: call('tenant:exportPdf') as Api['tenant']['exportPdf'],
   },
   events: {
     onSyncProgress(cb) {

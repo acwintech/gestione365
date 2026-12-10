@@ -30,7 +30,7 @@ export function Tenant({ client }: { client: Client }) {
 
   return (
     <>
-      <TenantToolbar client={client} data={data} accepted={s.accepted} />
+      <TenantToolbar client={client} data={data} accepted={s.accepted} report="tenant" />
 
       <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo tenant">
         <Stat

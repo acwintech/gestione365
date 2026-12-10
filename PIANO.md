@@ -230,7 +230,11 @@ Resta: Conditional Access di un cliente vero.
 - **Rinnovo silenzioso all'avvio** di tutti i clienti collegati: solo un rifiuto di Microsoft porta a «da
   ricollegare»; senza rete non cambia nulla.
 - CSV con crescita, stima e segnalazioni accettate; PDF con crescita e accettazioni nel dettaglio.
-- Resta: «aggiorna tutti i clienti» con un clic; report PDF di Licenze e Tenant; pulizia degli snapshot vecchi.
+- Fatto dopo: **«Aggiorna tutti»** nel Registro (caselle + licenze/tenant di ogni cliente collegato, due clienti alla
+  volta, annullabile, riepilogo con gli errori); **report PDF di Licenze e di Tenant** (`src/core/report-tenant.ts`,
+  stessa grafica del report caselle, parti comuni in `src/core/report-base.ts`); **pulizia degli snapshot**
+  (`src/core/retention.ts`: tutto l'ultimo mese, poi l'ultimo di ogni mese; all'avvio e dopo ogni aggiornamento;
+  lo storico dei trend non si tocca).
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)

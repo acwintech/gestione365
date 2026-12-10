@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -11,6 +11,7 @@ import { NOTE_MAX } from '@core/accept';
 import { tenantConflict } from '@core/clients';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
+import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
 import { htmlToPdf } from './pdf';
 import { Store, toPublic, type ClientRecord } from './db';
 import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './auth';
@@ -338,6 +339,27 @@ export function registerIpc(store: Store, dataDir: string) {
       if (d) out[c.id] = summarizeTenant(d);
     }
     return out;
+  });
+
+  handle('tenant:exportPdf', async function (id: string, report: TenantReportKind) {
+    if (report !== 'licenze' && report !== 'tenant') throw new Error('Report non valido');
+    const c = store.getClient(id);
+    const data = tenantData(id);
+    if (!data) throw new Error('Nessun dato da esportare: aggiorna prima licenze e tenant');
+    const day = data.takenAt.slice(0, 10);
+    const safe = c.name.replace(/[\\/:*?"<>|]/g, '-');
+    const label = report === 'licenze' ? 'report licenze' : 'report sicurezza e configurazione';
+    const win = BrowserWindow.fromWebContents(this);
+    const opts = { defaultPath: path.join(app.getPath('downloads'), `${safe} — ${label} ${day}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+    const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (res.canceled || !res.filePath) return null;
+    const when = new Date(data.takenAt).toLocaleDateString('it-IT');
+    const build = report === 'licenze' ? licensesReportHtml : tenantReportHtml;
+    const footer = `${c.name} · ${report === 'licenze' ? 'Report licenze' : 'Report sicurezza e configurazione'} · dati del ${when}`;
+    const pdf = await htmlToPdf((fontCss) => build({ client: c, data, fontCss }), footer);
+    await writeFile(res.filePath, pdf);
+    shell.showItemInFolder(res.filePath);
+    return res.filePath;
   });
 
   handle('tenant:setPrice', (part: string, price: number | null) => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Info, KeyRound, LoaderCircle, RefreshCw, Search, Square } from 'lucide-react';
-import type { Client, Issue, LicenseReport, SkuRow, SubscriptionView, TenantData } from '@shared/types';
+import { FileText, Info, KeyRound, LoaderCircle, RefreshCw, Search, Square } from 'lucide-react';
+import type { Client, Issue, LicenseReport, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
+import { api } from '@/lib/api';
 import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
 import { duration, euro, relative, shortDate } from '@/lib/format';
 import { useToast } from '@/components/toasts';
@@ -33,9 +34,18 @@ export function TenantSyncButton({ client }: { client: Client }) {
 }
 
 /** Riga «aggiornato X fa» o avanzamento, con il pulsante; condivisa con la scheda Tenant. */
-export function TenantToolbar({ client, data, accepted }: { client: Client; data: TenantData; accepted: number }) {
+export function TenantToolbar({ client, data, accepted, report }: { client: Client; data: TenantData; accepted: number; report: TenantReportKind }) {
   const { syncing, progress } = useTenant();
   const p = progress[client.id];
+  const toast = useToast();
+  const [exporting, setExporting] = useState(false);
+  const exportPdf = async () => {
+    setExporting(true);
+    const r = await api.tenant.exportPdf(client.id, report);
+    setExporting(false);
+    if (!r.ok) toast('err', r.error);
+    else if (r.data) toast('ok', `Report salvato: ${r.data.split('/').pop()}`);
+  };
   return (
     <div className="toolbar">
       <div className="toolbar__info">
@@ -56,6 +66,9 @@ export function TenantToolbar({ client, data, accepted }: { client: Client; data
         )}
       </div>
       <div className="toolbar__actions">
+        <button className="btn" onClick={exportPdf} disabled={!!syncing[client.id] || exporting} title="Report da consegnare al cliente">
+          {exporting ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />} Report PDF
+        </button>
         <TenantSyncButton client={client} />
       </div>
     </div>
@@ -123,7 +136,7 @@ export function Licenses({ client }: { client: Client }) {
 
   return (
     <>
-      <TenantToolbar client={client} data={data} accepted={s.accepted} />
+      <TenantToolbar client={client} data={data} accepted={s.accepted} report="licenze" />
 
       <section className="stats stats--lic" aria-label="Riepilogo licenze">
         <Stat

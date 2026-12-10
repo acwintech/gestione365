@@ -105,6 +105,13 @@ app.whenReady().then(async () => {
   }
   const dataDir = app.getPath('userData');
   const store = new Store(dataDir);
+  // pulizia degli snapshot vecchi all'avvio, con la compattazione del file (lo storico dei trend resta)
+  try {
+    const n = store.pruneSnapshots({ compact: true });
+    if (n) console.log(`[db] ${n} snapshot vecchi rimossi`);
+  } catch (e) {
+    console.error('[db] pulizia degli snapshot non riuscita', e);
+  }
 
   // Sviluppo: se manca il client ID, lo prende da spike/config.json (già compilato in Fase 0).
   if (!store.getSetting('clientId') && !app.isPackaged) {

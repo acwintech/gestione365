@@ -1,10 +1,11 @@
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, LoaderCircle, Plus, RefreshCw, Square, X } from 'lucide-react';
 import type { Client, Light } from '@shared/types';
 import { LightDot, Monogram, StatusBadge } from '@/components/ui';
 import { bytes, day, growth, relative, shortDate, today } from '@/lib/format';
 import { useClientLights } from '@/lib/lights';
 import { useMailboxes } from '@/lib/mailboxes';
 import { useTenant } from '@/lib/tenant';
+import { cancelSyncAll, dismissSyncAll, syncAll, useSyncAll } from '@/lib/sync-all';
 import { Stat } from './Mailboxes';
 
 interface Props {
@@ -17,8 +18,11 @@ interface Props {
 const LIGHT_ORDER: Record<Light, number> = { crit: 0, warn: 1, ok: 2, nd: 3 };
 
 export function Overview({ clients, onOpen, onNew }: Props) {
-  const mailboxes = useMailboxes().summaries;
-  const tenants = useTenant().summaries;
+  const mbx = useMailboxes();
+  const ten = useTenant();
+  const mailboxes = mbx.summaries;
+  const tenants = ten.summaries;
+  const isBusy = (id: string) => !!mbx.syncing[id] || !!ten.syncing[id];
   const lights = useClientLights(clients);
   if (!clients.length) {
     return (
@@ -53,7 +57,10 @@ export function Overview({ clients, onOpen, onNew }: Props) {
             Registro <em>clienti</em>
           </h1>
         </div>
+        <SyncAllButton clients={clients} isBusy={isBusy} />
       </header>
+
+      <SyncAllStrip onOpen={onOpen} />
 
       <section className="stats" style={{ '--cols': 5 } as React.CSSProperties} aria-label="Riepilogo">
         <Stat i={0} label="Da sistemare" value={String(count.crit)} empty={!count.crit} tone={count.crit ? 'crit' : undefined} note="almeno un problema critico" />
@@ -177,7 +184,15 @@ export function Overview({ clients, onOpen, onNew }: Props) {
                     className={`cell-small${m && t ? '' : ' muted'}`}
                     title={`Caselle: ${m ? shortDate(m.takenAt) : 'mai lette'}\nLicenze e tenant: ${t ? shortDate(t.takenAt) : 'mai letti'}`}
                   >
-                    {oldest ? relative(oldest) : 'mai'}
+                    {isBusy(c.id) ? (
+                      <span className="reg__busy">
+                        <LoaderCircle size={12} className="spin" /> in corso
+                      </span>
+                    ) : oldest ? (
+                      relative(oldest)
+                    ) : (
+                      'mai'
+                    )}
                   </td>
                   <td>
                     <ArrowRight size={15} className="row-go" />
@@ -189,6 +204,83 @@ export function Overview({ clients, onOpen, onNew }: Props) {
         </table>
       </div>
     </div>
+  );
+}
+
+function SyncAllButton({ clients, isBusy }: { clients: Client[]; isBusy: (id: string) => boolean }) {
+  const all = useSyncAll();
+  const ready = clients.filter((c) => c.status === 'collegato').length;
+  if (all.running)
+    return (
+      <button className="btn" onClick={cancelSyncAll} disabled={all.cancelled} title="Ferma la coda e annulla gli aggiornamenti in corso">
+        <LoaderCircle size={14} className="spin" />
+        {all.cancelled ? 'Annullamento…' : 'Annulla'}
+        {!all.cancelled && <Square size={11} style={{ opacity: 0.6 }} />}
+      </button>
+    );
+  return (
+    <button
+      className="btn btn--primary"
+      onClick={() => void syncAll(clients, isBusy)}
+      disabled={!ready}
+      title={ready ? `Caselle, licenze e tenant di ${ready === 1 ? '1 cliente collegato' : `${ready} clienti collegati`}, due alla volta` : 'Nessun cliente collegato'}
+    >
+      <RefreshCw size={14} /> Aggiorna tutti
+    </button>
+  );
+}
+
+/** Avanzamento di «Aggiorna tutti» e, finito il giro, il riepilogo con gli errori. */
+function SyncAllStrip({ onOpen }: { onOpen: (id: string) => void }) {
+  const all = useSyncAll();
+  if (!all.running && !all.finishedAt) return null;
+  const pct = all.total ? (all.done / all.total) * 100 : 0;
+  const { ok } = all;
+  return (
+    <section className={`syncall${!all.running && all.failures.length ? ' syncall--warn' : ''}`} aria-live="polite">
+      <div className="syncall__row">
+        {all.running ? (
+          <span className="term">
+            <span className="term__caret">&gt;</span> {all.cancelled ? 'Annullamento in corso' : 'Aggiornamento di tutti i clienti'}{' '}
+            <b className="mono">
+              {all.done}/{all.total}
+            </b>
+            {all.active.length > 0 && <span className="muted"> · {all.active.join(', ')}</span>}
+          </span>
+        ) : (
+          <span>
+            {all.cancelled ? 'Aggiornamento interrotto: ' : 'Aggiornamento finito: '}
+            <b>
+              {ok} {ok === 1 ? 'cliente aggiornato' : 'clienti aggiornati'}
+            </b>
+            {all.failures.length > 0 && <span className="txt-warn"> · {all.failures.length} con errori</span>}
+            {all.skipped.length > 0 && <span className="muted"> · saltati perché non collegati: {all.skipped.join(', ')}</span>}
+          </span>
+        )}
+        {!all.running && (
+          <button className="btn btn--ghost btn--icon btn--sm" onClick={dismissSyncAll} title="Chiudi" aria-label="Chiudi il riepilogo">
+            <X size={14} />
+          </button>
+        )}
+      </div>
+      {all.running && (
+        <span className="progress syncall__bar" aria-hidden>
+          <span style={{ width: `${pct}%` }} />
+        </span>
+      )}
+      {all.failures.length > 0 && (
+        <ul className="syncall__errors">
+          {all.failures.map((f) => (
+            <li key={f.clientId}>
+              <button className="linkish" onClick={() => onOpen(f.clientId)}>
+                {f.name}
+              </button>
+              <span className="muted">{f.error}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

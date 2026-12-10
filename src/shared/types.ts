@@ -74,6 +74,9 @@ export interface TenantProgress {
   phase: 'token' | 'lettura' | 'dns' | 'salvataggio';
 }
 
+/** Quale report PDF di licenze e tenant: la scheda Licenze o la scheda Tenant. */
+export type TenantReportKind = 'licenze' | 'tenant';
+
 export interface Api {
   app: {
     info(): Promise<Result<AppInfo>>;
@@ -131,6 +134,8 @@ export interface Api {
     summaries(): Promise<Result<Record<string, TenantSummary>>>;
     /** Prezzo al mese per licenza di un abbonamento (skuPartNumber), uguale per tutti i clienti. null = toglie il prezzo. */
     setPrice(part: string, price: number | null): Promise<Result<true>>;
+    /** Report PDF della scheda Licenze o Tenant; restituisce il percorso salvato, null se annullato. */
+    exportPdf(id: string, report: TenantReportKind): Promise<Result<string | null>>;
   };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;

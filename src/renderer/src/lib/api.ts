@@ -205,6 +205,7 @@ function createMockApi(): Api {
       exportPdf: async () => (await wait(900), ok('~/Downloads/esempio — report caselle.pdf')),
     },
     tenant: {
+      exportPdf: async (_id, report) => (await wait(900), ok(`~/Downloads/esempio — report ${report}.pdf`)),
       get: async (id) => (await wait(150), ok(tenantOf(id))),
       sync: async (id) => {
         const c = find(id);
