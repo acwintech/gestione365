@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { brandMark } from '@core/brand-mark';
 
 /** @font-face con i file dei font dell'app; quelli mancanti si saltano (si usa il font di sistema). */
 function fontCss(): string {
@@ -38,7 +39,7 @@ export async function htmlToPdf(build: (fontCss: string) => string, footerLeft: 
       margins: { top: 0.5, bottom: 0.6, left: 0.5, right: 0.5 },
       displayHeaderFooter: true,
       headerTemplate: '<span></span>',
-      footerTemplate: `<div style="width:100%;padding:0 0.5in;display:flex;justify-content:space-between;font:8px Helvetica,Arial,sans-serif;color:#5b6b82;-webkit-print-color-adjust:exact"><span>${esc(footerLeft)}</span><span>Pagina <span class="pageNumber"></span> di <span class="totalPages"></span></span></div>`,
+      footerTemplate: `<div style="width:100%;padding:0 0.5in;display:flex;justify-content:space-between;font:8px Helvetica,Arial,sans-serif;color:#5b6b82;-webkit-print-color-adjust:exact"><span style="display:flex;align-items:center;gap:6px">${brandMark(12, 'fm')}<b style="color:#0e1a2b">Gestione 365</b><span style="margin:0 1px">·</span><span>${esc(footerLeft)}</span></span><span>Pagina <span class="pageNumber"></span> di <span class="totalPages"></span></span></div>`,
     });
   } finally {
     win.destroy();

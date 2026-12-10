@@ -3,6 +3,7 @@
 // Tema chiaro da carta, colori freddi dell'app. TypeScript puro: niente Electron.
 import type { MailboxReport, MailboxRow, PolicyView, Severity, Thresholds } from './mailboxes';
 import { DEFAULT_THRESHOLDS } from './mailboxes';
+import { brandMark } from './brand-mark';
 
 export interface ReportClient {
   name: string;
@@ -177,9 +178,10 @@ html,body{margin:0;background:#fff;color:var(--ink);font:400 12px/1.45 var(--ui)
 .head{position:relative;padding:0 0 16px;margin-bottom:16px;border-bottom:1px solid var(--rule)}
 .head::before{content:"";display:block;height:3px;border-radius:3px;background:var(--grad);margin-bottom:14px}
 .head__row{display:flex;justify-content:space-between;align-items:flex-end;gap:20px}
-.brand{display:flex;align-items:center;gap:6px}
-.brand b{font:700 12.5px/1 var(--display);letter-spacing:-.02em}
-.brand i{font:600 8.5px/1 var(--mono);font-style:normal;padding:2.5px 4px 2px;border-radius:3px;background:var(--accent);color:#fff}
+.brand{display:flex;align-items:center;gap:7px}
+.brand .mark{margin-right:3px}
+.brand b{font:700 14px/1 var(--display);letter-spacing:-.02em}
+.brand i{font:600 9px/1 var(--mono);font-style:normal;padding:3px 4.5px 2.5px;border-radius:3px;background:var(--accent);color:#fff}
 h1{margin:12px 0 0;font:700 34px/1.02 var(--display);font-variation-settings:"opsz" 96;letter-spacing:-.04em}
 .meta{margin-top:7px;color:var(--ink-2);font-size:11px}
 .meta .num{font-size:9.5px;white-space:nowrap}
@@ -271,7 +273,7 @@ tr,tbody.mb{break-inside:avoid}
 <header class="head">
   <div class="head__row">
     <div>
-      <div class="brand"><b>Gestione</b><i>365</i><span class="eyebrow" style="margin-left:6px">Report caselle e archiviazione</span></div>
+      <div class="brand">${brandMark(26, 'hm')}<b>Gestione</b><i>365</i><span class="eyebrow" style="margin-left:6px">Report caselle e archiviazione</span></div>
       <h1>${esc(client.name)}</h1>
       <div class="meta">${client.tenantName && client.tenantName !== client.name ? `${esc(client.tenantName)} · ` : ''}<span class="num">${esc(client.tenantDomain ?? '')}</span>${
         client.tenantId ? ` · tenant <span class="num">${esc(client.tenantId)}</span>` : ''
