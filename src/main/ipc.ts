@@ -18,7 +18,8 @@ import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './a
 import { collectGraph, getOrganization } from './graph';
 import { collectTenantGraph } from './graph-tenant';
 import { checkDomains } from './dns';
-import { pwshPaths, runScript } from './exchange';
+import { runScript } from './exchange';
+import { appPwshPaths } from './paths';
 import { openPortal, openPortalUrl, portalsFor } from './portals';
 import { ConsoleError, ConsoleSession } from './console';
 
@@ -33,7 +34,7 @@ export function registerIpc(store: Store, dataDir: string) {
     return auth;
   };
 
-  const paths = pwshPaths(app.getAppPath());
+  const paths = appPwshPaths();
   const pwshPath = paths.pwsh;
   const info = (): AppInfo => ({
     version: app.getVersion(),

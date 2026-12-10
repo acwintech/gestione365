@@ -3,7 +3,25 @@
 App desktop per Mac che tiene collegati i tenant Microsoft 365 dei clienti e ne mostra caselle,
 archiviazione, licenze e configurazione. Piano e fasi in [PIANO.md](PIANO.md).
 
-## Avvio
+## Installazione (app per tutti i giorni)
+
+```bash
+npm install && npm run fetch-pwsh    # solo la prima volta
+npm run dist                         # → dist/Gestione 365-<versione>-arm64.dmg (~220 MB, app ~550 MB)
+```
+
+Apri il `.dmg` e trascina **Gestione 365** in Applicazioni. Nuova versione: stessa cosa, sostituendo l'app.
+
+- L'app usa la stessa cartella dati della versione di sviluppo (`~/Library/Application Support/Gestione 365/`):
+  clienti, token e storico restano. Le due non vanno tenute aperte insieme.
+- Al primo avvio macOS chiede se «Gestione 365» può usare la voce del Portachiavi «Gestione 365 Safe Storage»
+  (la chiave dei token): **Consenti sempre**. Lo richiede di nuovo dopo ogni nuova build, perché la firma cambia.
+- Firma **ad-hoc**, senza notarizzazione Apple: va bene sul Mac che costruisce l'app. Copiata su un altro Mac,
+  macOS la blocca finché non la si apre da Impostazioni › Privacy e sicurezza.
+- PowerShell, il modulo Exchange, gli script e i font dei PDF stanno in `Contents/Resources/` (fuori da
+  `app.asar`): i percorsi sono in `src/main/paths.ts`, l'elenco in `electron-builder.yml`.
+
+## Sviluppo
 
 ```bash
 npm install            # dipendenze, tutte locali al progetto
@@ -16,6 +34,7 @@ Altri comandi:
 | Comando | Cosa fa |
 |---|---|
 | `npm run build` | build di produzione in `out/` |
+| `npm run dist` | app impacchettata e `.dmg` in `dist/` (electron-builder) |
 | `npm start` | avvia la build di produzione |
 | `npm run typecheck` | controllo TypeScript |
 | `npm test` | test delle regole, degli export, del client Graph e del DNS (vitest) |

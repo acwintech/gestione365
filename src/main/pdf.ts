@@ -1,16 +1,16 @@
 // PDF dei report: l'HTML di src/core/report-html.ts stampato da una finestra nascosta (printToPDF).
 // Nessuna libreria in più: è il motore di stampa di Chromium già dentro Electron.
-import { app, BrowserWindow } from 'electron';
+import { BrowserWindow } from 'electron';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { brandMark } from '@core/brand-mark';
+import { fontFile } from './paths';
 
 /** @font-face con i file dei font dell'app; quelli mancanti si saltano (si usa il font di sistema). */
 function fontCss(): string {
-  const nm = path.join(app.getAppPath(), 'node_modules');
   const faces: [string, string, string, string?][] = [
     ['Bricolage Grotesque Variable', '@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-opsz-normal.woff2', '200 800'],
     ['Hanken Grotesk Variable', '@fontsource-variable/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2', '100 900'],
@@ -19,8 +19,9 @@ function fontCss(): string {
     ['IBM Plex Mono', '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2', '600'],
   ];
   return faces
-    .filter(([, file]) => existsSync(path.join(nm, file)))
-    .map(([family, file, weight]) => `@font-face{font-family:"${family}";src:url("${pathToFileURL(path.join(nm, file)).href}") format("woff2");font-weight:${weight};font-style:normal;font-display:block}`)
+    .map(([family, file, weight]) => [family, fontFile(file), weight] as const)
+    .filter(([, file]) => existsSync(file))
+    .map(([family, file, weight]) => `@font-face{font-family:"${family}";src:url("${pathToFileURL(file).href}") format("woff2");font-weight:${weight};font-style:normal;font-display:block}`)
     .join('\n');
 }
 

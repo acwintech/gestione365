@@ -1,0 +1,49 @@
+# Pacchetto macOS di Gestione 365: npm run dist → dist/Gestione 365-<versione>-arm64.dmg
+# Uso personale: firma ad-hoc (gira sul Mac che la costruisce), niente notarizzazione Apple.
+appId: it.wintech.gestione365
+productName: Gestione 365
+copyright: Wintech
+directories:
+  output: dist
+  buildResources: build
+# Nell'archivio dell'app solo il codice compilato; node_modules di produzione li aggiunge electron-builder.
+files:
+  - out/**
+  - package.json
+# Fuori dall'archivio: PowerShell e gli script li esegue un processo esterno, che non legge dentro app.asar.
+# Percorsi letti da src/main/paths.ts.
+extraResources:
+  - from: resources/pwsh
+    to: pwsh
+  - from: resources/modules
+    to: modules
+  - from: pwsh
+    to: scripts
+    filter:
+      - "*.ps1"
+  # font del report PDF (nel pacchetto non c'è node_modules dei pacchetti di sviluppo)
+  - from: node_modules/@fontsource-variable/bricolage-grotesque/files
+    to: fonts
+    filter:
+      - bricolage-grotesque-latin-opsz-normal.woff2
+  - from: node_modules/@fontsource-variable/hanken-grotesk/files
+    to: fonts
+    filter:
+      - hanken-grotesk-latin-wght-normal.woff2
+  - from: node_modules/@fontsource/ibm-plex-mono/files
+    to: fonts
+    filter:
+      - ibm-plex-mono-latin-400-normal.woff2
+      - ibm-plex-mono-latin-500-normal.woff2
+      - ibm-plex-mono-latin-600-normal.woff2
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+  category: public.app-category.utilities
+  icon: build/icon.icns
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+dmg:
+  title: Gestione 365 ${version}

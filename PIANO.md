@@ -13,7 +13,7 @@ Evoluzione di `Report-M365Mailbox.ps1`, che resta la fonte di verità delle rego
 | Tipo di app | **Desktop, Electron + TypeScript + React (Vite)** | browser integrato con sessioni separate per cliente; i token dei clienti restano sul Mac, non su un server |
 | Accesso ai tenant | **Un login per cliente** con un admin del cliente (niente GDAP: non siamo partner) | — |
 | App Entra | **Una** app multi-tenant registrata nel nostro tenant; ogni cliente la approva una volta (admin consent) al primo login | un solo client ID da gestire; permessi uguali per tutti |
-| Permessi | **Solo lettura** | come lo script: l'app non modifica nulla nei tenant |
+| Permessi | **Graph in sola lettura; Exchange anche in scrittura dalla Console** (Fase 6) | i dati si leggono soltanto; le modifiche passano dalla Console, con modalità modifica, conferma e registro, nei limiti del ruolo dell'admin del cliente. Licenze e utenti si cambiano dai portali |
 | Exchange | **PowerShell portatile dentro l'app** (`PwshProvider`) dietro un'interfaccia `ExchangeProvider` | strada supportata da Microsoft; riusa lo script; il REST diretto si aggiunge dopo solo se conviene |
 | Graph | **TypeScript puro** | API ufficiale e stabile, più veloce senza PowerShell in mezzo |
 | Dati | **SQLite locale** in `~/Library/Application Support/Gestione365/` | storico e trend; un solo utente |
@@ -294,6 +294,16 @@ ruolo dell'admin del cliente.
   (Pancrazi). Le finestre dei portali hanno una sessione del browser per cliente, separata dai token dell'app: la
   prima volta Microsoft chiede accesso e MFA, poi la sessione resta (su Zogheri era già stata fatta).
 
+### Release 1.0 ✅ (10/12/2026)
+- `npm run dist` (electron-builder 26, `electron-builder.yml`): `Gestione 365.app` e `.dmg` arm64, firma ad-hoc.
+  PowerShell, modulo Exchange, script `.ps1` e font del PDF in `Contents/Resources/` (`src/main/paths.ts`).
+- Provata l'app impacchettata sui due tenant reali: avvio con clienti e token esistenti (stessa cartella dati e
+  stessa voce del Portachiavi), aggiornamento del tenant (11 s), **«Aggiorna tutti» con i due clienti insieme**
+  (caselle + tenant, quattro PowerShell in parallelo: 13 s), Console in sola lettura. PowerShell impacchettato e
+  rifirmato: 7.7.1 con ExchangeOnlineManagement 3.11.1.
+- Non provato nell'app impacchettata: il report PDF (passa dal dialogo di salvataggio, che l'agente non guida:
+  controllare che i font siano quelli dell'app) e i portali.
+
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
@@ -338,7 +348,10 @@ finti basta l'anteprima nel browser (`out/renderer` servito su `http://127.0.0.1
    - per la risposta automatica: verificare con `Get-MessageTraceV2` (ora in UTC) che nessuna risposta sia partita.
 5. Fine: rimettere «Sola lettura», `agent-browser --session g365app close`, poi chiudere i processi avviati. Il
    `kill` del solo Electron non basta: va chiuso anche `npm exec electron …` che lo ha lanciato
-   (`pgrep -f remote-debugging-port=9333` li elenca tutti).
+   (`pgrep -f remote-debugging-port=9333` li elenca tutti). Un `kill` normale apre la conferma d'uscita dell'app
+   (la stessa di ⌘Q): serve `kill -9`, comprese le sessioni `pwsh` della Console.
+6. **App impacchettata**: dopo `npm run dist`, stesso metodo con
+   `"dist/mac-arm64/Gestione 365.app/Contents/MacOS/Gestione 365" --remote-debugging-port=9334`.
 
 ---
 
@@ -349,7 +362,7 @@ finti basta l'anteprima nel browser (`out/renderer` servito su `http://127.0.0.1
 | `-AccessToken` non accetta il token della nostra app | verificato nello spike; ripiego: login gestito dal modulo |
 | Conditional Access di un cliente blocca il login da browser integrato | ripiego: login nel browser di sistema con redirect su loopback (lo supporta MSAL Node) |
 | il report Graph di utilizzo ha 1–2 giorni di ritardo | i dati "veri" delle caselle arrivano da Exchange; Graph serve per l'ultima attività |
-| firma e notarizzazione dell'app con .NET dentro | per uso personale non servono (build locale); da affrontare solo se l'app va distribuita |
+| firma e notarizzazione dell'app con .NET dentro | 1.0: firma ad-hoc, gira sul Mac che la costruisce (PowerShell rifirmato funziona); certificato Developer ID e notarizzazione solo se l'app va distribuita |
 | token admin di molti clienti sul Mac | Portachiavi, solo permessi di lettura, rimozione del cliente = cancellazione di token e partizione |
 | un login finisce sul tenant sbagliato e mescola lo storico di due clienti | il login di un cliente collegato passa dall'endpoint del suo tenant; il tenant del risultato viene comunque verificato, e un tenant non può essere collegato a due clienti |
 | manca un permesso su un cliente collegato prima che venisse aggiunto | il dato è «non letto» con il motivo; basta «Ripeti consenso admin» su quel cliente |

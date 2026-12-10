@@ -1,6 +1,7 @@
 {
   "name": "gestione-365",
-  "version": "0.0.1",
+  "version": "1.0.0",
+  "productName": "Gestione 365",
   "private": true,
   "description": "Dashboard multi-tenant Microsoft 365 (caselle, archiviazione, licenze, tenant)",
   "type": "module",
@@ -16,7 +17,8 @@
     "spike:selftest": "electron spike/main.mjs --selftest",
     "test": "vitest run",
     "sample-pdf": "electron-vite build && G365_SAMPLE_PDF=\"${OUT:-report-esempio.pdf}\" electron .",
-    "icon": "electron scripts/render-icon.mjs"
+    "icon": "electron scripts/render-icon.mjs",
+    "dist": "electron-vite build && electron-builder --mac"
   },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",
@@ -27,6 +29,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
