@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react';
+import { Sidebar } from '@/components/Sidebar';
+import { useAppState, useThemeAttr } from '@/lib/store';
+import { isMock } from '@/lib/api';
+import { Ticker } from '@/components/Ticker';
+import { Overview } from '@/views/Overview';
+import { ClientView, type TabKey } from '@/views/ClientView';
+import { NameDialog, RemoveDialog, SettingsDialog } from '@/views/Dialogs';
+import { Setup } from '@/views/Setup';
+
+type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'settings' } | null;
+
+export function App() {
+  const state = useAppState();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>('panoramica');
+  const [dialog, setDialog] = useState<Dialog>(null);
+  useThemeAttr(state.theme);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setDialog({ kind: 'new' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  if (!state.info || !state.clients) return null; // caricamento: pochi ms, niente spinner
+  if (!state.info.clientId) return <Setup onSave={state.setClientId} />;
+
+  const clients = state.clients;
+  const client = clients.find((c) => c.id === selected) ?? null;
+  const dialogClient = dialog && 'id' in dialog ? clients.find((c) => c.id === dialog.id) : undefined;
+  const open = (id: string | null) => {
+    setSelected(id);
+    setTab('panoramica');
+  };
+
+  return (
+    <div className="app">
+      <Sidebar
+        clients={clients}
+        selected={client?.id ?? null}
+        onSelect={open}
+        onNew={() => setDialog({ kind: 'new' })}
+        onSettings={() => setDialog({ kind: 'settings' })}
+        theme={state.theme}
+        onTheme={state.setTheme}
+      />
+
+      <main className="main">
+        <div className="main__bar drag">
+          <Ticker clients={clients} onOpen={open} />
+          {isMock && <span className="badge bar-badge no-drag">Anteprima · dati di esempio</span>}
+        </div>
+        <div className="main__scroll">
+          {client ? (
+            <ClientView
+              client={client}
+              state={state}
+              tab={tab}
+              onTab={setTab}
+              onRename={() => setDialog({ kind: 'rename', id: client.id })}
+              onRemove={() => setDialog({ kind: 'remove', id: client.id })}
+            />
+          ) : (
+            <Overview clients={clients} onOpen={open} onNew={() => setDialog({ kind: 'new' })} />
+          )}
+        </div>
+      </main>
+
+      {dialog?.kind === 'new' && (
+        <NameDialog
+          title="Nuovo cliente"
+          text="Dagli un nome, poi collegalo con l’account di un suo amministratore."
+          cta="Aggiungi"
+          onClose={() => setDialog(null)}
+          onSubmit={async (name) => {
+            const c = await state.add(name);
+            if (c) {
+              setDialog(null);
+              open(c.id);
+            }
+          }}
+        />
+      )}
+      {dialog?.kind === 'rename' && dialogClient && (
+        <NameDialog
+          title="Rinomina cliente"
+          text="Cambia solo l’etichetta in questa app."
+          initial={dialogClient.name}
+          cta="Salva"
+          onClose={() => setDialog(null)}
+          onSubmit={async (name) => {
+            await state.rename(dialogClient.id, name);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'remove' && dialogClient && (
+        <RemoveDialog
+          client={dialogClient}
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            if (await state.remove(dialogClient.id)) open(null);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'settings' && (
+        <SettingsDialog info={state.info} theme={state.theme} onTheme={state.setTheme} onClientId={state.setClientId} onClose={() => setDialog(null)} />
+      )}
+    </div>
+  );
+}

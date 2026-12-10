@@ -121,7 +121,7 @@ Con la sola lettura `Export-MailboxDiagnosticLogs` può essere negato → "Ultim
 ```
 Gestione 365/
 ├─ PIANO.md
-├─ legacy/Report-M365Mailbox.ps1      lo script attuale, riferimento
+├─ legacy/Report-M365Mailbox.ps1      lo script attuale, riferimento (sul Mac: scripts/report.sh)
 ├─ package.json                       electron-vite, electron-builder, vitest
 ├─ src/
 │  ├─ core/        regole di valutazione, tipi, calcoli — TypeScript puro, testato con vitest
@@ -157,11 +157,19 @@ Obiettivo: togliere i dubbi tecnici prima di costruire.
 **Esito**: va / non va per ogni punto. Se il 4 non va → ripiego: login di PowerShell gestito dal modulo
 (device code dentro l'app) e si valuta il REST diretto.
 
-### Fase 1 — Scheletro
-electron-vite + React + TypeScript, SQLite, sidebar clienti (aggiungi / rinomina / rimuovi), build locale.
+### Fase 0 — Spike ✅ (10/12/2026)
+Tutte le verifiche passate sul primo cliente reale: vedi `spike/README.md`.
 
-### Fase 2 — Login e multi-cliente
-Partizioni per cliente, MSAL con cache cifrata, cambio cliente, stato del login, pulsanti per i portali.
+### Fase 1 — Scheletro ✅ (10/12/2026)
+electron-vite 6 + React 19 + TypeScript 7, SQLite integrato (`node:sqlite`, niente moduli nativi),
+registro clienti (aggiungi / rinomina / rimuovi / cerca), primo avvio con client ID, impostazioni, tema.
+Interfaccia stile terminale: tema scuro predefinito, neon freddi, ticker con lo stato dei clienti.
+Anteprima nel browser con dati di esempio (`npm run build` e si apre `out/renderer/index.html` servito in http).
+
+### Fase 2 — Login e multi-cliente ✅ in gran parte anticipata nella Fase 1
+Fatto: partizioni per cliente, MSAL con cache cifrata (Portachiavi), consenso admin + login, verifica,
+stato del collegamento, portali già autenticati (8 portali, SharePoint dal dominio del tenant).
+Resta: rinnovo automatico all'avvio, prova con due clienti in parallelo, Conditional Access di un cliente vero.
 
 ### Fase 3 — Caselle
 Porting delle regole in `src/core/` **con test** che confrontano i risultati dello script su dati di esempio.

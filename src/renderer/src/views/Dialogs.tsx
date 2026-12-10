@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import { CircleCheck, CircleAlert, Monitor, Moon, Sun } from 'lucide-react';
+import type { AppInfo, Client, Theme } from '@shared/types';
+import { Modal } from '@/components/ui';
+
+export function NameDialog({ title, text, initial = '', cta, onSubmit, onClose }: { title: string; text: string; initial?: string; cta: string; onSubmit: (name: string) => Promise<void>; onClose: () => void }) {
+  const [name, setName] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    await onSubmit(name.trim());
+    setSaving(false);
+  };
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn btn--primary" onClick={submit} disabled={!name.trim() || saving}>
+            {cta}
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">{title}</h2>
+      <p className="modal__text">{text}</p>
+      <label className="field">
+        <span className="field__label">Nome del cliente</span>
+        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="es. Studio Rossi" maxLength={80} />
+        <span className="field__hint">È solo un’etichetta per te: il nome ufficiale del tenant arriva da Microsoft al collegamento.</span>
+      </label>
+    </Modal>
+  );
+}
+
+export function RemoveDialog({ client, onConfirm, onClose }: { client: Client; onConfirm: () => Promise<void>; onClose: () => void }) {
+  const [working, setWorking] = useState(false);
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button
+            className="btn btn--danger"
+            disabled={working}
+            onClick={async () => {
+              setWorking(true);
+              await onConfirm();
+            }}
+          >
+            Rimuovi {client.name}
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">Rimuovere {client.name}?</h2>
+      <p className="modal__text">
+        Cancella da questo Mac i token di accesso e la sessione dei portali di questo cliente. Nel tenant del cliente non
+        cambia nulla: l’app resta approvata finché non la rimuove da Entra → Applicazioni aziendali.
+      </p>
+    </Modal>
+  );
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function ClientIdField({ initial, onSave, cta }: { initial?: string; onSave: (v: string) => Promise<string | null>; cta: string }) {
+  const [v, setV] = useState(initial ?? '');
+  const [err, setErr] = useState<string | null>(null);
+  const valid = GUID.test(v.trim());
+  return (
+    <>
+      <label className="field">
+        <span className="field__label">ID applicazione (client)</span>
+        <input className="input mono" value={v} onChange={(e) => (setV(e.target.value), setErr(null))} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellCheck={false} />
+        <span className="field__hint">Dalla pagina Panoramica dell’app «Gestione 365» in Entra → Registrazioni app.</span>
+        {err && <div className="field__error">{err}</div>}
+      </label>
+      <button className="btn btn--primary" disabled={!valid || v.trim() === initial} onClick={async () => setErr(await onSave(v))}>
+        {cta}
+      </button>
+    </>
+  );
+}
+
+const THEMES: [Theme, string, typeof Sun][] = [
+  ['system', 'Sistema', Monitor],
+  ['light', 'Chiaro', Sun],
+  ['dark', 'Scuro', Moon],
+];
+
+export function SettingsDialog({ info, theme, onTheme, onClientId, onClose }: { info: AppInfo; theme: Theme; onTheme: (t: Theme) => void; onClientId: (v: string) => Promise<string | null>; onClose: () => void }) {
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <button className="btn" onClick={onClose}>
+          Chiudi
+        </button>
+      }
+    >
+      <h2 className="modal__title">Impostazioni</h2>
+      <p className="modal__text">Versione {info.version}</p>
+
+      <div className="field">
+        <span className="field__label">Tema</span>
+        <div className="segmented" role="group" aria-label="Tema">
+          {THEMES.map(([t, label, Icon]) => (
+            <button key={t} aria-pressed={theme === t} onClick={() => onTheme(t)}>
+              <Icon size={13} /> {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="field" style={{ marginTop: 22 }}>
+        <ClientIdField initial={info.clientId ?? ''} onSave={onClientId} cta="Salva client ID" />
+      </div>
+
+      <div className="field" style={{ marginTop: 22 }}>
+        <span className="field__label">Componenti</span>
+        <Check ok={info.encryptionAvailable} yes="Token cifrati nel Portachiavi" no="Portachiavi non disponibile: token non cifrati" />
+        <Check ok={info.pwshAvailable} yes="PowerShell integrato pronto per Exchange" no="PowerShell integrato assente (npm run fetch-pwsh)" />
+        <div className="field__hint mono selectable" style={{ marginTop: 8 }}>
+          {info.dataDir}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Check({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
+  return (
+    <div className="check-row">
+      {ok ? <CircleCheck size={15} className="ok" /> : <CircleAlert size={15} className="ko" />}
+      {ok ? yes : no}
+    </div>
+  );
+}

@@ -1,0 +1,46 @@
+# Gestione 365
+
+App desktop per Mac che tiene collegati i tenant Microsoft 365 dei clienti e ne mostra caselle,
+archiviazione, licenze e configurazione. Piano e fasi in [PIANO.md](PIANO.md).
+
+## Avvio
+
+```bash
+npm install            # dipendenze, tutte locali al progetto
+npm run fetch-pwsh     # PowerShell portatile + modulo Exchange in resources/ (una volta, ~257 MB)
+npm run dev            # app in sviluppo, con ricarica automatica dell'interfaccia
+```
+
+Altri comandi:
+
+| Comando | Cosa fa |
+|---|---|
+| `npm run build` | build di produzione in `out/` |
+| `npm start` | avvia la build di produzione |
+| `npm run typecheck` | controllo TypeScript |
+| `npm run report -- -ClientName "Cliente"` | report caselle legacy con PowerShell portatile |
+
+Al primo avvio l'app chiede il **client ID** dell'app registrata in Entra
+([docs/registrazione-app-entra.md](docs/registrazione-app-entra.md)). In sviluppo lo prende da solo
+da `spike/config.json`, se c'è.
+
+**Anteprima dell'interfaccia nel browser**: dopo `npm run build`, servi `out/renderer/` con un server
+http qualsiasi. Fuori da Electron l'app usa clienti di esempio (`src/renderer/src/lib/api.ts`).
+
+## Dove stanno i dati
+
+`~/Library/Application Support/Gestione 365/`:
+- `gestione365.db`: clienti e impostazioni (SQLite);
+- `token-cache.bin`: token, cifrati col Portachiavi;
+- `Partitions/`: sessioni dei portali, una per cliente.
+
+## Struttura
+
+```
+src/main/       processo principale: database, login (MSAL), Graph, portali, IPC
+src/preload/    ponte sicuro verso l'interfaccia (CommonJS: la sandbox non carica preload ESM)
+src/shared/     tipi condivisi (contratto IPC)
+src/renderer/   interfaccia React
+legacy/         lo script PowerShell originale
+spike/          prove della Fase 0, da buttare
+```

@@ -1,0 +1,127 @@
+/* ─────────────────────────────────────────────────────────────
+   Gestione 365 — design tokens
+   Idea: terminale di trading. Nero-blu, pannelli a filetto, numeri monospazio,
+   neon ciano per l'accento e neon verde/ambra/rosso solo per gli stati.
+   Il tema chiaro è la versione "giorno": ghiaccio, stessi accenti, neon attenuato.
+   Ogni cliente ha una sua tonalità fredda (--h, 180–260) per il monogramma.
+   ───────────────────────────────────────────────────────────── */
+
+:root {
+  --font-display: 'Bricolage Grotesque Variable', 'Helvetica Neue', sans-serif;
+  --font-ui: 'Hanken Grotesk Variable', 'Helvetica Neue', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', Menlo, monospace;
+
+  /* giorno: ghiaccio */
+  --paper: #eef2f7;
+  --paper-2: #e4eaf1;
+  --surface: #ffffff;
+  --surface-2: #eaeff5;
+  --surface-hover: #f5f8fb;
+
+  --ink: #0b1424;
+  --ink-2: #384659;
+  --ink-3: #53637a;
+  --rule: #cfd8e3;
+  --rule-2: #e0e6ee;
+
+  --accent: #0b63f6;
+  --accent-2: #0891b2;
+  --accent-hover: #0950c8;
+  --accent-ink: #ffffff;
+  --accent-soft: #e1ebff;
+  --focus: rgba(11, 99, 246, 0.32);
+  --gradient: linear-gradient(100deg, var(--accent) 0%, var(--accent-2) 100%);
+
+  --ok: #0f9d74;
+  --ok-text: #087255;
+  --ok-soft: #d9f2ea;
+  --warn: #b86e00;
+  --warn-text: #865500;
+  --warn-soft: #fbedd2;
+  --crit: #e0294a;
+  --crit-text: #b0183a;
+  --crit-soft: #fde0e6;
+  --idle: #97a3b3;
+
+  /* neon: di giorno quasi spento */
+  --neon-accent: 0 0 0 transparent;
+  --neon-ok: 0 0 0 transparent;
+  --neon-warn: 0 0 0 transparent;
+  --neon-text: none;
+  --scanline-a: 0;
+  --grid-a: 0.05;
+  --glow-a: 0.08;
+
+  /* monogrammi */
+  --mono-sat: 80%;
+  --mono-fg-l: 34%;
+  --mono-bg-a: 0.13;
+  --mono-bd-a: 0.3;
+
+  --shadow-sm: 0 1px 0 rgba(11, 20, 36, 0.04);
+  --shadow: 0 1px 0 rgba(11, 20, 36, 0.04), 0 12px 32px -16px rgba(20, 40, 80, 0.22);
+  --shadow-lg: 0 28px 64px -22px rgba(20, 40, 80, 0.38), 0 2px 6px rgba(11, 20, 36, 0.06);
+
+  --radius-sm: 4px;
+  --radius: 8px;
+  --radius-lg: 10px;
+
+  --sidebar-w: 284px;
+  --titlebar-h: 52px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  /* notte: terminale */
+  --paper: #05080e;
+  --paper-2: #03060a;
+  --surface: #0a1019;
+  --surface-2: #0f1724;
+  --surface-hover: #0d1520;
+
+  --ink: #dce7f5;
+  --ink-2: #9fb0c6;
+  --ink-3: #7889a0;
+  --rule: #182335;
+  --rule-2: #121b2a;
+
+  --accent: #22e1ff;
+  --accent-2: #4f7dff;
+  --accent-hover: #6cecff;
+  --accent-ink: #021018;
+  --accent-soft: #0b2230;
+  --focus: rgba(34, 225, 255, 0.4);
+
+  --ok: #00f5a0;
+  --ok-text: #3dffb6;
+  --ok-soft: #062419;
+  --warn: #ffb21e;
+  --warn-text: #ffc552;
+  --warn-soft: #251a05;
+  --crit: #ff3d66;
+  --crit-text: #ff7591;
+  --crit-soft: #2a0812;
+  --idle: #3f4c5f;
+
+  --neon-accent: 0 0 6px rgba(34, 225, 255, 0.55), 0 0 22px rgba(34, 225, 255, 0.25);
+  --neon-ok: 0 0 6px rgba(0, 245, 160, 0.7), 0 0 16px rgba(0, 245, 160, 0.3);
+  --neon-warn: 0 0 6px rgba(255, 178, 30, 0.75), 0 0 16px rgba(255, 178, 30, 0.3);
+  --neon-text: 0 0 10px color-mix(in srgb, currentColor 55%, transparent), 0 0 28px color-mix(in srgb, currentColor 22%, transparent);
+  --scanline-a: 0.035;
+  --grid-a: 0.07;
+  --glow-a: 0.16;
+
+  --mono-sat: 95%;
+  --mono-fg-l: 70%;
+  --mono-bg-a: 0.12;
+  --mono-bd-a: 0.45;
+
+  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.4);
+  --shadow: 0 1px 0 rgba(0, 0, 0, 0.4), 0 16px 40px -18px rgba(0, 0, 0, 0.8);
+  --shadow-lg: 0 32px 80px -22px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(34, 225, 255, 0.08);
+
+  color-scheme: dark;
+}
