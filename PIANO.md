@@ -301,8 +301,8 @@ ruolo dell'admin del cliente.
   stessa voce del Portachiavi), aggiornamento del tenant (11 s), **«Aggiorna tutti» con i due clienti insieme**
   (caselle + tenant, quattro PowerShell in parallelo: 13 s), Console in sola lettura. PowerShell impacchettato e
   rifirmato: 7.7.1 con ExchangeOnlineManagement 3.11.1.
-- Non provato nell'app impacchettata: il report PDF (passa dal dialogo di salvataggio, che l'agente non guida:
-  controllare che i font siano quelli dell'app) e i portali.
+- Report PDF dall'app installata (caselle di Pancrazi, 2 pagine): incorporati Bricolage Grotesque, Hanken Grotesk e
+  IBM Plex Mono 400/500/600, quindi i font arrivano da `Contents/Resources/fonts`. Non ancora provati i portali.
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
