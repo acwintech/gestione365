@@ -5,8 +5,7 @@ import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { sampleHistory, samplePreviousSnapshot, samplePreviousTenantSnapshot, sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
-import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
-import { applyZoom, isPortal, stored } from './portal';
+import { applyZoom, isPortal, PORTAL_DEFAULT_TEXT_SIZE, PORTAL_TEXT_SIZES, stored } from './portal';
 
 declare global {
   interface Window {
@@ -280,8 +279,8 @@ export const isMock = !window.api;
  */
 function portalApi(base: Api): Api {
   const theme = (stored.get('theme') as Theme | null) ?? 'system';
-  const size = Number(stored.get('textSize')) || DEFAULT_TEXT_SIZE;
-  const zoom = (TEXT_SIZES as readonly number[]).includes(size) ? size : DEFAULT_TEXT_SIZE;
+  const size = Number(stored.get('textSize')) || PORTAL_DEFAULT_TEXT_SIZE;
+  const zoom = (PORTAL_TEXT_SIZES as readonly number[]).includes(size) ? size : PORTAL_DEFAULT_TEXT_SIZE;
   applyZoom(zoom);
   void base.app.setTheme(theme);
   void base.app.setTextSize(zoom);

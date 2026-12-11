@@ -88,6 +88,12 @@ export function usePortalUser(): PortalUser | null {
  * Nell'app Mac la dimensione del testo è lo zoom di Electron; nel browser è lo zoom CSS della pagina.
  * L'altezza dell'app si divide per lo stesso fattore (--zoom in app.css), così resta alta quanto la finestra.
  */
+/** Nel browser due gradini in più dell'app Mac: sui monitor esterni senza Retina il testo rende più piccolo. */
+export const PORTAL_TEXT_SIZES = [1, 1.1, 1.2, 1.35, 1.5] as const;
+/** Predefinito del portale: più grande dell'app Mac (1.1), che sui monitor normali risultava piccolo.
+ *  Lo stesso valore è in server/public/theme.js per le pagine di accesso. */
+export const PORTAL_DEFAULT_TEXT_SIZE = 1.2;
+
 export function applyZoom(factor: number): void {
   // lo zoom sta sul body (vedi .web-portal body in app.css), non sulla radice: Firefox sulla radice lo applica
   // in modo diverso e l'app usciva dalla finestra. Le finestre (createPortal nel body) lo ereditano.

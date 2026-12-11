@@ -442,6 +442,10 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    API `/api/utenti` con token anti-CSRF nell'intestazione), non più una pagina a parte. Le pagine di accesso, uscita
    e accesso negato usano il foglio dell'app (`styles/login.css` importa tokens e app.css: stessa card, logo,
    pulsanti, temi), servito anche a chi non è entrato insieme ai caratteri; script e resto dell'interfaccia no.
+   **Dimensione del testo nel browser**: zoom CSS sul `body` (non sulla radice: in Firefox l'app usciva dalla
+   finestra), predefinito 1,2 e due gradini in più dell'app Mac (1,35 e 1,5), perché sui monitor esterni senza
+   Retina il testo rende piccolo. Le pagine di accesso prendono la stessa dimensione (`server/public/theme.js`).
+   Nel portale niente righe da monitor del tema scuro.
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.

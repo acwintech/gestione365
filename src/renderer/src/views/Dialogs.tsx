@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CircleCheck, CircleAlert, Monitor, Moon, Sun } from 'lucide-react';
 import { TEXT_SIZES, type AppInfo, type Client, type Theme, type Thresholds } from '@shared/types';
-import { isPortal } from '@/lib/portal';
+import { isPortal, PORTAL_TEXT_SIZES } from '@/lib/portal';
 import { DEFAULT_THRESHOLDS } from '@core/mailboxes';
 import { Modal } from '@/components/ui';
 
@@ -181,7 +181,8 @@ const THEMES: [Theme, string, typeof Sun][] = [
   ['dark', 'Scuro', Moon],
 ];
 
-const TEXT_SIZE_LABEL: Record<number, string> = { 1: 'Normale', 1.1: 'Grande', 1.2: 'Più grande' };
+const TEXT_SIZE_LABEL: Record<number, string> = { 1: 'Normale', 1.1: 'Grande', 1.2: 'Più grande', 1.35: 'Molto grande', 1.5: 'Massimo' };
+const textSizes: readonly number[] = isPortal ? PORTAL_TEXT_SIZES : TEXT_SIZES;
 
 export function SettingsDialog({ info, theme, onTheme, textSize, onTextSize, onClientId, onClose }: { info: AppInfo; theme: Theme; onTheme: (t: Theme) => void; textSize: number; onTextSize: (f: number) => void; onClientId: (v: string) => Promise<string | null>; onClose: () => void }) {
   return (
@@ -210,7 +211,7 @@ export function SettingsDialog({ info, theme, onTheme, textSize, onTextSize, onC
       <div className="field" style={{ marginTop: 22 }}>
         <span className="field__label">Dimensione testo</span>
         <div className="segmented" role="group" aria-label="Dimensione testo">
-          {TEXT_SIZES.map((f) => (
+          {textSizes.map((f) => (
             <button key={f} aria-pressed={textSize === f} onClick={() => onTextSize(f)}>
               {TEXT_SIZE_LABEL[f]}
             </button>
