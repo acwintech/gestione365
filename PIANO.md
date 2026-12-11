@@ -375,12 +375,62 @@ GDAP), assegnazione licenze.
   fallire a metà.
 - Con GDAP l'account interno «supporto.it» e l'invito ospite diventano superflui per i clienti collegati.
 
+### Evoluzione: portale web (gestione365.wintechsrl.it)
+Richiesta aziendale (11/12/2026): portare l'app su un portale web protetto da login con 2FA.
+
+**Decisioni (11/12/2026)**
+- **Solo con GDAP**: il portale si fa quando saremo partner CSP con le relazioni GDAP attive. Accesso ai clienti
+  solo tramite partner, **niente login per singolo cliente** sul portale (quindi niente credenziali dei clienti
+  salvate sul server). Prerequisito: sezione «Prossimi sviluppi: accesso partner (GDAP)».
+- **Login con gli account Microsoft di WinTech** (Entra ID, OIDC): la 2FA la fa Entra (Authenticator, accesso
+  condizionale), nessuna password sul nostro server.
+- **Gli accessi li decide Andrea**, uno per uno: app aziendale in Entra con *Assegnazione utenti obbligatoria*
+  (entra solo chi è assegnato), più un elenco degli utenti ammessi nel portale come secondo controllo, gestito da
+  una pagina riservata ad Andrea.
+- **Filtro IP**: non subito, si aggiunge alla fine (Traefik, ufficio/VPN).
+- **L'app Mac resta** in parallelo finché il portale non è completo; stessa base di codice.
+
+**Dove gira**: la VM di GEONOTAI (VPS con Docker + Traefik + Let's Encrypt, app in `/srv/stack/<nome>`,
+aggiornamento con `deploy.sh`; vedi README di GEONOTAI). Serve: container `gestione365` con le etichette Traefik,
+record DNS `gestione365.wintechsrl.it` → la VM, env in `/srv/stack/env/gestione365.env`.
+**Da verificare prima**: RAM e disco liberi sulla VM (`free -h`, `df -h`, `docker stats --no-stream`, sola
+lettura). pwsh con il modulo Exchange occupa qualche centinaio di MB per sessione, Chromium per i PDF altrettanto.
+
+**Cosa si riusa e cosa no**
+- Si riusano `src/core` (logica, report, prezzi; quasi tutti i test) e l'interfaccia React: parla con
+  l'interfaccia `Api`, nel browser basta un'implementazione che chiama il server via HTTP.
+- Si riscrive il processo main di Electron (~42 handler IPC in `ipc.ts`) come API HTTP di un server Node:
+
+  | App Mac | Portale |
+  |---|---|
+  | login in finestra Electron, token per cliente | login Microsoft con redirect (client confidenziale: URI di ritorno web + segreto o certificato); token del solo operatore, poi token per ogni cliente via GDAP |
+  | cache MSAL nel Portachiavi (`safeStorage`) | cache cifrata nel database, chiave nell'env |
+  | pwsh portatile macOS | pwsh Linux + ExchangeOnlineManagement nel container |
+  | PDF con `printToPDF` | Chromium headless nel container |
+  | portali in finestre con sessione separata per cliente | link GDAP al portale del cliente con l'account dell'operatore |
+  | SQLite locale | SQLite sul server (`node:sqlite`), con backup |
+
+- Multi-utente: nel registro dei comandi e delle modifiche va **chi** l'ha fatta; un aggiornamento per cliente
+  alla volta (blocco), anche se due operatori lo lanciano insieme.
+- Storico: si porta sul server copiando il database dell'app Mac (clienti abbinati per tenant ID).
+
+**Sicurezza** (un server su internet che amministra ~100 tenant è un bersaglio): login solo Entra con 2FA e
+assegnazione obbligatoria; nessuna credenziale dei clienti (solo GDAP); token cifrati; registro per utente;
+backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secure.
+
+**Tappe**
+1. Server Node + login Microsoft con assegnazione obbligatoria e elenco utenti ammessi; container sulla VM.
+2. Clienti da Partner Center (GDAP) e letture Graph.
+3. Exchange e Console con pwsh nel container.
+4. PDF e scritture (amministratori, licenze), registro per utente.
+5. Filtro IP, backup automatici, rifinitura.
+
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
 - altri controlli: regole di posta in arrivo con inoltro esterno, dispositivi Intune, utenti a rischio,
   condivisioni esterne di OneDrive/SharePoint
-- versione condivisa per un team (backend + accesso con il nostro Entra)
+- versione condivisa per un team: diventata «Evoluzione: portale web» qui sopra
 - altre modifiche via Graph dall'app (utenti: blocco, reset password, alias); licenze e amministratori già fatti
   dopo la 1.1
 

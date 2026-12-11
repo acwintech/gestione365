@@ -1,0 +1,84 @@
+# CLAUDE.md
+
+App desktop per macOS (Electron + TypeScript + React) con cui Andrea gestisce i tenant Microsoft 365 dei
+clienti WinTech: caselle, licenze e costi, controlli del tenant, storico, report PDF, Console Exchange,
+amministratori. Tutto in **italiano**: interfaccia, documenti, messaggi di commit.
+
+- **[PIANO.md](PIANO.md) è la fonte di verità** su decisioni, stato delle fasi, release, prossimi sviluppi
+  (GDAP, portale web) e rischi. Leggi la sezione che riguarda il lavoro prima di cominciare, e aggiornala
+  quando una decisione cambia o una tappa si chiude.
+- [docs/registrazione-app-entra.md](docs/registrazione-app-entra.md): l'app registrata in Entra e i suoi
+  permessi.
+- **VM, deploy e portale web**: in `CLAUDE.local.md` (non versionato, sotto).
+
+---
+
+## Comandi
+
+```bash
+npm run dev          # app in sviluppo
+npm run typecheck    # tsc su tutto il progetto
+npm test             # vitest (src/core e src/main, *.test.ts)
+npm run build        # electron-vite build → out/
+npm run dist         # build + electron-builder → dist/Gestione 365-<versione>-arm64.dmg (pesante: solo per le release)
+npm run fetch-pwsh   # scarica PowerShell portatile e il modulo Exchange in resources/ (non versionati)
+npm run fetch-sku-names  # rigenera src/core/sku-names.ts dal CSV Microsoft
+npm run sample-pdf   # PDF di esempio con i dati finti
+```
+
+**Anteprima nel browser** con i dati finti (mock di `src/renderer/src/lib/api.ts`), per l'interfaccia:
+```bash
+npx electron-vite build && python3 -m http.server 5199 --bind 127.0.0.1 -d out/renderer
+# → http://127.0.0.1:5199  — il server lo chiude chi l'ha avviato, a fine lavoro
+```
+L'app vera, con clienti e token reali, si pilota via CDP: procedura in PIANO.md, «Pilotare l'app da fuori».
+
+---
+
+## Architettura
+
+| Cartella | Cosa | Regola |
+|---|---|---|
+| `src/core/` | valutazione di caselle, licenze, tenant, admin, prezzi, report HTML, dati di esempio (`sample.ts`) | **TypeScript puro, niente Electron né Node specifico**: è la parte che il portale web riuserà tale e quale. Testata |
+| `src/main/` | Electron: `auth.ts` (MSAL, partizione per cliente, cache nel Portachiavi), `graph*.ts` (Graph; scritture in `graph-admin.ts`), `exchange.ts` + `pwsh/` (PowerShell), `console.ts`, `db.ts` (`node:sqlite`), `dns.ts`, `pdf.ts`, `portals.ts`, `ipc.ts` | |
+| `src/shared/types.ts` | l'interfaccia `Api` tra renderer e main | |
+| `src/preload/` | espone `Api` al renderer | |
+| `src/renderer/` | React 19: `views/`, `lib/store.ts`, `lib/api.ts`, `styles/app.css` | |
+
+🛑 **Una funzione nuova del main tocca quattro posti**: handler in `ipc.ts`, firma in `shared/types.ts`,
+`preload/index.ts` e il **mock** in `renderer/src/lib/api.ts`. Senza il mock l'anteprima nel browser si rompe.
+
+---
+
+## Regole
+
+- 🛑 **I tenant sono di clienti veri.** Di default si legge e basta. Una modifica su un tenant reale si fa
+  **solo se Andrea lo chiede**, sul cliente che indica, con la procedura di PIANO.md («Modifiche su un tenant reale»).
+- **Ogni scrittura** (Graph o Exchange) passa da: controllo dei permessi nel token (`missingScopes` in
+  `src/core/admins.ts`, con un token nuovo se mancano) → conferma nell'interfaccia → registro
+  (`store.logCommand` / `finishCommand`). Password e segreti **mai** nel registro né nei log.
+- **Un permesso Graph nuovo**: va in `docs/registrazione-app-entra.md` e in `WRITE_SCOPES`, e ad Andrea va
+  detto di aggiungerlo all'app in Entra e di fare «Ripeti consenso admin» sui clienti.
+- **Prezzi** (`src/core/list-prices.ts`): solo listino Microsoft Italia letto su fonte ufficiale o fornito da
+  Andrea, mai stime o prezzi da rivenditori. Meglio un campo vuoto che un prezzo sbagliato. I test «senza
+  prezzi» usano `sampleUnlistedTenantSnapshot`, così non dipendono dal listino.
+- **Privacy**: nomi dei clienti, domini, UPN ed email non vanno a servizi esterni (ricerche web, API di terzi).
+- **Nulla da installare nel sistema**: PowerShell sta in `resources/` (via `fetch-pwsh`), non sul Mac.
+- **Interfaccia**: colori freddi, moderna, stile terminale di trading con accenti neon; niente palette calde
+  né serif. Tema chiaro e scuro. Le misure si prendono con `agent-browser eval`, lo sguardo lo dà `verifica-visiva`.
+- **Release**: versione in `package.json`, sezione «Release x.y ✅» in PIANO.md, `npm run dist`, commit
+  «Release x.y: …». Commit solo su richiesta; il repo non ha remote.
+
+---
+
+## Agenti
+
+I tre agenti trasversali (`build-check`, `cerca-nei-docs`, `verifica-visiva`) sono **globali**
+(`~/.claude/agents/` → `_shared/agents/`): invocabili qui senza symlink locali. Non ereditano il contesto,
+quindi il comando va scritto nel prompt.
+
+- **`build-check`** → dalla cartella del progetto: `npm run typecheck && npm test && npm run build`.
+  `npm run dist` solo se richiesto: dura minuti e produce un .dmg da ~200 MB.
+- **`cerca-nei-docs`** → PIANO.md (lungo, è il diario del progetto) e `docs/`.
+- **`verifica-visiva`** → l'anteprima su `http://127.0.0.1:5199` (comando sopra): dati finti, nessun login.
+  Il tema si cambia dalle Impostazioni dell'app. Non usarlo sull'app vera con i tenant reali.
