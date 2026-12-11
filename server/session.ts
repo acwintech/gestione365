@@ -8,6 +8,8 @@ export interface LoginFlow {
   state: string;
   nonce: string;
   verifier: string;
+  /** Consenso amministratore (/consenso): al ritorno non c'è un codice da riscattare. */
+  consent?: boolean;
 }
 
 export interface SessionUser {

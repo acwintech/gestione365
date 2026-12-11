@@ -1,0 +1,9 @@
+# Backup giornaliero dei database del portale (server/backup.ts → /srv/stack/gestione365/data/backup/AAAA-MM-GG/,
+# ultimi 14 giorni). Installazione sulla VM: vedi CLAUDE.local.md. Log: journalctl -u gestione365-backup
+[Unit]
+Description=Backup dei database del portale Gestione 365
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec gestione365 node backup.ts

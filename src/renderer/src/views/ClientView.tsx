@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import type { ChangeSet, Client, Portal } from '@shared/types';
 import { api } from '@/lib/api';
+import { isPortal } from '@/lib/portal';
 import type { AppState, Busy } from '@/lib/store';
 import { bytes, dateTime, day, growth, onDay, relative } from '@/lib/format';
 import { loadReport, useMailboxes } from '@/lib/mailboxes';
@@ -88,12 +89,16 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
                 <button onClick={() => (close(), onThresholds())}>
                   <SlidersHorizontal size={14} /> Soglie…
                 </button>
-                <button onClick={() => (close(), onRename())}>
-                  <Pencil size={14} /> Rinomina
-                </button>
-                <button className="danger" onClick={() => (close(), onRemove())}>
-                  <Trash2 size={14} /> Rimuovi cliente
-                </button>
+                {!isPortal && (
+                  <>
+                    <button onClick={() => (close(), onRename())}>
+                      <Pencil size={14} /> Rinomina
+                    </button>
+                    <button className="danger" onClick={() => (close(), onRemove())}>
+                      <Trash2 size={14} /> Rimuovi cliente
+                    </button>
+                  </>
+                )}
               </>
             )}
           </Menu>

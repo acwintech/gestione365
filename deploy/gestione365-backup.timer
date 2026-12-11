@@ -1,0 +1,11 @@
+# Ogni notte alle 03:15 (Wincare ha i suoi timer ad altri orari). Persistent: se la VM era spenta, parte al riavvio.
+[Unit]
+Description=Backup giornaliero del portale Gestione 365
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

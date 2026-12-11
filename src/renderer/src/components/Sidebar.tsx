@@ -104,9 +104,12 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
       </nav>
 
       <div className="sidebar__foot">
-        <button className="btn-new" onClick={onNew} title="Nuovo cliente (⌘N)">
-          <Plus size={15} /> Nuovo cliente
-        </button>
+        {/* nel portale i clienti arriveranno da Partner Center (GDAP), non si aggiungono a mano */}
+        {!isPortal && (
+          <button className="btn-new" onClick={onNew} title="Nuovo cliente (⌘N)">
+            <Plus size={15} /> Nuovo cliente
+          </button>
+        )}
         {isPortal && <PortalUser />}
       </div>
     </aside>

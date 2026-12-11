@@ -436,7 +436,7 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    `vite.portal.config.ts`, `VITE_PORTAL=1`), con i dati di esempio finché non c'è GDAP (badge «Anteprima · dati di
    esempio»). Differenze solo dove il browser lo impone: niente spazio per i semafori della finestra, riquadro
    utente con «Utenti ammessi» ed «Esci» in fondo alla barra laterale, Impostazioni senza client ID e componenti
-   del Mac, dimensione del testo = zoom CSS (con l'altezza dell'app divisa per lo stesso fattore), tema e
+   del Mac, dimensione del testo = zoom CSS, tema e
    dimensione salvati nel browser. Gli script e i caratteri si servono solo a chi è entrato.
    **Accessi nell'interfaccia (11/12/2026)**: «Utenti ammessi» è una finestra dell'app (`views/PortalUsers.tsx`,
    API `/api/utenti` con token anti-CSRF nell'intestazione), non più una pagina a parte. Le pagine di accesso, uscita
@@ -447,9 +447,30 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    Retina il testo rende piccolo. Le pagine di accesso prendono la stessa dimensione (`server/public/theme.js`).
    Nel portale niente righe da monitor del tema scuro.
 2. Clienti da Partner Center (GDAP) e letture Graph.
+   **Letture avviate prima di GDAP (11/12/2026), sul tenant WinTech**: il server serve l'interfaccia `Api` dell'app
+   (`server/handlers.ts` via `/api/rpc`, avanzamento con SSE su `/api/eventi`) riusando `src/core` e
+   `db`/`graph`/`graph-tenant`/`dns`/`exchange` di `src/main`; il server ora si compila (`vite.server.config.ts`).
+   Token: al login solo `User.Read`; Graph ed Exchange in silenzio dal refresh token con `.default` (i permessi già
+   concessi nel tenant), cache MSAL per utente cifrata AES-256-GCM in `portale.db` (chiave derivata da
+   `SESSION_SECRET`), cancellata all'uscita e quando l'utente viene tolto. Consenso amministratore da `/consenso`
+   (solo amministratori del portale, endpoint `adminconsent`, ritorno su `/auth/callback`: niente da aggiungere in
+   Entra). Clienti: solo WinTech, creato all'avvio; nuovo/rinomina/rimuovi nascosti. Con GDAP: elenco da Partner
+   Center e `tenantId` del cliente nella richiesta del token, il resto è già pronto.
+   Non ancora nel portale (messaggio chiaro): scritture sui tenant, PDF, Console Exchange.
+   Attenzione: le letture usano i **ruoli dell'operatore nel tenant** (delegato): chi non è amministratore vede
+   sezioni vuote o errori di permesso. Con GDAP i ruoli verranno dai gruppi di sicurezza della relazione.
 3. Exchange e Console con pwsh nel container.
+   **Exchange provato sulla VM (11/12/2026)**: PowerShell 7.7.1 per Alpine (musl) + ExchangeOnlineManagement 3.11.1
+   in un container usa e getta con 512 MB: il modulo si carica in 0,4 s, `Connect-ExchangeOnline` con token finto
+   arriva a Exchange («UnAuthorized»), ~145 MB a processo. Ora nel Dockerfile (+244 MB all'immagine), limite del
+   container a 1 GB, al massimo due PowerShell insieme. Caselle e parte Exchange del tenant usano `mailboxes.ps1` e
+   `tenant.ps1` come l'app Mac. Manca la prova con un token vero (serve il consenso nel tenant WinTech). La Console
+   viene dopo.
 4. PDF e scritture (amministratori, licenze), registro per utente.
 5. Filtro IP, backup automatici, rifinitura.
+   **Backup (11/12/2026)**: `server/backup.ts` copia `portale.db` e `gestione365.db` con `VACUUM INTO` in
+   `/data/backup/AAAA-MM-GG/` e tiene 14 giorni; timer systemd `gestione365-backup` alle 03:15 (`deploy/`).
+   Restano sulla VM: una copia fuori dalla VM è ancora da fare.
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)

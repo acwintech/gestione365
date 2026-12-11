@@ -4,10 +4,13 @@
 !package-lock.json
 !tsconfig.json
 !vite.portal.config.ts
+!vite.server.config.ts
 !src/
-src/main
 src/preload
+**/*.test.ts
 !server/
 server/node_modules
+server/dist
 server/.env
 server/data
+!pwsh/

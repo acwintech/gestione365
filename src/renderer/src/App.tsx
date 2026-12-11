@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { useAppState, useThemeAttr } from '@/lib/store';
 import { api, isMock } from '@/lib/api';
+import { isPortal } from '@/lib/portal';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
 import { ClientView, type TabKey } from '@/views/ClientView';
@@ -26,7 +27,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key.toLowerCase() === 'n') {
+      if (e.metaKey && e.key.toLowerCase() === 'n' && !isPortal) {
         e.preventDefault();
         setDialog({ kind: 'new' });
       }

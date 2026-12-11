@@ -1,7 +1,8 @@
 // Portale web di Gestione 365: login con Microsoft (tenant WinTech), l'interfaccia dell'app (build di
-// vite.portal.config.ts) e le API che usa. Avvio: `node index.ts` (Node 26 esegue il TypeScript). Configurazione: config.ts.
+// vite.portal.config.ts) e le API che usa (handlers.ts, con i moduli dell'app). Configurazione: config.ts.
+// Si avvia dalla build (vite.server.config.ts → out/server/index.js): importa da src/ tramite handlers.ts.
 
-import { ConfidentialClientApplication, CryptoProvider } from '@azure/msal-node';
+import { CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,19 +11,25 @@ import { loadConfig } from './config.ts';
 import { Store } from './db.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
+import { LOGIN_SCOPES, Tokens } from './tokens.ts';
+import { dispatch, type HandlerTable } from './rpc.ts';
+import { createHandlers, type Ctx, type Emit } from './handlers.ts';
+import { Store as DataStore } from '../src/main/db';
 
 const cfg = loadConfig();
 const store = new Store(path.join(cfg.dataDir, 'portale.db'));
 const secure = cfg.baseUrl.startsWith('https://');
 const REDIRECT_URI = `${cfg.baseUrl}/auth/callback`;
-const SCOPES = ['User.Read'];
 const LOGIN_COOKIE = 'g365_login';
 const SESSION_COOKIE = 'g365_session';
 const LOGIN_TTL = 10 * 60_000;
 const SESSION_TTL = cfg.sessionHours * 3_600_000;
 
+// Cartella del server: questo file gira come dist/index.js, quindi è quella sopra (/app nel container).
+const ROOT = path.resolve(import.meta.dirname, '..');
+
 // --- l'interfaccia: senza la build il server non parte ---
-const WEB_DIR = process.env.WEB_DIR?.trim() || path.join(import.meta.dirname, 'web');
+const WEB_DIR = process.env.WEB_DIR?.trim() || path.join(ROOT, 'web');
 function loadWeb(): { index: string; loginCss: string } {
   try {
     const index = readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
@@ -42,15 +49,29 @@ const isPublicAsset = (file: string): boolean => `/assets/${file}` === web.login
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-const msal = new ConfidentialClientApplication({
-  auth: {
-    clientId: cfg.clientId,
-    clientSecret: cfg.clientSecret,
-    // solo account del tenant WinTech
-    authority: `https://login.microsoftonline.com/${cfg.tenantId}`,
+const tokens = new Tokens(cfg, store);
+const crypto = new CryptoProvider();
+
+// Avanzamento degli aggiornamenti: a tutti i browser collegati (Server-Sent Events su /api/eventi).
+const listeners = new Set<Response>();
+const emit: Emit = (event, data) => {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of listeners) res.write(msg);
+};
+
+// PowerShell nel container (deploy/Dockerfile); in sviluppo quello di `npm run fetch-pwsh` (vedi .env.example).
+const { handlers, consentGiven } = createHandlers({
+  data: new DataStore(cfg.dataDir),
+  tokens,
+  tenantId: cfg.tenantId,
+  clientId: cfg.clientId,
+  emit,
+  pwsh: {
+    pwsh: process.env.PWSH_PATH?.trim() || '/opt/pwsh/pwsh',
+    modules: process.env.PWSH_MODULES?.trim() || '/opt/modules',
+    scripts: process.env.PWSH_SCRIPTS?.trim() || path.join(ROOT, 'pwsh'),
   },
 });
-const crypto = new CryptoProvider();
 
 const app = express();
 app.disable('x-powered-by');
@@ -68,7 +89,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-app.use('/static', express.static(path.join(import.meta.dirname, 'public'), { maxAge: '1h', index: false }));
+app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: '1h', index: false }));
 
 app.get('/healthz', (_req, res) => {
   res.type('text/plain').send('ok');
@@ -196,6 +217,35 @@ api.delete('/utenti/:upn', (req, res) => {
   res.json(usersView());
 });
 
+// L'interfaccia `Api` dell'app (handlers.ts). Tutte POST, tutte col token anti-CSRF.
+api.post('/rpc/:group/:method', async (req, res) => {
+  const a = apiAuth(req, res);
+  if (!a) return;
+  if (!csrfOk(cfg.sessionSecret, a.user.oid, req.get('x-csrf-token'))) {
+    log('csrf_rejected', { upn: a.user.upn, path: req.originalUrl });
+    res.status(403).json({ error: 'Richiesta non valida: ricarica la pagina e riprova' });
+    return;
+  }
+  const ctx: Ctx = { user: a.user, role: a.role, log: (action, detail = '') => store.log(a.user.upn, action, detail) };
+  const args = (req.body as { args?: unknown } | undefined)?.args ?? [];
+  const r = await dispatch(handlers as unknown as HandlerTable, String(req.params.group), String(req.params.method), ctx, args);
+  if (!r.ok) log('rpc_error', { upn: a.user.upn, fn: `${req.params.group}.${req.params.method}`, error: r.error.slice(0, 200) });
+  res.json(r);
+});
+
+api.get('/eventi', (req, res) => {
+  if (!apiAuth(req, res)) return;
+  res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  res.write(': collegato\n\n');
+  listeners.add(res);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => {
+    clearInterval(ping);
+    listeners.delete(res);
+  });
+});
+
 api.use((_req, res) => {
   res.status(404).json({ error: 'Non trovato' });
 });
@@ -207,8 +257,8 @@ app.get('/login', async (_req, res, next) => {
   try {
     const { verifier, challenge } = await crypto.generatePkceCodes();
     const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: crypto.createNewGuid(), verifier };
-    const url = await msal.getAuthCodeUrl({
-      scopes: SCOPES,
+    const url = await tokens.client().getAuthCodeUrl({
+      scopes: LOGIN_SCOPES,
       redirectUri: REDIRECT_URI,
       codeChallenge: challenge,
       codeChallengeMethod: 'S256',
@@ -242,15 +292,35 @@ app.get('/auth/callback', async (req, res, next) => {
     res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
     return;
   }
-  if (!flow || !q.code || q.state !== flow.state) {
+  // ritorno dal consenso amministratore (/consenso): niente codice, solo l'esito
+  if (flow?.consent && q.admin_consent !== undefined) {
+    const a = authOf(req);
+    if (q.state !== flow.state || !a || a.role !== 'admin') {
+      log('consent_bad_state');
+      res.status(400).type('html').send(login({ kind: 'err', text: 'Il consenso è scaduto o non è valido. Riprova dalla scheda del cliente.' }));
+      return;
+    }
+    if (q.admin_consent !== 'True' || (q.tenant ?? '').toLowerCase() !== cfg.tenantId.toLowerCase()) {
+      log('consent_failed', { upn: a.user.upn, tenant: q.tenant });
+      res.status(400).type('html').send(login({ kind: 'err', text: 'Consenso non concesso.' }));
+      return;
+    }
+    consentGiven(cfg.tenantId);
+    store.log(a.user.upn, 'consenso amministratore', 'tenant WinTech');
+    log('consent_ok', { upn: a.user.upn });
+    res.redirect('/');
+    return;
+  }
+  if (!flow || flow.consent || !q.code || q.state !== flow.state) {
     log('login_bad_state');
     res.status(400).type('html').send(login({ kind: 'err', text: 'Il tentativo di accesso è scaduto o non è valido. Riprova.' }));
     return;
   }
   try {
+    const msal = tokens.client(); // cache vuota: dopo il login si salva sotto l'utente, se è ammesso
     const result = await msal.acquireTokenByCode({
       code: q.code,
-      scopes: SCOPES,
+      scopes: LOGIN_SCOPES,
       redirectUri: REDIRECT_URI,
       codeVerifier: flow.verifier,
       nonce: flow.nonce,
@@ -271,6 +341,7 @@ app.get('/auth/callback', async (req, res, next) => {
     log(role ? 'login_ok' : 'login_denied', { upn: user.upn, role });
     store.log(user.upn, role ? 'accesso' : 'accesso negato', role === 'admin' ? 'amministratore' : role ? 'operatore' : 'non in elenco');
     if (role === 'operator') store.touchLogin(user.upn);
+    if (role) tokens.saveLogin(msal, user);
     res.set('Set-Cookie', [
       clearLogin,
       cookie(SESSION_COOKIE, sign(cfg.sessionSecret, user, SESSION_TTL), { secure, maxAgeSec: SESSION_TTL / 1000 }),
@@ -281,9 +352,26 @@ app.get('/auth/callback', async (req, res, next) => {
   }
 });
 
+// Consenso amministratore nel tenant WinTech: concede i permessi dell'app (letture Graph, Exchange). Solo amministratori
+// del portale; Microsoft lo accetta solo da un Amministratore globale del tenant. Ritorno su /auth/callback.
+app.get('/consenso', (req, res) => {
+  const a = authOf(req);
+  if (!a) return void res.redirect('/');
+  if (a.role !== 'admin') return void res.status(403).type('text/plain').send('Solo gli amministratori del portale');
+  const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true };
+  res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
+  const url = new URL(`https://login.microsoftonline.com/${cfg.tenantId}/adminconsent`);
+  url.searchParams.set('client_id', cfg.clientId);
+  url.searchParams.set('redirect_uri', REDIRECT_URI);
+  url.searchParams.set('state', flow.state);
+  log('consent_start', { upn: a.user.upn });
+  res.redirect(url.toString());
+});
+
 app.get('/logout', (req, res) => {
   const s = sessionOf(req);
   if (s) log('logout', { upn: s.user.upn });
+  if (s) tokens.forget(s.user.oid); // all'uscita via anche i token Microsoft
   res.set('Set-Cookie', cookie(SESSION_COOKIE, '', { secure, maxAgeSec: 0 }));
   res.redirect('/?uscito=1');
 });

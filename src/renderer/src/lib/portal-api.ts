@@ -1,0 +1,157 @@
+// L'interfaccia `Api` nel portale web: quasi tutto va al server (server/handlers.ts, POST /api/rpc/<gruppo>/<metodo>).
+// Restano nel browser solo le cose del browser: tema e dimensione del testo (localStorage), login e consenso
+// (redirect), portali Microsoft (nuova scheda), CSV (download), avanzamento degli aggiornamenti (EventSource).
+
+import type { Api, Client, MailboxReport, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
+import { mailboxesCsv } from '@core/csv';
+import { isPortalUrl } from '@core/portals';
+import { applyZoom, PORTAL_DEFAULT_TEXT_SIZE, PORTAL_TEXT_SIZES, rpc, stored } from './portal';
+
+const ok = <T>(data: T): Result<T> => ({ ok: true, data });
+const fail = <T>(error: string): Result<T> => ({ ok: false, error });
+
+/** Va alla pagina indicata; la promessa non si risolve (la pagina se ne va), così l'interfaccia resta «in corso». */
+const leave = <T>(url: string): Promise<Result<T>> => {
+  window.location.href = url;
+  return new Promise(() => {});
+};
+
+function download(name: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Avanzamento dagli aggiornamenti: una sola connessione, aperta al primo ascoltatore. */
+function progressEvents() {
+  const sync = new Set<(p: SyncProgress) => void>();
+  const tenant = new Set<(p: TenantProgress) => void>();
+  let source: EventSource | null = null;
+  const ensure = () => {
+    if (source) return;
+    source = new EventSource('/api/eventi');
+    source.addEventListener('sync', (e) => sync.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as SyncProgress)));
+    source.addEventListener('tenant', (e) => tenant.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as TenantProgress)));
+  };
+  return {
+    onSync(cb: (p: SyncProgress) => void) {
+      ensure();
+      sync.add(cb);
+      return () => void sync.delete(cb);
+    },
+    onTenant(cb: (p: TenantProgress) => void) {
+      ensure();
+      tenant.add(cb);
+      return () => void tenant.delete(cb);
+    },
+  };
+}
+
+export function createPortalApi(): Api {
+  let theme = (stored.get('theme') as Theme | null) ?? 'system';
+  const size = Number(stored.get('textSize')) || PORTAL_DEFAULT_TEXT_SIZE;
+  let textSize = (PORTAL_TEXT_SIZES as readonly number[]).includes(size) ? size : PORTAL_DEFAULT_TEXT_SIZE;
+  applyZoom(textSize);
+
+  const portals = new Map<string, Portal[]>(); // per aprire un portale senza aspettare la rete (blocco dei popup)
+  const events = progressEvents();
+  const call = <T>(group: string, method: string) => (...args: unknown[]) => rpc<T>(group, method, args) as Promise<Result<T>>;
+
+  return {
+    app: {
+      info: call('app', 'info'),
+      setClientId: async () => fail('Nel portale il client ID è nella configurazione del server'),
+      getTheme: async () => ok(theme),
+      setTheme: async (t) => {
+        theme = t;
+        stored.set('theme', t);
+        return ok(t);
+      },
+      getTextSize: async () => ok(textSize),
+      setTextSize: async (f) => {
+        textSize = f;
+        stored.set('textSize', String(f));
+        applyZoom(f);
+        return ok(f);
+      },
+    },
+    clients: {
+      list: call('clients', 'list'),
+      add: call('clients', 'add'),
+      rename: call('clients', 'rename'),
+      remove: call('clients', 'remove'),
+      // consenso amministratore nel tenant e nuovo accesso: pagine Microsoft, poi si torna al portale
+      consent: () => leave('/consenso'),
+      login: () => leave('/login'),
+      verify: call('clients', 'verify'),
+      renewAll: call('clients', 'renewAll'),
+      setThresholds: call('clients', 'setThresholds'),
+      inviteAdmin: call('clients', 'inviteAdmin'),
+      createAdmin: call('clients', 'createAdmin'),
+    },
+    issues: {
+      accept: call('issues', 'accept'),
+      unaccept: call('issues', 'unaccept'),
+    },
+    portals: {
+      list: async (id) => {
+        const r = await rpc<Portal[]>('portals', 'list', [id]);
+        if (r.ok) portals.set(id, r.data);
+        return r;
+      },
+      // nel browser un portale si apre in una nuova scheda, con l'account Microsoft di chi è entrato
+      open: async (id, key) => {
+        const url = portals.get(id)?.find((p) => p.key === key)?.url;
+        if (!url) return fail('Portale non disponibile per questo cliente');
+        window.open(url, '_blank', 'noopener');
+        return ok(true as const);
+      },
+      openUrl: async (_id, url) => {
+        if (!isPortalUrl(url)) return fail('Indirizzo non valido');
+        window.open(url, '_blank', 'noopener');
+        return ok(true as const);
+      },
+    },
+    mailboxes: {
+      get: call('mailboxes', 'get'),
+      sync: call('mailboxes', 'sync'),
+      cancel: call('mailboxes', 'cancel'),
+      summaries: call('mailboxes', 'summaries'),
+      exportCsv: async (id) => {
+        const [r, cs] = await Promise.all([rpc<MailboxReport | null>('mailboxes', 'get', [id]), rpc<Client[]>('clients', 'list')]);
+        if (!r.ok) return r;
+        if (!r.data) return fail('Nessun dato da esportare: aggiorna prima le caselle');
+        const name = (cs.ok ? cs.data.find((c) => c.id === id)?.name : null) ?? 'cliente';
+        const file = `${name.replace(/[\\/:*?"<>|]/g, '-')} — caselle ${r.data.takenAt.slice(0, 10)}.csv`;
+        download(file, mailboxesCsv(r.data), 'text/csv;charset=utf-8');
+        return ok(file);
+      },
+      exportPdf: call('mailboxes', 'exportPdf'),
+    },
+    tenant: {
+      get: call('tenant', 'get'),
+      sync: call('tenant', 'sync'),
+      cancel: call('tenant', 'cancel'),
+      summaries: call('tenant', 'summaries'),
+      setPrice: call('tenant', 'setPrice'),
+      setLicenses: call('tenant', 'setLicenses'),
+      exportPdf: call('tenant', 'exportPdf'),
+    },
+    console: {
+      status: call('console', 'status'),
+      start: call('console', 'start'),
+      run: call('console', 'run'),
+      setMode: call('console', 'setMode'),
+      stop: call('console', 'stop'),
+      log: call('console', 'log'),
+    },
+    events: {
+      onSyncProgress: events.onSync,
+      onTenantProgress: events.onTenant,
+      onConsoleClosed: () => () => {}, // la console nel portale non c'è ancora
+    },
+  };
+}

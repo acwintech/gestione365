@@ -1,4 +1,5 @@
-// Database del portale (SQLite, node:sqlite): utenti ammessi e registro delle operazioni.
+// Database del portale (SQLite, node:sqlite): utenti ammessi, registro delle operazioni e cache dei token
+// Microsoft di ogni utente (cifrata da tokens.ts: qui c'è solo testo cifrato).
 // Sulla VM il file sta in /data/portale.db (volume /srv/stack/gestione365/data).
 
 import { DatabaseSync } from 'node:sqlite';
@@ -40,6 +41,12 @@ export class Store {
         azione TEXT NOT NULL,
         dettaglio TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS token_cache (
+        oid TEXT PRIMARY KEY,
+        upn TEXT NOT NULL,
+        dati TEXT NOT NULL,
+        aggiornato_il TEXT NOT NULL
+      );
     `);
   }
 
@@ -67,9 +74,26 @@ export class Store {
     return r.changes > 0;
   }
 
-  /** false se non c'era. */
+  /** false se non c'era. Con l'accesso se ne vanno anche i suoi token Microsoft. */
   removeOperator(upn: string): boolean {
+    this.db.prepare('DELETE FROM token_cache WHERE upn = ?').run(upn.toLowerCase());
     return this.db.prepare('DELETE FROM operatori WHERE upn = ?').run(upn.toLowerCase()).changes > 0;
+  }
+
+  /** Cache dei token di un utente, già cifrata. */
+  tokenCache(oid: string): string | null {
+    const r = this.db.prepare('SELECT dati FROM token_cache WHERE oid = ?').get(oid);
+    return r ? String(r.dati) : null;
+  }
+
+  saveTokenCache(oid: string, upn: string, data: string, now = new Date()): void {
+    this.db
+      .prepare('INSERT INTO token_cache (oid, upn, dati, aggiornato_il) VALUES (?, ?, ?, ?) ON CONFLICT(oid) DO UPDATE SET upn = excluded.upn, dati = excluded.dati, aggiornato_il = excluded.aggiornato_il')
+      .run(oid, upn.toLowerCase(), data, now.toISOString());
+  }
+
+  deleteTokenCache(oid: string): void {
+    this.db.prepare('DELETE FROM token_cache WHERE oid = ?').run(oid);
   }
 
   touchLogin(upn: string, now = new Date()): void {

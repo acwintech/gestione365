@@ -1,5 +1,6 @@
 // La stessa interfaccia dell'app Mac, compilata per il portale web (vite.portal.config.ts, VITE_PORTAL=1).
-// Qui solo ciò che nel browser cambia: utente entrato, uscita, dimensione del testo con lo zoom CSS.
+// Qui solo ciò che nel browser cambia: utente entrato, uscita, chiamate al server, dimensione del testo con lo zoom CSS.
+// L'interfaccia `Api` servita dal server è in portal-api.ts.
 
 import { useEffect, useState } from 'react';
 
@@ -70,6 +71,12 @@ async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, body?: un
   }
 }
 
+/** Una funzione dell'interfaccia `Api` sul server (server/handlers.ts): stessa forma Result<T> dell'IPC dell'app Mac. */
+export async function rpc<T>(group: string, method: string, args: unknown[] = []): Promise<{ ok: true; data: T } | { ok: false; error: string; code?: string }> {
+  const r = await call<{ ok: true; data: T } | { ok: false; error: string; code?: string }>('POST', `/api/rpc/${group}/${method}`, { args });
+  return r.ok ? r.data : r;
+}
+
 export const portalUsers = {
   list: () => call<UsersView>('GET', '/api/utenti'),
   add: (upn: string) => call<UsersView>('POST', '/api/utenti', { upn }),
@@ -84,10 +91,6 @@ export function usePortalUser(): PortalUser | null {
   return user;
 }
 
-/**
- * Nell'app Mac la dimensione del testo è lo zoom di Electron; nel browser è lo zoom CSS della pagina.
- * L'altezza dell'app si divide per lo stesso fattore (--zoom in app.css), così resta alta quanto la finestra.
- */
 /** Nel browser due gradini in più dell'app Mac: sui monitor esterni senza Retina il testo rende più piccolo. */
 export const PORTAL_TEXT_SIZES = [1, 1.1, 1.2, 1.35, 1.5] as const;
 /** Predefinito del portale: più grande dell'app Mac (1.1), che sui monitor normali risultava piccolo.

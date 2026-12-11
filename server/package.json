@@ -2,13 +2,14 @@
   "name": "gestione365-portale",
   "private": true,
   "type": "module",
-  "description": "Portale web di Gestione 365 (per ora: login Microsoft e pagina di prova)",
+  "description": "Portale web di Gestione 365: login Microsoft, l’interfaccia dell’app e le sue API (server/index.ts, compilato in dist/)",
   "engines": {
     "node": ">=26"
   },
   "scripts": {
-    "start": "node index.ts",
-    "dev": "node --watch --env-file=.env index.ts",
+    "build": "cd .. && npx vite build -c vite.server.config.ts",
+    "start": "node dist/index.js",
+    "dev": "npm run build && node --env-file=.env dist/index.js",
     "test": "node --test",
     "typecheck": "tsc -p tsconfig.json"
   },

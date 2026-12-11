@@ -16,7 +16,7 @@ services:
     networks:
       - web
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g # PowerShell Exchange: ~150 MB a processo, al massimo due insieme (server/handlers.ts)
     labels:
       - traefik.enable=true
       - traefik.docker.network=web
