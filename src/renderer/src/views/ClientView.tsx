@@ -10,6 +10,7 @@ import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
 import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
 import { Console } from './Console';
+import { AdminsPanel } from './Admins';
 import { CopyButton, Menu, Monogram, StatusBadge } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 
@@ -193,7 +194,9 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
         <Attention client={client} onTab={onTab} />
         <Changes mailboxes={report ? report.changes : report} tenant={tenantData ? tenantData.changes : tenantData} />
 
-        <section className="card panel grid-overview__wide">
+        <AdminsPanel client={client} />
+
+        <section className="card panel">
           <div className="panel__head">
             <div>
               <span className="panel__tag">sys / connessione</span>
@@ -201,7 +204,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
             </div>
             <StatusBadge status={client.status} />
           </div>
-          <dl className="defs defs--wide selectable">
+          <dl className="defs selectable">
             <dt>Organizzazione</dt>
             <dd>{client.tenantName ?? '—'}</dd>
             <dt>Dominio iniziale</dt>

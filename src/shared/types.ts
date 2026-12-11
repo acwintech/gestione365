@@ -6,6 +6,9 @@ export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionV
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
 export type { Check, CheckGroup, DomainRow, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 export type { Trend } from '@core/trend';
+export type { InviteAdminInput, InviteAdminResult } from '@core/admins';
+import type { InviteAdminInput, InviteAdminResult } from '@core/admins';
+export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
 export type { ClientLight, Light } from '@core/overview';
@@ -34,6 +37,9 @@ export interface Client {
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 export type Theme = 'system' | 'light' | 'dark';
+/** Dimensione dell'interfaccia: fattore di zoom della finestra principale. */
+export const TEXT_SIZES = [1, 1.1, 1.2] as const;
+export const DEFAULT_TEXT_SIZE = 1.1;
 
 export interface AppInfo {
   version: string;
@@ -126,6 +132,8 @@ export interface Api {
     setClientId(clientId: string): Promise<Result<AppInfo>>;
     getTheme(): Promise<Result<Theme>>;
     setTheme(theme: Theme): Promise<Result<Theme>>;
+    getTextSize(): Promise<Result<number>>;
+    setTextSize(factor: number): Promise<Result<number>>;
   };
   clients: {
     list(): Promise<Result<Client[]>>;
@@ -145,6 +153,8 @@ export interface Api {
     renewAll(): Promise<Result<Client[]>>;
     /** Soglie del cliente; null = torna a quelle predefinite. Lancia un errore leggibile se i valori non vanno. */
     setThresholds(id: string, values: Thresholds | null): Promise<Result<Client>>;
+    /** Invita un account esterno come ospite e gli assegna il ruolo di Amministratore globale. */
+    inviteAdmin(id: string, input: InviteAdminInput): Promise<Result<InviteAdminResult>>;
   };
   /** «Accettato con nota»: la segnalazione resta visibile ma non conta più negli stati e nel semaforo. */
   issues: {

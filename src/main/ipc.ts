@@ -3,6 +3,9 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppInfo, Client, ClientSummary, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
+import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
+import { missingInviteScopes, validEmail, type InviteAdminInput } from '@core/admins';
+import { inviteGlobalAdmin } from './graph-admin';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -24,6 +27,12 @@ import { openPortal, openPortalUrl, portalsFor } from './portals';
 import { ConsoleError, ConsoleSession } from './console';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Dimensione dell'interfaccia salvata (fattore di zoom); valori fuori elenco tornano al predefinito. */
+export function textSize(store: Store): number {
+  const v = Number(store.getSetting('textSize'));
+  return (TEXT_SIZES as readonly number[]).includes(v) ? v : DEFAULT_TEXT_SIZE;
+}
 
 export function registerIpc(store: Store, dataDir: string) {
   let auth: Auth | null = null;
@@ -114,6 +123,13 @@ export function registerIpc(store: Store, dataDir: string) {
     nativeTheme.themeSource = theme;
     return theme;
   });
+  handle('app:getTextSize', () => textSize(store));
+  handle('app:setTextSize', function (factor: number) {
+    if (!(TEXT_SIZES as readonly number[]).includes(factor)) throw new Error('Dimensione non prevista');
+    store.setSetting('textSize', String(factor));
+    this.setZoomFactor(factor);
+    return factor;
+  });
 
   // ---------- Clienti ----------
   handle('clients:list', () => store.listClients().map(toPublic));
@@ -146,6 +162,37 @@ export function registerIpc(store: Store, dataDir: string) {
     const c = store.getClient(id);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().login(c), false));
   });
+  // Invita un account esterno (es. il nostro) come ospite con il ruolo di Amministratore globale.
+  // Servono due permessi di scrittura in più: se il consenso del cliente non li comprende, lo si dice
+  // prima di toccare il tenant. Va nel registro della console come ogni modifica.
+  handle('clients:inviteAdmin', async (id: string, input: InviteAdminInput) => {
+    const c = store.getClient(id);
+    if (!c.tenantId || !c.upn) throw new Error('Cliente non ancora collegato');
+    const email = String(input?.email ?? '').trim();
+    if (!validEmail(email)) throw new Error('Indirizzo email non valido');
+    const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
+
+    let token = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES));
+    // dopo un nuovo consenso il token in cache ha ancora i permessi vecchi: se ne chiede uno fresco
+    if (missingInviteScopes(token).length) token = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES, true));
+    const missing = missingInviteScopes(token);
+    if (missing.length)
+      throw new Error(
+        `Il consenso di questo cliente non comprende ancora ${missing.join(' e ')}. Aggiungi i permessi alla registrazione dell’app (docs/registrazione-app-entra.md), poi su questo cliente ⋯ → Ripeti consenso admin.`,
+      );
+
+    const command = `Graph: invita ${email} come ospite e assegna il ruolo Amministratore globale${clean.sendMail ? ' (con email d’invito)' : ''}`;
+    const logId = store.logCommand(id, { at: new Date().toISOString(), mode: 'edit', command, ok: false, summary: 'interrotto', action: null, writes: ['POST /invitations', 'POST /roleManagement/directory/roleAssignments'] });
+    try {
+      const r = await inviteGlobalAdmin(token, c.tenantId, clean, c.upn);
+      store.finishCommand(logId, true, `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${r.upn ?? r.userId} · invito ${r.status}`);
+      return r;
+    } catch (e) {
+      store.finishCommand(logId, false, (e as Error).message.slice(0, 500));
+      throw e;
+    }
+  });
+
   handle('clients:verify', async (id: string) => {
     const c = store.getClient(id);
     return withAuthErrors(c, async () => {

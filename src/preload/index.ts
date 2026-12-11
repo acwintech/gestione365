@@ -9,6 +9,8 @@ const api: Api = {
     setClientId: call('app:setClientId') as Api['app']['setClientId'],
     getTheme: call('app:getTheme') as Api['app']['getTheme'],
     setTheme: call('app:setTheme') as Api['app']['setTheme'],
+    getTextSize: call('app:getTextSize') as Api['app']['getTextSize'],
+    setTextSize: call('app:setTextSize') as Api['app']['setTextSize'],
   },
   clients: {
     list: call('clients:list') as Api['clients']['list'],
@@ -19,6 +21,7 @@ const api: Api = {
     login: call('clients:login') as Api['clients']['login'],
     verify: call('clients:verify') as Api['clients']['verify'],
     renewAll: call('clients:renewAll') as Api['clients']['renewAll'],
+    inviteAdmin: call('clients:inviteAdmin') as Api['clients']['inviteAdmin'],
     setThresholds: call('clients:setThresholds') as Api['clients']['setThresholds'],
   },
   issues: {

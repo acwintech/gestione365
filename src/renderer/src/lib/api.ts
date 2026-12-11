@@ -19,6 +19,7 @@ function createMockApi(): Api {
   const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
   const ok = <T>(data: T): Result<T> => ({ ok: true, data });
   let theme: Theme = 'system';
+  let textSize = 1.1;
   let clientId: string | null = '11111111-2222-3333-4444-555555555555';
   const now = Date.now();
   const iso = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
@@ -123,6 +124,11 @@ function createMockApi(): Api {
         theme = t;
         return ok(t);
       },
+      getTextSize: async () => ok(textSize),
+      setTextSize: async (f) => {
+        textSize = f;
+        return ok(f);
+      },
     },
     clients: {
       list: async () => (await wait(120), ok(clients.map((c) => ({ ...c })))),
@@ -143,6 +149,11 @@ function createMockApi(): Api {
       login: (id) => connect(id, false),
       verify: async (id) => (await wait(600), ok({ ...find(id) })),
       renewAll: async () => (await wait(400), ok(clients.map((c) => ({ ...c })))),
+      inviteAdmin: async (_id, input) => {
+        await wait(900);
+        const upn = `${input.email.replace('@', '_')}#EXT#@esempio.onmicrosoft.com`;
+        return ok({ userId: crypto.randomUUID(), upn, status: 'PendingAcceptance', redeemUrl: 'https://login.microsoftonline.com/redeem?rd=esempio', alreadyAdmin: false });
+      },
       setThresholds: async (id, values) => {
         const c = find(id);
         try {

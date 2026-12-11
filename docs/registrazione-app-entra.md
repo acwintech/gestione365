@@ -20,7 +20,7 @@ il login lo fa sempre una persona.
 
 **Autorizzazioni API** → **Aggiungi un'autorizzazione**.
 
-**Microsoft Graph** → **Autorizzazioni delegate** — tutte in sola lettura:
+**Microsoft Graph** → **Autorizzazioni delegate** — in sola lettura, tranne le due in fondo:
 
 | Permesso | A cosa serve |
 |---|---|
@@ -36,6 +36,13 @@ il login lo fa sempre una persona.
 | `ServiceHealth.Read.All` | incidenti e avvisi aperti di Microsoft 365 |
 | `DeviceManagementManagedDevices.Read.All` | dispositivi Intune — **controllo futuro**, non ancora usato |
 | `IdentityRiskyUser.Read.All` | utenti a rischio (Entra ID P2) — **controllo futuro**, non ancora usato |
+| `User.Invite.All` | **scrittura** — Panoramica › Amministratori globali › *Aggiungi amministratore*: invita un nostro account come ospite (B2B) |
+| `RoleManagement.ReadWrite.Directory` | **scrittura** — stessa azione: assegna all'ospite il ruolo di Amministratore globale |
+
+> Le ultime due danno all'app la possibilità di nominare amministratori: l'app le usa **solo** da quel
+> pulsante, dopo una conferma, e lo scrive nel registro della console. Se non le aggiungi, l'azione dice
+> che mancano e non tocca il tenant; il resto funziona. L'account collegato al cliente deve comunque
+> essere Amministratore globale (o Amministratore dei ruoli con privilegi) perché Graph accetti l'assegnazione.
 
 > **L'elenco va completato adesso.** L'app chiede sempre tutti i permessi configurati qui (`.default`):
 > ogni permesso aggiunto in seguito costringe a **ripetere il consenso amministratore su ogni cliente**

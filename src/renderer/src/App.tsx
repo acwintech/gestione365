@@ -143,7 +143,7 @@ export function App() {
         />
       )}
       {dialog?.kind === 'settings' && (
-        <SettingsDialog info={state.info} theme={state.theme} onTheme={state.setTheme} onClientId={state.setClientId} onClose={() => setDialog(null)} />
+        <SettingsDialog info={state.info} theme={state.theme} onTheme={state.setTheme} textSize={state.textSize} onTextSize={state.setTextSize} onClientId={state.setClientId} onClose={() => setDialog(null)} />
       )}
     </div>
   );

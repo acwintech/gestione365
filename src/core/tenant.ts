@@ -1,6 +1,6 @@
 // Regole della sezione Tenant: un controllo per impostazione, con verdetto e cosa fare.
 // TypeScript puro: niente Electron, niente rete. Testato in tenant.test.ts.
-import type { RawDomain, TenantSnapshot } from './raw';
+import type { RawAdmin, RawDomain, TenantSnapshot } from './raw';
 import { SEVERITY_RANK, type Severity } from './mailboxes';
 import { evaluateDns, type CellStatus, type DomainDns } from './dns';
 import { evaluateLicenses, type LicenseOptions, type LicenseReport } from './license-report';
@@ -387,6 +387,8 @@ export interface TenantData {
   tenant: TenantReport;
   /** Cosa è cambiato rispetto a un aggiornamento precedente. null = non c'è con cosa confrontare. */
   changes: ChangeSet | null;
+  /** Amministratori globali dell'ultimo aggiornamento. null = non letti. */
+  admins: RawAdmin[] | null;
 }
 
 /** Riepilogo per il registro e la Panoramica. */
@@ -423,6 +425,7 @@ export function evaluateTenantData(snap: TenantSnapshot, opts: TenantOptions = {
     licenses: evaluateLicenses(snap, opts),
     tenant: evaluateTenant(snap, opts),
     changes: opts.previous ? { since: opts.previous.takenAt, items: tenantChanges(opts.previous, snap) } : null,
+    admins: snap.graph.admins,
   };
 }
 

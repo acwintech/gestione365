@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CircleCheck, CircleAlert, Monitor, Moon, Sun } from 'lucide-react';
-import type { AppInfo, Client, Theme, Thresholds } from '@shared/types';
+import { TEXT_SIZES, type AppInfo, type Client, type Theme, type Thresholds } from '@shared/types';
 import { DEFAULT_THRESHOLDS } from '@core/mailboxes';
 import { Modal } from '@/components/ui';
 
@@ -180,7 +180,9 @@ const THEMES: [Theme, string, typeof Sun][] = [
   ['dark', 'Scuro', Moon],
 ];
 
-export function SettingsDialog({ info, theme, onTheme, onClientId, onClose }: { info: AppInfo; theme: Theme; onTheme: (t: Theme) => void; onClientId: (v: string) => Promise<string | null>; onClose: () => void }) {
+const TEXT_SIZE_LABEL: Record<number, string> = { 1: 'Normale', 1.1: 'Grande', 1.2: 'Più grande' };
+
+export function SettingsDialog({ info, theme, onTheme, textSize, onTextSize, onClientId, onClose }: { info: AppInfo; theme: Theme; onTheme: (t: Theme) => void; textSize: number; onTextSize: (f: number) => void; onClientId: (v: string) => Promise<string | null>; onClose: () => void }) {
   return (
     <Modal
       onClose={onClose}
@@ -199,6 +201,17 @@ export function SettingsDialog({ info, theme, onTheme, onClientId, onClose }: { 
           {THEMES.map(([t, label, Icon]) => (
             <button key={t} aria-pressed={theme === t} onClick={() => onTheme(t)}>
               <Icon size={13} /> {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="field" style={{ marginTop: 22 }}>
+        <span className="field__label">Dimensione testo</span>
+        <div className="segmented" role="group" aria-label="Dimensione testo">
+          {TEXT_SIZES.map((f) => (
+            <button key={f} aria-pressed={textSize === f} onClick={() => onTextSize(f)}>
+              {TEXT_SIZE_LABEL[f]}
             </button>
           ))}
         </div>

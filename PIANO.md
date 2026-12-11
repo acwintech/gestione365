@@ -305,6 +305,21 @@ ruolo dell'admin del cliente.
   IBM Plex Mono 400/500/600, quindi i font arrivano da `Contents/Resources/fonts`. Portali aperti dall'app installata: già autenticati sul
   cliente (prova di Andrea).
 
+### Release 1.1 ✅ (11/12/2026)
+- Interfaccia: la pagina si allarga fino a 1760 px; **Impostazioni › Dimensione testo** (Normale / Grande /
+  Più grande = zoom 1 / 1,1 / 1,2 della finestra principale, predefinito Grande, salvato nelle impostazioni).
+- Caselle: colonna **Policy** (nome, «predef.» se implicita, regola di archivio); sotto 1400 px CSS la colonna
+  «Elaborato» lascia il posto (resta nel dettaglio).
+- Panoramica: riquadro **Amministratori globali** (dall'ultimo aggiornamento del tenant) con **Aggiungi
+  amministratore**: invito B2B di un nostro account + ruolo Amministratore globale via Graph
+  (`src/main/graph-admin.ts`). È la prima scrittura via Graph: servono `User.Invite.All` e
+  `RoleManagement.ReadWrite.Directory` nella registrazione e un nuovo consenso su ogni cliente; senza, l'azione
+  lo dice prima di toccare il tenant. Va nel registro della console. **Provata su Zogheri** (11/12/2026): ospite
+  creato con il ruolo. Per entrare da ospite: entra.microsoft.com o portal.azure.com con l'account Wintech →
+  *Cambia directory*; l'Admin Center di Microsoft 365 con gli ospiti non è affidabile.
+- La finestra si apre all'86% × 90% dello schermo (minimo 1320×860), centrata.
+- Release 1.1 (`npm run dist`, `dist/Gestione 365-1.1.0-arm64.dmg`).
+
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento

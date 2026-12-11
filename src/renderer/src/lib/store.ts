@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppInfo, Client, Result, Theme, Thresholds } from '@shared/types';
+import { DEFAULT_TEXT_SIZE, type AppInfo, type Client, type Result, type Theme, type Thresholds } from '@shared/types';
 import { api } from './api';
 import { reloadClient } from './tenant';
 import { useToast } from '@/components/toasts';
@@ -16,6 +16,7 @@ export function useAppState() {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
   const [theme, setThemeState] = useState<Theme>('system');
+  const [textSize, setTextSizeState] = useState<number>(DEFAULT_TEXT_SIZE);
 
   const unwrap = useCallback(
     <T,>(r: Result<T>, okText?: string): T | undefined => {
@@ -37,9 +38,10 @@ export function useAppState() {
 
   useEffect(() => {
     void (async () => {
-      const [i, t] = await Promise.all([api.app.info(), api.app.getTheme()]);
+      const [i, t, z] = await Promise.all([api.app.info(), api.app.getTheme(), api.app.getTextSize()]);
       if (i.ok) setInfo(i.data);
       if (t.ok) setThemeState(t.data);
+      if (z.ok) setTextSizeState(z.data);
       const before = await refresh();
       if (!before || renewed) return;
       renewed = true;
@@ -81,6 +83,11 @@ export function useAppState() {
     async setTheme(t: Theme) {
       setThemeState(t);
       await api.app.setTheme(t);
+    },
+    textSize,
+    async setTextSize(f: number) {
+      const r = await api.app.setTextSize(f);
+      if (r.ok) setTextSizeState(r.data);
     },
     async setClientId(v: string): Promise<string | null> {
       const r = await api.app.setClientId(v);

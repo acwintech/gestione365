@@ -1,10 +1,10 @@
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Theme } from '@shared/types';
 import { Store } from './db';
-import { registerIpc } from './ipc';
+import { registerIpc, textSize } from './ipc';
 import { htmlToPdf } from './pdf';
 import { evaluate } from '@core/mailboxes';
 import { mailboxReportHtml } from '@core/report-html';
@@ -42,10 +42,17 @@ async function confirmQuit(parent?: BrowserWindow): Promise<void> {
   }
 }
 
-function createWindow() {
+/** All'apertura la finestra prende l'86% dello schermo (mai meno di 1320×860, mai più dello schermo), centrata. */
+function initialSize(): { width: number; height: number } {
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  const fit = (share: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(max * share)));
+  return { width: fit(0.86, 1320, area.width), height: fit(0.9, 860, area.height) };
+}
+
+function createWindow(zoom: number) {
   const win = new BrowserWindow({
-    width: 1320,
-    height: 860,
+    ...initialSize(),
+    center: true,
     minWidth: 980,
     minHeight: 620,
     title: 'Gestione 365',
@@ -58,6 +65,7 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      zoomFactor: zoom,
     },
   });
   mainWindow = win;
@@ -124,9 +132,9 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = (store.getSetting('theme') as Theme | undefined) ?? 'system';
 
   registerIpc(store, dataDir);
-  createWindow();
+  createWindow(textSize(store));
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(textSize(store));
   });
 });
 

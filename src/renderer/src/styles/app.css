@@ -392,8 +392,10 @@ button {
   overflow-y: auto;
   min-height: 0;
 }
+/* la pagina segue la finestra: sui monitor grandi le tabelle e la console si allargano,
+   il tetto evita solo righe infinite su schermi ultra-larghi */
 .page {
-  max-width: 1200px;
+  max-width: 1760px;
   margin: 0 auto;
   padding: 30px 44px 64px;
   animation: fade 0.35s var(--ease) both;
@@ -1918,6 +1920,67 @@ button {
 }
 
 /* panoramica: «da guardare» */
+/* panoramica: amministratori globali */
+.admins {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.admins li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 2px;
+}
+.admins li + li {
+  border-top: 1px solid var(--rule-2);
+}
+.admins__who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.admins__name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.admins__tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.admins__tags .tag {
+  margin: 0;
+}
+.admins--off .admins__who {
+  opacity: 0.55;
+}
+a.linkish {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  text-decoration: none;
+}
+.check-label {
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.admins__empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.admins__advice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--warn-text);
+}
 .all-good {
   display: flex;
   align-items: center;
@@ -2535,7 +2598,13 @@ button {
 
 /* caselle: crescita al mese e stima di riempimento */
 .mbx--trend {
-  min-width: 860px;
+  min-width: 880px;
+}
+.policy-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .mbx--trend th,
 .mbx--trend td {
@@ -2550,6 +2619,7 @@ button {
 .growth__full {
   margin-top: 3px;
   font-family: var(--font-ui);
+  white-space: nowrap;
 }
 .trend + .trend {
   margin-top: 22px;

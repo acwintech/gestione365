@@ -72,7 +72,7 @@ export function SyncButton({ client, compact }: { client: Client; compact?: bool
   );
 }
 
-type SortKey = 'status' | 'name' | 'primary' | 'archive' | 'growth' | 'elc';
+type SortKey = 'status' | 'name' | 'primary' | 'archive' | 'policy' | 'growth' | 'elc';
 type Filter = 'all' | Exclude<Severity, 'ok'> | 'ok';
 
 export function Mailboxes({ client }: { client: Client }) {
@@ -140,6 +140,8 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'status', dir: -1 });
   const [open, setOpen] = useState<string | null>(null);
+  // finestra stretta: «Elaborato» lascia spazio alla policy (resta nel dettaglio della casella)
+  const wide = useMedia('(min-width: 1400px)');
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -159,6 +161,8 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           return r.primary.pct ?? -1;
         case 'archive':
           return r.archive ? (r.archive.pct ?? 0) : -1;
+        case 'policy':
+          return (policyName(r) ?? '').toLowerCase();
         case 'growth':
           return r.growth.primary?.perMonth ?? -Infinity;
         case 'elc':
@@ -190,6 +194,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
     name: 'Ordina per nome',
     primary: 'Ordina per occupazione',
     archive: 'Ordina per archivio',
+    policy: 'Policy di conservazione applicata alla casella',
     growth: 'Crescita al mese della casella principale, dallo storico degli aggiornamenti',
     elc: 'Ultima elaborazione dell’archiviazione',
   };
@@ -197,7 +202,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
     <th className={cls} title={TH_TITLE[key]}>
       <button
         className={`th-sort${sort.key === key ? ' th-sort--on' : ''}`}
-        onClick={() => setSort((x) => ({ key, dir: x.key === key ? ((-x.dir) as 1 | -1) : key === 'name' ? 1 : -1 }))}
+        onClick={() => setSort((x) => ({ key, dir: x.key === key ? ((-x.dir) as 1 | -1) : key === 'name' || key === 'policy' ? 1 : -1 }))}
       >
         {label}
         {sort.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
@@ -297,11 +302,12 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           <colgroup>
             <col style={{ width: 46 }} />
             <col />
-            <col style={{ width: '14%' }} />
-            <col style={{ width: '14%' }} />
+            <col style={{ width: '13%' }} />
+            <col style={{ width: '13%' }} />
+            <col style={{ width: '15%' }} />
             <col style={{ width: 124 }} />
-            <col style={{ width: 92 }} />
-            <col style={{ width: '24%' }} />
+            {wide && <col style={{ width: 92 }} />}
+            <col style={{ width: '20%' }} />
           </colgroup>
           <thead>
             <tr>
@@ -309,8 +315,9 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
               {th('name', 'Casella')}
               {th('primary', 'Principale')}
               {th('archive', 'Archivio')}
+              {th('policy', 'Policy')}
               {th('growth', 'Crescita')}
-              {th('elc', 'Elaborato')}
+              {wide && th('elc', 'Elaborato')}
               <th>Da guardare</th>
             </tr>
           </thead>
@@ -347,6 +354,9 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
                     )}
                   </td>
                   <td>
+                    <PolicyCell row={r} />
+                  </td>
+                  <td>
                     {g ? (
                       <>
                         <div className={`growth${g.perMonth > 0 ? '' : ' muted'}`}>{growth(g.perMonth)}</div>
@@ -358,9 +368,11 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
                       </span>
                     )}
                   </td>
-                  <td className="cell-small">
-                    <ElcText row={r} />
-                  </td>
+                  {wide && (
+                    <td className="cell-small">
+                      <ElcText row={r} />
+                    </td>
+                  )}
                   <td className="cell-small">
                     {pending.length ? (
                       <span className="issue-line" title={pending.map((x) => x.text).join('\n')}>
@@ -380,7 +392,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
             })}
             {!rows.length && (
               <tr>
-                <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={wide ? 8 : 7} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nessuna casella con questi filtri.
                 </td>
               </tr>
@@ -517,6 +529,37 @@ function Policies({ policies, autoExpand, threshold }: { policies: PolicyView[];
 }
 
 // ───────────── andamento ─────────────
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const f = () => setOn(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, [query]);
+  return on;
+}
+
+/** Nome della policy; se è assegnata ma non letta dal tenant resta il nome assegnato. */
+const policyName = (r: MailboxRow): string | null => r.policy.name ?? (r.policy.label !== 'nessuna' ? r.policy.label : null);
+
+/** Policy di conservazione: nome (con «predefinita» se non assegnata esplicitamente) e regola di archivio. */
+function PolicyCell({ row }: { row: MailboxRow }) {
+  const { policy, archiveRule } = row;
+  const name = policyName(row);
+  if (!name) return <span className="muted cell-small">nessuna</span>;
+  const title = [policy.implicit ? `${name} — predefinita del tenant, non assegnata esplicitamente` : name, archiveRule].filter(Boolean).join('\n');
+  return (
+    <div title={title}>
+      <div className="who__line">
+        <span className="policy-name ellipsis">{name}</span>
+        {policy.implicit && <span className="tag">predef.</span>}
+      </div>
+      {archiveRule && <div className="who__sub ellipsis">{archiveRule}</div>}
+    </div>
+  );
+}
+
 /** Crescita di una casella o di un archivio: grafico delle rilevazioni e stima di riempimento. */
 function TrendBlock({ label, trend: g, quota, fillDays }: { label: string; trend: Trend; quota: number | null; fillDays: number }) {
   const first = g.series[0];
