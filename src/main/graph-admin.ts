@@ -1,11 +1,13 @@
-// Invito di un account esterno come ospite (B2B) con il ruolo di Amministratore globale.
-// Due scritture su Graph: POST /invitations e POST /roleManagement/directory/roleAssignments.
+// Scritture su Graph dell'app, tutte avviate da un clic e scritte nel registro della console:
+// - un nostro account come ospite (B2B) con il ruolo di Amministratore globale;
+// - un account interno dedicato con lo stesso ruolo (l'Admin Center di Microsoft 365 non accetta gli ospiti);
+// - assegnazione e rimozione delle licenze di un utente.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { GLOBAL_ADMIN_ROLE, type InviteAdminInput, type InviteAdminResult } from '@core/admins';
+import { GLOBAL_ADMIN_ROLE, generatePassword, type CreateAdminInput, type CreateAdminResult, type InviteAdminInput, type InviteAdminResult } from '@core/admins';
 import { GraphError, graphFetch, graphGet } from './graph';
 
-/** Errore di un passo dell'invito: il messaggio dice già cosa è andato storto e cosa fare. */
-export class InviteError extends Error {}
+/** Errore di un passo: il messaggio dice già cosa è andato storto e cosa fare. */
+export class WriteError extends Error {}
 
 interface Invitation {
   status: string;
@@ -28,45 +30,110 @@ export async function inviteGlobalAdmin(token: string, tenantId: string, input: 
     ).json()) as Invitation;
   } catch (e) {
     if (e instanceof GraphError && e.status === 403)
-      throw new InviteError(
+      throw new WriteError(
         `Invito rifiutato: ${e.message}. Di solito l’account collegato (${signedInAs}) non può invitare ospiti, oppure le impostazioni di collaborazione esterna del cliente bloccano gli inviti o il dominio di ${input.email}.`,
       );
-    if (e instanceof GraphError) throw new InviteError(`Invito non riuscito: ${e.message}`);
+    if (e instanceof GraphError) throw new WriteError(`Invito non riuscito: ${e.message}`);
     throw e;
   }
   const userId = invite.invitedUser?.id;
-  if (!userId) throw new InviteError('Graph ha creato l’invito senza restituire l’utente: riprova tra qualche secondo.');
-  const base: Omit<InviteAdminResult, 'alreadyAdmin'> = {
+  if (!userId) throw new WriteError('Graph ha creato l’invito senza restituire l’utente: riprova tra qualche secondo.');
+  const alreadyAdmin = await assignGlobalAdmin(token, userId, signedInAs, 'Ospite invitato');
+  return {
     userId,
     upn: invite.invitedUser?.userPrincipalName ?? null,
     status: invite.status,
     redeemUrl: invite.status === 'Completed' ? null : (invite.inviteRedeemUrl ?? null),
+    alreadyAdmin,
   };
+}
 
-  // il ruolo c'è già (ospite invitato in passato): non si assegna due volte
+/**
+ * Account interno nuovo con password generata (restituita una volta, mai salvata) e ruolo di
+ * Amministratore globale. Senza licenza: per amministrare non serve.
+ */
+export async function createInternalAdmin(token: string, input: CreateAdminInput, usageLocation: string | null, signedInAs: string): Promise<CreateAdminResult> {
+  const upn = `${input.alias}@${input.domain}`;
+  const password = generatePassword();
+  let user: { id: string; userPrincipalName: string };
+  try {
+    user = (await (
+      await graphFetch(token, '/users', {
+        body: {
+          accountEnabled: true,
+          displayName: input.displayName,
+          mailNickname: input.alias.replace(/[^A-Za-z0-9._-]/g, ''),
+          userPrincipalName: upn,
+          ...(usageLocation ? { usageLocation } : {}),
+          passwordProfile: { password, forceChangePasswordNextSignIn: false },
+        },
+      })
+    ).json()) as { id: string; userPrincipalName: string };
+  } catch (e) {
+    if (e instanceof GraphError && /already exists/i.test(e.message)) throw new WriteError(`Esiste già un account ${upn} in questo tenant: scegli un altro nome utente.`);
+    if (e instanceof GraphError && e.status === 403) throw new WriteError(`Creazione dell’account rifiutata: l’account collegato (${signedInAs}) deve essere Amministratore globale o Amministratore utenti.`);
+    if (e instanceof GraphError) throw new WriteError(`Creazione dell’account non riuscita: ${e.message}`);
+    throw e;
+  }
+  const alreadyAdmin = await assignGlobalAdmin(token, user.id, signedInAs, `Account ${upn} creato`);
+  return { userId: user.id, upn: user.userPrincipalName, password, alreadyAdmin };
+}
+
+/** Assegna il ruolo; true se c'era già. `done` apre il messaggio d'errore: cosa è riuscito prima. */
+async function assignGlobalAdmin(token: string, userId: string, signedInAs: string, done: string): Promise<boolean> {
   const filter = encodeURIComponent(`principalId eq '${userId}' and roleDefinitionId eq '${GLOBAL_ADMIN_ROLE}'`);
   const existing = await graphGet<{ value: unknown[] }>(token, `/roleManagement/directory/roleAssignments?$filter=${filter}`).catch(() => null);
-  if (existing?.value.length) return { ...base, alreadyAdmin: true };
+  if (existing?.value.length) return true;
 
-  // l'ospite appena creato può non essere ancora visibile alla gestione dei ruoli: si riprova per qualche secondo
+  // l'utente appena creato può non essere ancora visibile alla gestione dei ruoli: si riprova per qualche secondo
   for (let attempt = 1; ; attempt++) {
     try {
       await graphFetch(token, '/roleManagement/directory/roleAssignments', {
         body: { '@odata.type': '#microsoft.graph.unifiedRoleAssignment', principalId: userId, roleDefinitionId: GLOBAL_ADMIN_ROLE, directoryScopeId: '/' },
       });
-      return { ...base, alreadyAdmin: false };
+      return false;
     } catch (e) {
       if (!(e instanceof GraphError)) throw e;
       if ((e.status === 400 || e.status === 404) && attempt < 6 && /exist|not found|does not|non esiste/i.test(e.message)) {
         await sleep(4000);
         continue;
       }
-      if (e.status === 409) return { ...base, alreadyAdmin: true };
-      const why =
-        e.status === 403
-          ? `l’account collegato (${signedInAs}) deve essere Amministratore globale o Amministratore dei ruoli con privilegi`
-          : e.message;
-      throw new InviteError(`Ospite invitato, ma il ruolo di Amministratore globale non è stato assegnato: ${why}. Si può assegnare a mano da Entra › Ruoli e amministratori.`);
+      if (e.status === 409) return true;
+      const why = e.status === 403 ? `l’account collegato (${signedInAs}) deve essere Amministratore globale o Amministratore dei ruoli con privilegi` : e.message;
+      throw new WriteError(`${done}, ma il ruolo di Amministratore globale non è stato assegnato: ${why}. Si può assegnare a mano da Entra › Ruoli e amministratori.`);
     }
   }
+}
+
+/**
+ * Aggiunge e toglie licenze a un utente in una sola chiamata. Se l'utente non ha il paese d'uso
+ * (obbligatorio per assegnare una licenza) gli si dà quello del tenant e si riprova.
+ */
+export async function setUserLicenses(token: string, userId: string, add: string[], remove: string[], usageLocation: string | null): Promise<void> {
+  const call = () => graphFetch(token, `/users/${userId}/assignLicense`, { body: { addLicenses: add.map((skuId) => ({ skuId, disabledPlans: [] })), removeLicenses: remove } });
+  try {
+    await call();
+  } catch (e) {
+    if (!(e instanceof GraphError)) throw e;
+    if (/usage location/i.test(e.message) && usageLocation) {
+      try {
+        await graphFetch(token, `/users/${userId}`, { method: 'PATCH', body: { usageLocation } });
+        await call();
+        return;
+      } catch (e2) {
+        if (e2 instanceof GraphError) throw new WriteError(`L’utente non ha il paese d’uso e impostarlo (${usageLocation}) non è riuscito: ${e2.message}`);
+        throw e2;
+      }
+    }
+    if (e.status === 403) throw new WriteError(`Modifica delle licenze rifiutata: l’account collegato deve essere Amministratore globale o Amministratore licenze. (${e.message})`);
+    if (/inherited|group/i.test(e.message)) throw new WriteError(`Licenza assegnata da un gruppo: si toglie dal gruppo, non dall’utente. (${e.message})`);
+    if (/available licenses|not enough licenses/i.test(e.message)) throw new WriteError(`Licenze esaurite per l’abbonamento scelto: ${e.message}`);
+    throw new WriteError(`Modifica delle licenze non riuscita: ${e.message}`);
+  }
+}
+
+/** Paese del tenant (countryLetterCode), per il paese d'uso degli utenti nuovi. */
+export async function tenantCountry(token: string): Promise<string | null> {
+  const r = await graphGet<{ value: { countryLetterCode?: string | null }[] }>(token, '/organization?$select=countryLetterCode').catch(() => null);
+  return r?.value[0]?.countryLetterCode ?? null;
 }

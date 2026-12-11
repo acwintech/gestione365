@@ -3,6 +3,7 @@
 // e una policy personalizzata (archivio dopo 365 gg), con i collegamenti nelle tre forme di Exchange.
 import type { DirUser, DnsRaw, ExoRaw, GraphRaw, MailboxSnapshot, RawMailbox, TenantSnapshot } from './raw';
 import type { HistoryPoint } from './trend';
+import { LIST_PRICES } from './list-prices';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -171,6 +172,17 @@ export function samplePreviousSnapshot(now = Date.now(), domain = 'studioesempio
  * Lo stesso tenant visto dalla sezione Licenze e Tenant: stessi utenti (stessi id delle caselle),
  * con un caso per ogni regola. Due domini: quello principale in regola, uno vecchio con il DNS trascurato.
  */
+/** Come sampleTenantSnapshot, ma senza abbonamenti che hanno un prezzo nel listino integrato (per i test «senza prezzi»). */
+export function sampleUnlistedTenantSnapshot(now = Date.now()): TenantSnapshot {
+  const s = sampleTenantSnapshot(now);
+  const rename = (x: { part: string }): void => {
+    if (x.part in LIST_PRICES) x.part = `ALTRO_${x.part}`;
+  };
+  s.graph.skus?.forEach(rename);
+  s.graph.subscriptions?.forEach(rename);
+  return s;
+}
+
 export function sampleTenantSnapshot(now = Date.now(), domain = 'studioesempio.it'): TenantSnapshot {
   const ago = (d: number) => new Date(now - d * day).toISOString();
   const a = (local: string) => `${local}@${domain}`;

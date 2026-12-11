@@ -4,10 +4,10 @@ import type { TenantData, TenantSummary } from '@core/tenant';
 export type { Issue, MailboxReport, MailboxRow, MailboxSummary, PolicyView, Severity, TagView, Thresholds } from '@core/mailboxes';
 export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionView } from '@core/license-report';
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
-export type { Check, CheckGroup, DomainRow, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
+export type { Check, CheckGroup, DomainRow, Person, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 export type { Trend } from '@core/trend';
-export type { InviteAdminInput, InviteAdminResult } from '@core/admins';
-import type { InviteAdminInput, InviteAdminResult } from '@core/admins';
+export type { CreateAdminInput, CreateAdminResult, InviteAdminInput, InviteAdminResult, LicenseChange } from '@core/admins';
+import type { CreateAdminInput, CreateAdminResult, InviteAdminInput, InviteAdminResult, LicenseChange } from '@core/admins';
 export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
@@ -155,6 +155,8 @@ export interface Api {
     setThresholds(id: string, values: Thresholds | null): Promise<Result<Client>>;
     /** Invita un account esterno come ospite e gli assegna il ruolo di Amministratore globale. */
     inviteAdmin(id: string, input: InviteAdminInput): Promise<Result<InviteAdminResult>>;
+    /** Crea un account interno con il ruolo di Amministratore globale; la password torna una volta sola. */
+    createAdmin(id: string, input: CreateAdminInput): Promise<Result<CreateAdminResult>>;
   };
   /** «Accettato con nota»: la segnalazione resta visibile ma non conta più negli stati e nel semaforo. */
   issues: {
@@ -189,6 +191,8 @@ export interface Api {
     summaries(): Promise<Result<Record<string, TenantSummary>>>;
     /** Prezzo al mese per licenza di un abbonamento (skuPartNumber), uguale per tutti i clienti. null = toglie il prezzo. */
     setPrice(part: string, price: number | null): Promise<Result<true>>;
+    /** Aggiunge e toglie licenze a un utente (scrittura su Graph). */
+    setLicenses(id: string, change: LicenseChange): Promise<Result<true>>;
     /** Report PDF della scheda Licenze o Tenant; restituisce il percorso salvato, null se annullato. */
     exportPdf(id: string, report: TenantReportKind): Promise<Result<string | null>>;
   };

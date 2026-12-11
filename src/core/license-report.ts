@@ -1,5 +1,6 @@
 // Regole della sezione Licenze: abbonamenti (totali, assegnate, libere, rinnovo) e licenze sprecate.
 // TypeScript puro: niente Electron, niente rete. Testato in license-report.test.ts.
+import { LIST_PRICES } from './list-prices';
 import type { TenantSnapshot } from './raw';
 import { SEVERITY_RANK, issueList, settle, type Issue, type IssueList, type MailboxReport, type Severity } from './mailboxes';
 import { EXO_PLANS, skuName } from './licenses';
@@ -55,6 +56,8 @@ export interface SkuRow {
   wasted: number;
   /** Prezzo al mese per licenza, inserito a mano. */
   price: number | null;
+  /** Da dove viene il prezzo: inserito a mano o listino integrato (core/list-prices.ts). */
+  priceSource: 'manual' | 'list' | null;
   monthly: number | null;
   /** Costo al mese di libere + sprecate. */
   monthlyWaste: number | null;
@@ -157,7 +160,9 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
     const list = issueList<LicenseIssueCode>(`sku:${s.part}`, opts.accepted);
     const { issues, add } = list;
     const total = s.enabled + s.warning;
-    const price = prices[s.part] ?? null;
+    // il prezzo inserito a mano vince sul listino integrato
+    const price = prices[s.part] ?? LIST_PRICES[s.part] ?? null;
+    const priceSource = prices[s.part] != null ? 'manual' : LIST_PRICES[s.part] != null ? 'list' : null;
     const subscriptions = (subsBySku.get(s.skuId) ?? []).sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity));
     if (s.suspended > 0 || s.status === 'Suspended' || s.status === 'LockedOut')
       add('crit', 'sku-suspended', `Abbonamento sospeso${s.suspended ? ` (${s.suspended} licenze)` : ''}: è scaduto e chi le usa sta perdendo l'accesso`);
@@ -187,6 +192,7 @@ export function evaluateLicenses(snap: TenantSnapshot, opts: LicenseOptions = {}
       subscriptions,
       wasted: 0,
       price,
+      priceSource,
       monthly: price != null ? price * total : null,
       monthlyWaste: null,
     };

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate } from './mailboxes';
-import { sampleSnapshot, samplePreviousTenantSnapshot, sampleTenantSnapshot } from './sample';
+import { sampleSnapshot, samplePreviousTenantSnapshot, sampleUnlistedTenantSnapshot } from './sample';
 import { evaluateTenantData } from './tenant';
 import { licensesReportHtml, tenantReportHtml } from './report-tenant';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
 const client = { name: 'Studio <Esempio> & Soci', tenantDomain: 'studioesempio.onmicrosoft.com' };
 const data = (prices?: Record<string, number>) =>
-  evaluateTenantData(sampleTenantSnapshot(NOW), {
+  evaluateTenantData(sampleUnlistedTenantSnapshot(NOW), {
     now: NOW,
     prices,
     mailboxes: evaluate(sampleSnapshot(NOW), { now: NOW }),

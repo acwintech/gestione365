@@ -22,6 +22,7 @@ const api: Api = {
     verify: call('clients:verify') as Api['clients']['verify'],
     renewAll: call('clients:renewAll') as Api['clients']['renewAll'],
     inviteAdmin: call('clients:inviteAdmin') as Api['clients']['inviteAdmin'],
+    createAdmin: call('clients:createAdmin') as Api['clients']['createAdmin'],
     setThresholds: call('clients:setThresholds') as Api['clients']['setThresholds'],
   },
   issues: {
@@ -55,6 +56,7 @@ const api: Api = {
     cancel: call('tenant:cancel') as Api['tenant']['cancel'],
     summaries: call('tenant:summaries') as Api['tenant']['summaries'],
     setPrice: call('tenant:setPrice') as Api['tenant']['setPrice'],
+    setLicenses: call('tenant:setLicenses') as Api['tenant']['setLicenses'],
     exportPdf: call('tenant:exportPdf') as Api['tenant']['exportPdf'],
   },
   events: {

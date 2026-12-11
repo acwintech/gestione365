@@ -16,16 +16,17 @@ const MAX_WAIT_MS = 30_000;
 
 interface FetchOptions {
   signal?: AbortSignal;
-  /** Corpo JSON: la richiesta diventa POST. */
+  /** Corpo JSON: la richiesta diventa POST (o il metodo indicato). */
   body?: unknown;
+  method?: 'POST' | 'PATCH';
 }
 
 /** `path` relativo a /v1.0, oppure un URL completo (@odata.nextLink). Lancia GraphError se la risposta non è 2xx. */
-export async function graphFetch(token: string, path: string, { signal, body }: FetchOptions = {}): Promise<Response> {
+export async function graphFetch(token: string, path: string, { signal, body, method }: FetchOptions = {}): Promise<Response> {
   const url = path.startsWith('https://') ? path : ROOT + path;
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(url, {
-      method: body === undefined ? 'GET' : 'POST',
+      method: body === undefined ? 'GET' : (method ?? 'POST'),
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
@@ -167,6 +168,7 @@ export async function listUsers(token: string, signal?: AbortSignal): Promise<Di
     created: u.createdDateTime,
     synced: u.onPremisesSyncEnabled === true,
     licenses: u.assignedLicenses ?? [],
+    groupLicenses: [...new Set((u.licenseAssignmentStates ?? []).filter((s) => s.assignedByGroup).map((s) => s.skuId))],
     licenseErrors: (u.licenseAssignmentStates ?? []).filter((s) => s.state === 'Error' || s.state === 'ActiveWithError').map((s) => ({ skuId: s.skuId, error: s.error, byGroup: !!s.assignedByGroup, active: s.state === 'ActiveWithError' })),
   }));
 }

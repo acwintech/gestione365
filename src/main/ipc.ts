@@ -4,8 +4,8 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppInfo, Client, ClientSummary, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
-import { missingInviteScopes, validEmail, type InviteAdminInput } from '@core/admins';
-import { inviteGlobalAdmin } from './graph-admin';
+import { missingScopes, validAlias, validEmail, type CreateAdminInput, type InviteAdminInput, type LicenseChange, type WriteKind } from '@core/admins';
+import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from './graph-admin';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -162,35 +162,97 @@ export function registerIpc(store: Store, dataDir: string) {
     const c = store.getClient(id);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().login(c), false));
   });
-  // Invita un account esterno (es. il nostro) come ospite con il ruolo di Amministratore globale.
-  // Servono due permessi di scrittura in più: se il consenso del cliente non li comprende, lo si dice
-  // prima di toccare il tenant. Va nel registro della console come ogni modifica.
-  handle('clients:inviteAdmin', async (id: string, input: InviteAdminInput) => {
-    const c = store.getClient(id);
-    if (!c.tenantId || !c.upn) throw new Error('Cliente non ancora collegato');
-    const email = String(input?.email ?? '').trim();
-    if (!validEmail(email)) throw new Error('Indirizzo email non valido');
-    const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
+  // ---------- Scritture su Graph (amministratori, licenze) ----------
+  // Ognuna ha bisogno di permessi di scrittura: se il consenso del cliente non li comprende, lo si dice
+  // prima di toccare il tenant. Tutte vanno nel registro della console, come le modifiche da PowerShell.
 
+  /** Token Graph con i permessi della scrittura; dopo un nuovo consenso quello in cache ha i vecchi: se ne chiede uno fresco. */
+  async function writeToken(c: ClientRecord, kind: WriteKind): Promise<string> {
     let token = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES));
-    // dopo un nuovo consenso il token in cache ha ancora i permessi vecchi: se ne chiede uno fresco
-    if (missingInviteScopes(token).length) token = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES, true));
-    const missing = missingInviteScopes(token);
+    if (missingScopes(token, kind).length) token = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES, true));
+    const missing = missingScopes(token, kind);
     if (missing.length)
       throw new Error(
         `Il consenso di questo cliente non comprende ancora ${missing.join(' e ')}. Aggiungi i permessi alla registrazione dell’app (docs/registrazione-app-entra.md), poi su questo cliente ⋯ → Ripeti consenso admin.`,
       );
+    return token;
+  }
 
-    const command = `Graph: invita ${email} come ospite e assegna il ruolo Amministratore globale${clean.sendMail ? ' (con email d’invito)' : ''}`;
-    const logId = store.logCommand(id, { at: new Date().toISOString(), mode: 'edit', command, ok: false, summary: 'interrotto', action: null, writes: ['POST /invitations', 'POST /roleManagement/directory/roleAssignments'] });
+  /** Esegue una scrittura registrandola: prima come interrotta, poi con l'esito. */
+  async function logged<T>(clientId: string, command: string, writes: string[], fn: () => Promise<T>, summary: (r: T) => string): Promise<T> {
+    const logId = store.logCommand(clientId, { at: new Date().toISOString(), mode: 'edit', command, ok: false, summary: 'interrotto', action: null, writes });
     try {
-      const r = await inviteGlobalAdmin(token, c.tenantId, clean, c.upn);
-      store.finishCommand(logId, true, `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${r.upn ?? r.userId} · invito ${r.status}`);
+      const r = await fn();
+      store.finishCommand(logId, true, summary(r));
       return r;
     } catch (e) {
       store.finishCommand(logId, false, (e as Error).message.slice(0, 500));
       throw e;
     }
+  }
+
+  const linked = (id: string) => {
+    const c = store.getClient(id);
+    if (!c.tenantId || !c.upn) throw new Error('Cliente non ancora collegato');
+    return c as ClientRecord & { tenantId: string; upn: string };
+  };
+
+  // Un account esterno (es. il nostro) come ospite con il ruolo di Amministratore globale.
+  handle('clients:inviteAdmin', async (id: string, input: InviteAdminInput) => {
+    const c = linked(id);
+    const email = String(input?.email ?? '').trim();
+    if (!validEmail(email)) throw new Error('Indirizzo email non valido');
+    const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
+    const token = await writeToken(c, 'invite');
+    return logged(
+      id,
+      `Graph: invita ${email} come ospite e assegna il ruolo Amministratore globale${clean.sendMail ? ' (con email d’invito)' : ''}`,
+      ['POST /invitations', 'POST /roleManagement/directory/roleAssignments'],
+      () => inviteGlobalAdmin(token, c.tenantId, clean, c.upn),
+      (r) => `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${r.upn ?? r.userId} · invito ${r.status}`,
+    );
+  });
+
+  // Un account interno dedicato con il ruolo di Amministratore globale: entra anche nell'Admin Center di 365.
+  handle('clients:createAdmin', async (id: string, input: CreateAdminInput) => {
+    const c = linked(id);
+    const alias = String(input?.alias ?? '').trim();
+    const domain = String(input?.domain ?? '').trim().toLowerCase();
+    const displayName = String(input?.displayName ?? '').trim();
+    if (!validAlias(alias)) throw new Error('Nome utente non valido: lettere, cifre, punto, trattino e trattino basso');
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Error('Dominio non valido');
+    if (!displayName) throw new Error('Manca il nome visualizzato');
+    const token = await writeToken(c, 'createAdmin');
+    const country = await tenantCountry(token);
+    // la password non entra nel registro
+    return logged(
+      id,
+      `Graph: crea l’account ${alias}@${domain} e assegna il ruolo Amministratore globale`,
+      ['POST /users', 'POST /roleManagement/directory/roleAssignments'],
+      () => createInternalAdmin(token, { alias, domain, displayName }, country, c.upn),
+      (r) => `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Account creato, ruolo assegnato'} · ${r.upn}`,
+    );
+  });
+
+  // Aggiunge e toglie licenze a un utente.
+  handle('tenant:setLicenses', async (id: string, change: LicenseChange) => {
+    const c = linked(id);
+    const isGuid = (s: unknown) => typeof s === 'string' && GUID.test(s);
+    const add = (change?.add ?? []).filter(isGuid);
+    const remove = (change?.remove ?? []).filter(isGuid);
+    if (!isGuid(change?.userId)) throw new Error('Utente non valido');
+    if (!add.length && !remove.length) throw new Error('Nessuna modifica');
+    const token = await writeToken(c, 'licenses');
+    const country = add.length ? await tenantCountry(token) : null;
+    const names = (ids: string[]) => ids.map((x) => change.names?.[x] ?? x).join(', ');
+    const what = [add.length ? `aggiunge ${names(add)}` : '', remove.length ? `toglie ${names(remove)}` : ''].filter(Boolean).join(', ');
+    return logged(
+      id,
+      `Graph: licenze di ${change.upn ?? change.userId}: ${what}`,
+      [`POST /users/${change.userId}/assignLicense`],
+      async () => (await setUserLicenses(token, change.userId, add, remove, country), true as const),
+      () => 'Licenze aggiornate',
+    );
   });
 
   handle('clients:verify', async (id: string) => {
@@ -347,6 +409,7 @@ export function registerIpc(store: Store, dataDir: string) {
       inactiveDays: store.getClient(clientId).thresholds?.inactiveDays,
       accepted: store.accepted(clientId),
       previous: store.baselineSnapshot<TenantSnapshot>(clientId, 'tenant', { id: snap.id, takenAt: snap.data.takenAt }),
+      ownAppId: store.getSetting('clientId'),
     });
   }
 

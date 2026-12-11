@@ -320,13 +320,69 @@ ruolo dell'admin del cliente.
 - La finestra si apre all'86% × 90% dello schermo (minimo 1320×860), centrata.
 - Release 1.1 (`npm run dist`, `dist/Gestione 365-1.1.0-arm64.dmg`).
 
+### Release 1.2 ✅ (11/12/2026)
+- **Ospite ≠ amministratore completo**: con l'ospite Entra funziona, l'Admin Center di 365 e le licenze no
+  (rimandano all'Admin Center). Quindi *Aggiungi amministratore* propone anche **Account interno**: utente
+  creato nel tenant (`POST /users`, password generata e mostrata una volta, mai salvata né nel registro),
+  senza licenza, con il ruolo di Amministratore globale.
+- **Licenze modificabili dall'app**: matita sulla riga dell'utente e *Assegna licenze…* (anche a chi non ne ha);
+  `assignLicense` in una chiamata, paese d'uso impostato a quello del tenant se manca, licenze dei gruppi non
+  toccabili. Poi si rilegge il tenant.
+- Permessi di scrittura in più: `User.ReadWrite.All`, `LicenseAssignment.ReadWrite.All`. La nostra app non
+  conta più tra le «app di terze parti» del controllo del tenant (confronto con il client ID).
+- **Listino integrato** (`src/core/list-prices.ts`): prezzo di partenza per SKU, sostituito da quello inserito a
+  mano (che resta uguale per tutti i clienti; cancellato, si torna al listino). Entra, M365 E3/E5 e Power BI
+  letti sulle pagine ufficiali Microsoft Italia; Business Basic/Standard/Premium, Apps, Office 365 E1/E3 (anche
+  EEA senza Teams) ed Exchange P1/P2 dal listino fornito dall'utente (quelle pagine bloccano la lettura
+  automatica). Manca Exchange Online Archiving (nessun prezzo ufficiale Italia): a mano o aggiunto al file.
+- **Da provare su un tenant reale**: creazione dell'account interno, assegnazione e rimozione di una licenza.
+- Release 1.2 (`npm run dist`, `dist/Gestione 365-1.2.0-arm64.dmg`).
+
+### Prossimi sviluppi: accesso partner (GDAP)
+**Stato (11/12/2026):** la ditta ha un account Partner Center con Partner ID, ma il programma **CSP Indirect
+Reseller** non era registrato: iscrizione avviata l'11/12, mail al distributore (V-Valley) per farsi riconoscere
+come suo rivenditore indiretto. Nessun cliente collegato in Partner Center, nessuna relazione GDAP. Circa 100
+clienti in totale.
+
+**Prima, fuori dall'app**
+1. Iscrizione CSP approvata e V-Valley come *indirect provider*.
+2. Un **modello di ruoli GDAP unico** per tutti i clienti, minimo indispensabile: *Lettore globale*,
+   *Amministratore Exchange*, *Amministratore utenti*, *Amministratore licenze*, *Amministratore applicazioni*
+   (serve al consenso da remoto). Niente Amministratore globale.
+3. Per i clienti esistenti senza relazione da rivenditore: Partner Center → *Administer* → *Request admin
+   relationship* (serve il ruolo Admin Agent). Il link lo accetta un amministratore globale del cliente: abbiamo già
+   un account admin in ogni tenant, ma il cliente va avvisato. La relazione da rivenditore serve solo per vendergli
+   le licenze tramite V-Valley.
+
+**Prova sul primo cliente con GDAP** (prima di scrivere codice): con l'account WinTech e un token chiesto sull'endpoint
+del tenant del cliente, verificare lettura Graph, **Exchange** (non è detto che le chiamate dell'app passino via
+GDAP), assegnazione licenze.
+
+**Poi nell'app**
+- **Accesso unico**: login con l'account WinTech, token per ogni cliente in silenzio con l'authority del suo tenant.
+  I clienti senza GDAP restano con la loro login, come oggi.
+- **Importa da Partner Center**: Graph `GET /tenantRelationships/delegatedAdminRelationships` (permesso delegato
+  `DelegatedAdminRelationship.Read.All`, nel nostro tenant) dà tenant, nome, stato, ruoli e scadenza. Aggiunge i
+  clienti nuovi in blocco; quelli già presenti si riconoscono dal tenant ID (niente doppioni) e passano a GDAP.
+- **Clienti nuovi**: a ogni sincronizzazione, avviso «N nuovi clienti in Partner Center, aggiungili?» (non in
+  silenzio).
+- **Scadenze**: segnalare le relazioni GDAP che scadono entro 30 giorni (durata massima 2 anni).
+- **Consenso dell'app in blocco**: API di Partner Center `POST /customers/{tenant}/applicationconsents` (solo per
+  permessi delegati; richiede *Amministratore applicazioni* o *Amministratore applicazioni cloud* nella relazione
+  e l'utente nel gruppo *AdminAgents*). Una fonte dice che l'app deve già esistere nel tenant del cliente: da
+  provare. Ripiego: link di consenso per cliente, un clic ciascuno.
+- **Ruoli insufficienti**: se a un cliente manca un ruolo del modello, l'app lo dice su quel cliente invece di
+  fallire a metà.
+- Con GDAP l'account interno «supporto.it» e l'invito ospite diventano superflui per i clienti collegati.
+
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
 - altri controlli: regole di posta in arrivo con inoltro esterno, dispositivi Intune, utenti a rischio,
   condivisioni esterne di OneDrive/SharePoint
 - versione condivisa per un team (backend + accesso con il nostro Entra)
-- modifiche via Graph dall'app (licenze, utenti): servirebbero permessi di scrittura; per ora i portali
+- altre modifiche via Graph dall'app (utenti: blocco, reset password, alias); licenze e amministratori già fatti
+  dopo la 1.1
 
 ---
 

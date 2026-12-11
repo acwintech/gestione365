@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAccount, missingInviteScopes, tokenScopes, validEmail } from './admins';
+import { generatePassword, isAccount, missingScopes, tokenScopes, validAlias, validEmail } from './admins';
 
 const jwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 
@@ -22,13 +22,16 @@ describe('scope del token', () => {
     expect(tokenScopes(jwt({ scp: 'User.Read.All User.Invite.All' }))).toEqual(['User.Read.All', 'User.Invite.All']);
     expect(tokenScopes('opaco')).toBeNull();
   });
-  it('dice cosa manca per l’invito', () => {
-    expect(missingInviteScopes(jwt({ scp: 'User.Read.All' }))).toEqual(['User.Invite.All', 'RoleManagement.ReadWrite.Directory']);
-    expect(missingInviteScopes(jwt({ scp: 'user.invite.all RoleManagement.ReadWrite.Directory' }))).toEqual([]);
-    expect(missingInviteScopes(jwt({ scp: 'Directory.ReadWrite.All' }))).toEqual(['RoleManagement.ReadWrite.Directory']);
+  it('dice cosa manca, per ogni scrittura', () => {
+    expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'invite')).toEqual(['User.Invite.All', 'RoleManagement.ReadWrite.Directory']);
+    expect(missingScopes(jwt({ scp: 'user.invite.all RoleManagement.ReadWrite.Directory' }), 'invite')).toEqual([]);
+    expect(missingScopes(jwt({ scp: 'Directory.ReadWrite.All' }), 'invite')).toEqual(['RoleManagement.ReadWrite.Directory']);
+    expect(missingScopes(jwt({ scp: 'User.Invite.All RoleManagement.ReadWrite.Directory' }), 'createAdmin')).toEqual(['User.ReadWrite.All']);
+    expect(missingScopes(jwt({ scp: 'LicenseAssignment.ReadWrite.All' }), 'licenses')).toEqual([]);
+    expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'licenses')).toEqual(['LicenseAssignment.ReadWrite.All']);
   });
   it('token illeggibile: non blocca, decide Graph', () => {
-    expect(missingInviteScopes('opaco')).toEqual([]);
+    expect(missingScopes('opaco', 'licenses')).toEqual([]);
   });
 });
 
@@ -37,5 +40,33 @@ describe('validEmail', () => {
     expect(validEmail('a.b@ditta.it')).toBe(true);
     expect(validEmail('a.b@ditta')).toBe(false);
     expect(validEmail('a b@ditta.it')).toBe(false);
+  });
+});
+
+describe('validAlias', () => {
+  it('accetta nomi utente normali e rifiuta il resto', () => {
+    expect(validAlias('supporto.it')).toBe(true);
+    expect(validAlias('wintech_admin-2')).toBe(true);
+    expect(validAlias('.supporto')).toBe(false);
+    expect(validAlias('supporto.')).toBe(false);
+    expect(validAlias('a@b')).toBe(false);
+    expect(validAlias('con spazio')).toBe(false);
+  });
+});
+
+describe('generatePassword', () => {
+  it('20 caratteri con maiuscola, minuscola, cifra e simbolo, mai uguali', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const p = generatePassword();
+      expect(p).toHaveLength(20);
+      expect(p).toMatch(/[A-Z]/);
+      expect(p).toMatch(/[a-z]/);
+      expect(p).toMatch(/[2-9]/);
+      expect(p).toMatch(/[!#$%*+\-=?@_]/);
+      expect(p).not.toMatch(/[0O1lI]/);
+      seen.add(p);
+    }
+    expect(seen.size).toBe(200);
   });
 });

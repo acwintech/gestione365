@@ -1964,6 +1964,89 @@ a.linkish {
   gap: 3px;
   text-decoration: none;
 }
+.segmented--block {
+  display: flex;
+}
+.segmented--block button {
+  flex: 1;
+  justify-content: center;
+}
+/* nome utente sopra, «@ dominio» sotto: i domini .onmicrosoft.com lunghi non si tagliano */
+.upn-input {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+}
+.upn-input > input:first-child {
+  grid-column: 1 / -1;
+}
+.upn {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.upn-input__at {
+  font-family: var(--font-mono);
+  color: var(--ink-3);
+}
+.secret {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  letter-spacing: 0.02em;
+  word-break: break-all;
+}
+/* licenze di un utente */
+.lic-pick {
+  display: grid;
+  margin: 4px 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.lic-pick[aria-disabled='true'] {
+  opacity: 0.55;
+}
+.lic-pick__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.lic-pick__row + .lic-pick__row {
+  border-top: 1px solid var(--rule-2);
+}
+.lic-pick__row--off {
+  cursor: default;
+  color: var(--ink-3);
+}
+.lic-pick__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lic-pick__name .tag {
+  margin: 0;
+}
+.lic-pick__free {
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.lic-pick__diff {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.row-edit {
+  text-align: right;
+}
 .check-label {
   font-size: 13.5px;
   color: var(--ink-2);
@@ -2272,6 +2355,16 @@ a.linkish {
   text-align: right;
   user-select: text;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+/* prezzo dal listino integrato: si distingue da quello inserito a mano */
+.price--list input {
+  color: var(--ink-3);
+  font-style: italic;
+  border-style: dashed;
+}
+.price-legend {
+  color: var(--ink-3);
+  font-style: italic;
 }
 .price input::placeholder {
   color: var(--ink-3);

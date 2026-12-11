@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, Info, KeyRound, LoaderCircle, RefreshCw, Search, Square } from 'lucide-react';
-import type { Client, LicenseReport, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
+import { FileText, Info, KeyRound, LoaderCircle, PencilLine, RefreshCw, Search, Square } from 'lucide-react';
+import type { Client, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
 import { api } from '@/lib/api';
 import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
 import { duration, euro, relative, shortDate } from '@/lib/format';
@@ -9,6 +9,8 @@ import { Accept, AcceptedCount } from '@/components/Accept';
 import { Meter, SEV_LABEL, SevIcon, Stat } from './Mailboxes';
 import { FixButtons } from '@/components/Fix';
 import { fixForLicenseIssue } from '@core/fixes';
+import { LicenseDialog } from './LicenseDialog';
+import { LIST_PRICES_NOTE } from '@core/list-prices';
 
 /** Pulsante «Aggiorna» di Licenze e Tenant: è un solo aggiornamento per le due sezioni. */
 export function TenantSyncButton({ client }: { client: Client }) {
@@ -134,7 +136,7 @@ export function Licenses({ client }: { client: Client }) {
   const paid = lic.skus.filter((k) => !k.free);
   const free = lic.skus.filter((k) => k.free);
   const critical = paid.filter((k) => k.status === 'crit').length;
-  const priceNote = s.monthly == null ? 'inserisci i prezzi' : s.unpriced > 0 ? `${s.unpriced} ${s.unpriced === 1 ? 'abbonamento' : 'abbonamenti'} senza prezzo` : null;
+  const priceNote = s.monthly == null ? 'prezzi da inserire, colonna «Prezzo» sotto' : s.unpriced > 0 ? `${s.unpriced} ${s.unpriced === 1 ? 'abbonamento' : 'abbonamenti'} senza prezzo` : null;
 
   return (
     <>
@@ -158,7 +160,7 @@ export function Licenses({ client }: { client: Client }) {
       <div className="section-head">
         <h2 className="section-title">Abbonamenti</h2>
         <span className="muted" style={{ fontSize: 12.5 }}>
-          Prezzi in € al mese per licenza, inseriti a mano e uguali per tutti i clienti
+          Prezzi in € al mese per licenza, uguali per tutti i clienti: <span className="price-legend">in grigio</span> il listino Microsoft, modificabile a mano
         </span>
       </div>
       <div className="ledger-wrap ledger-wrap--scroll">
@@ -214,7 +216,7 @@ export function Licenses({ client }: { client: Client }) {
         </table>
       </div>
 
-      <Users clientId={client.id} report={lic} />
+      <Users client={client} data={data} />
 
       {lic.sharedNeedingLicense.length > 0 && (
         <section style={{ marginTop: 40 }}>
@@ -379,8 +381,9 @@ function PriceInput({ clientId, sku }: { clientId: string; sku: SkuRow }) {
     }
   };
 
+  const list = sku.priceSource === 'list';
   return (
-    <label className="price">
+    <label className={`price${list ? ' price--list' : ''}`} title={list ? `${LIST_PRICES_NOTE}. Scrivi un prezzo per sostituirlo in tutti i clienti.` : sku.priceSource === 'manual' ? 'Inserito a mano, vale per tutti i clienti. Cancellalo per tornare al listino.' : undefined}>
       <input
         value={text}
         inputMode="decimal"
@@ -399,7 +402,13 @@ function PriceInput({ clientId, sku }: { clientId: string; sku: SkuRow }) {
   );
 }
 
-function Users({ clientId, report }: { clientId: string; report: LicenseReport }) {
+function Users({ client, data }: { client: Client; data: TenantData }) {
+  const clientId = client.id;
+  const report = data.licenses;
+  // null = si sceglie l'utente nel dialogo; stringa = l'utente della riga
+  const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  const canEdit = client.status === 'collegato' && !!data.people;
+  const editTitle = !data.people ? 'Aggiorna il tenant per avere l’elenco degli utenti' : client.status !== 'collegato' ? 'Prima ricollega il cliente' : undefined;
   const flagged = useMemo(() => report.users.filter((u) => u.status !== 'ok'), [report]);
   const [onlyFlagged, setOnlyFlagged] = useState(flagged.length > 0);
   const [q, setQ] = useState('');
@@ -415,7 +424,11 @@ function Users({ clientId, report }: { clientId: string; report: LicenseReport }
     <section style={{ marginTop: 40 }}>
       <div className="section-head">
         <h2 className="section-title">Utenti con licenza</h2>
+        <button className="btn btn--sm" disabled={!canEdit} title={editTitle} onClick={() => setEditing(null)}>
+          <KeyRound size={13} /> Assegna licenze…
+        </button>
       </div>
+      {editing !== undefined && <LicenseDialog client={client} data={data} userId={editing} onClose={() => setEditing(undefined)} />}
       <div className="filters">
         <div className="segmented" role="group" aria-label="Filtra gli utenti">
           <button aria-pressed={showFlagged} onClick={() => setOnlyFlagged(true)} disabled={!flagged.length}>
@@ -440,6 +453,7 @@ function Users({ clientId, report }: { clientId: string; report: LicenseReport }
             {seen && <col style={{ width: 130 }} />}
             <col />
             <col style={{ width: 100 }} />
+            <col style={{ width: 52 }} />
           </colgroup>
           <thead>
             <tr>
@@ -450,6 +464,9 @@ function Users({ clientId, report }: { clientId: string; report: LicenseReport }
               <th>Cosa non va</th>
               <th className="num" title="Costo al mese delle licenze con un prezzo">
                 Al mese
+              </th>
+              <th>
+                <span className="sr-only">Modifica</span>
               </th>
             </tr>
           </thead>
@@ -494,12 +511,17 @@ function Users({ clientId, report }: { clientId: string; report: LicenseReport }
                   )}
                   <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} userId={u.id} /> : <span className="muted">—</span>}</td>
                   <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>
+                  <td className="row-edit">
+                    <button className="btn btn--ghost btn--sm btn--icon" disabled={!canEdit} title={editTitle ?? `Licenze di ${u.name}`} aria-label={`Licenze di ${u.name}`} onClick={() => setEditing(u.id)}>
+                      <PencilLine size={14} />
+                    </button>
+                  </td>
                 </tr>
               );
             })}
             {!rows.length && (
               <tr>
-                <td colSpan={seen ? 6 : 5} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={seen ? 7 : 6} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   {report.users.length ? 'Nessun utente con questi filtri.' : 'Nessun utente con licenza.'}
                 </td>
               </tr>

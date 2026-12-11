@@ -106,6 +106,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export interface TenantCheckOptions {
   now?: number;
   accepted?: AcceptedIssues;
+  /** Client ID di questa app: non è «di terze parti», e i suoi permessi di scrittura li ha chiesti l'app stessa. */
+  ownAppId?: string;
 }
 
 export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = {}): TenantReport {
@@ -329,7 +331,9 @@ export function evaluateTenant(snap: TenantSnapshot, opts: TenantCheckOptions = 
   else {
     const items: string[] = [];
     let byUsers = 0;
+    const own = opts.ownAppId?.toLowerCase();
     for (const a of g.apps) {
+      if (own && a.appId.toLowerCase() === own) continue;
       const adminScopes = a.adminScopes.filter((s) => RISKY_SCOPE.test(s));
       const userScopes = a.userScopes.filter((s) => RISKY_SCOPE.test(s));
       if (!adminScopes.length && !userScopes.length) continue;
@@ -389,6 +393,20 @@ export interface TenantData {
   changes: ChangeSet | null;
   /** Amministratori globali dell'ultimo aggiornamento. null = non letti. */
   admins: RawAdmin[] | null;
+  /** Tutti gli utenti (anche senza licenza), per assegnare le licenze. null = non letti. */
+  people: Person[] | null;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  upn: string;
+  enabled: boolean;
+  guest: boolean;
+  /** skuId assegnati. */
+  licenses: string[];
+  /** skuId che arrivano da un gruppo. */
+  byGroup: string[];
 }
 
 /** Riepilogo per il registro e la Panoramica. */
@@ -413,7 +431,7 @@ export interface TenantSummary {
   nextRenewal: { name: string; date: string; days: number } | null;
 }
 
-export interface TenantOptions extends LicenseOptions {
+export interface TenantOptions extends LicenseOptions, Pick<TenantCheckOptions, 'ownAppId'> {
   /** Aggiornamento con cui confrontare per «cosa è cambiato». */
   previous?: TenantSnapshot | null;
 }
@@ -426,6 +444,8 @@ export function evaluateTenantData(snap: TenantSnapshot, opts: TenantOptions = {
     tenant: evaluateTenant(snap, opts),
     changes: opts.previous ? { since: opts.previous.takenAt, items: tenantChanges(opts.previous, snap) } : null,
     admins: snap.graph.admins,
+    people:
+      snap.graph.users?.map((u) => ({ id: u.id, name: u.name, upn: u.upn, enabled: u.enabled, guest: u.guest, licenses: u.licenses.map((l) => l.skuId), byGroup: u.groupLicenses ?? [] })) ?? null,
   };
 }
 

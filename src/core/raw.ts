@@ -111,6 +111,8 @@ export interface DirUser extends GraphUser {
    * servizi no; assente o false = Error, la licenza non è assegnata (aggiornamenti vecchi: sempre Error).
    */
   licenseErrors: { skuId: string; error: string; byGroup: boolean; active?: boolean }[];
+  /** Licenze che arrivano da un gruppo (non si tolgono dall'utente). Assente negli aggiornamenti vecchi. */
+  groupLicenses?: string[];
   /** Ultimo accesso riuscito (signInActivity). Assente = non letto: serve Entra ID P1. */
   lastSignIn?: string | null;
 }

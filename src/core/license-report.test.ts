@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateLicenses, isFreeSku, type LicenseOptions } from './license-report';
 import { evaluate } from './mailboxes';
-import { sampleSnapshot, sampleTenantSnapshot } from './sample';
+import { sampleSnapshot, sampleTenantSnapshot, sampleUnlistedTenantSnapshot } from './sample';
 import type { TenantSnapshot } from './raw';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
@@ -102,7 +102,7 @@ describe('licenze sprecate', () => {
 
 describe('prezzi', () => {
   it('senza prezzi i conti in euro restano vuoti', () => {
-    expect(report().summary).toMatchObject({ monthly: null, monthlyWaste: null, unpriced: 4 });
+    expect(report(sampleUnlistedTenantSnapshot(NOW)).summary).toMatchObject({ monthly: null, monthlyWaste: null, unpriced: 4 });
   });
   it('spesa e spreco al mese sugli abbonamenti con prezzo', () => {
     const r = report(undefined, { mailboxes, prices: { O365_BUSINESS_PREMIUM: 10, EXCHANGEENTERPRISE: 8 } });
@@ -110,6 +110,14 @@ describe('prezzi', () => {
     expect(r.summary).toMatchObject({ monthly: 116, monthlyWaste: 40, unpriced: 2 });
     expect(user('u8', r).monthly).toBe(18);
     expect(sku('O365_BUSINESS_PREMIUM', r).issues.map((i) => i.text)).toContain('2 licenze pagate e non assegnate (20,00 € al mese)');
+  });
+  it('senza prezzo a mano vale il listino integrato; quello a mano lo sostituisce', () => {
+    const s = sampleTenantSnapshot(NOW);
+    s.graph.skus!.find((k) => k.part === 'O365_BUSINESS_PREMIUM')!.part = 'SPE_E3';
+    expect(report(s).skus.find((k) => k.part === 'SPE_E3')).toMatchObject({ price: 37.78, priceSource: 'list' });
+    expect(report(s, { prices: { SPE_E3: 30 } }).skus.find((k) => k.part === 'SPE_E3')).toMatchObject({ price: 30, priceSource: 'manual' });
+    expect(sku('O365_BUSINESS_PREMIUM')).toMatchObject({ price: 12.13, priceSource: 'list' });
+    expect(sku('ALTRO_O365_BUSINESS_PREMIUM', report(sampleUnlistedTenantSnapshot(NOW)))).toMatchObject({ price: null, priceSource: null });
   });
 });
 

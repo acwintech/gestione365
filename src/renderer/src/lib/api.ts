@@ -154,6 +154,10 @@ function createMockApi(): Api {
         const upn = `${input.email.replace('@', '_')}#EXT#@esempio.onmicrosoft.com`;
         return ok({ userId: crypto.randomUUID(), upn, status: 'PendingAcceptance', redeemUrl: 'https://login.microsoftonline.com/redeem?rd=esempio', alreadyAdmin: false });
       },
+      createAdmin: async (_id, input) => {
+        await wait(900);
+        return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Esempio#Password-2026', alreadyAdmin: false });
+      },
       setThresholds: async (id, values) => {
         const c = find(id);
         try {
@@ -247,6 +251,7 @@ function createMockApi(): Api {
         else prices[part] = price;
         return ok(true as const);
       },
+      setLicenses: async () => (await wait(700), ok(true as const)),
     },
     events: {
       onSyncProgress(cb) {

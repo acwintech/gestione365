@@ -96,6 +96,12 @@ describe('tenant di esempio', () => {
     s.graph.apps = s.graph.apps!.filter((a) => a.appId !== 'app-2');
     expect(status('oauth-apps', s)).toBe('info');
   });
+  it('questa app non è «di terze parti», anche con permessi di scrittura', () => {
+    const s = sample();
+    s.graph.apps = [{ appId: 'ABCD-1234', name: 'Gestione 365', publisher: null, verified: false, adminScopes: ['User.ReadWrite.All', 'RoleManagement.ReadWrite.Directory'], userScopes: [], users: 0 }];
+    expect(evaluateTenant(s, { now: NOW }).checks.find((c) => c.id === 'oauth-apps')?.status).toBe('info');
+    expect(evaluateTenant(s, { now: NOW, ownAppId: 'abcd-1234' }).checks.find((c) => c.id === 'oauth-apps')?.status).toBe('ok');
+  });
 });
 
 describe('protezione degli accessi', () => {
@@ -185,8 +191,9 @@ describe('dati non letti', () => {
 describe('riepilogo', () => {
   it('unisce licenze e controlli del tenant', () => {
     const d = evaluateTenantData(sample(), { now: NOW, prices: { O365_BUSINESS_PREMIUM: 10 } });
-    // senza il report delle caselle anche la condivisa con licenza conta come sprecata
-    expect(summarizeTenant(d)).toMatchObject({ takenAt: d.takenAt, availableLicenses: 3, wastedLicenses: 3, monthlyWaste: 40, crit: 2, warn: 6 });
+    // senza il report delle caselle anche la condivisa con licenza conta come sprecata:
+    // Business Standard a 10 € (a mano), Exchange P2 a 6,90 € (listino)
+    expect(summarizeTenant(d)).toMatchObject({ takenAt: d.takenAt, availableLicenses: 3, wastedLicenses: 3, monthlyWaste: 46.9, crit: 2, warn: 6 });
   });
 });
 

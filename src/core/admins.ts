@@ -5,8 +5,16 @@ import type { RawAdmin } from './raw';
 /** roleTemplateId dell'Amministratore globale: uguale in ogni tenant. */
 export const GLOBAL_ADMIN_ROLE = '62e90394-69f5-4237-9190-012177145e10';
 
-/** Permessi delegati di Graph che servono all'invito; gli altri dell'app sono in sola lettura. */
-export const INVITE_SCOPES = ['User.Invite.All', 'RoleManagement.ReadWrite.Directory'] as const;
+/**
+ * Permessi delegati di Graph per le scritture dell'app. Ogni voce è un elenco di alternative:
+ * basta averne una. Gli altri permessi dell'app sono in sola lettura.
+ */
+export const WRITE_SCOPES = {
+  invite: [['User.Invite.All', 'User.ReadWrite.All', 'Directory.ReadWrite.All'], ['RoleManagement.ReadWrite.Directory']],
+  createAdmin: [['User.ReadWrite.All', 'Directory.ReadWrite.All'], ['RoleManagement.ReadWrite.Directory']],
+  licenses: [['LicenseAssignment.ReadWrite.All', 'User.ReadWrite.All', 'Directory.ReadWrite.All']],
+} as const;
+export type WriteKind = keyof typeof WRITE_SCOPES;
 
 export interface InviteAdminInput {
   email: string;
@@ -26,9 +34,39 @@ export interface InviteAdminResult {
   alreadyAdmin: boolean;
 }
 
+/** Account interno dedicato, creato nel tenant del cliente (es. supporto.it@cliente.onmicrosoft.com). */
+export interface CreateAdminInput {
+  /** Parte prima della @. */
+  alias: string;
+  domain: string;
+  displayName: string;
+}
+
+export interface CreateAdminResult {
+  userId: string;
+  upn: string;
+  /** Mostrata una volta sola: l'app non la conserva. */
+  password: string;
+  alreadyAdmin: boolean;
+}
+
+/** Licenze da aggiungere e togliere a un utente (skuId). `names` e `upn` servono solo al registro. */
+export interface LicenseChange {
+  userId: string;
+  upn?: string;
+  add: string[];
+  remove: string[];
+  names?: Record<string, string>;
+}
+
 /** Indirizzo email accettabile per l'invito (Graph rifiuta comunque quelli con caratteri speciali). */
 export function validEmail(s: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
+}
+
+/** Parte locale di un UPN: lettere, cifre e . _ - (non all'inizio o alla fine il punto). */
+export function validAlias(s: string): boolean {
+  return /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(s.trim()) && s.trim().length <= 64;
 }
 
 /**
@@ -56,11 +94,37 @@ export function tokenScopes(token: string): string[] | null {
   }
 }
 
-/** I permessi per l'invito che il token non ha; vuoto se ci sono tutti o se il token non si legge. */
-export function missingInviteScopes(token: string): string[] {
+/**
+ * I permessi che mancano al token per una scrittura (il primo di ogni gruppo di alternative);
+ * vuoto se ci sono o se il token non si legge: allora decide Graph.
+ */
+export function missingScopes(token: string, kind: WriteKind): string[] {
   const have = tokenScopes(token);
   if (!have) return [];
   const lower = new Set(have.map((s) => s.toLowerCase()));
-  // Directory.ReadWrite.All comprende l'invito, non l'assegnazione dei ruoli
-  return INVITE_SCOPES.filter((s) => !lower.has(s.toLowerCase()) && !(s === 'User.Invite.All' && lower.has('directory.readwrite.all')));
+  return WRITE_SCOPES[kind].filter((alts) => !alts.some((s) => lower.has(s.toLowerCase()))).map((alts) => alts[0]);
+}
+
+/**
+ * Password robusta per un account nuovo: 20 caratteri, almeno una maiuscola, una minuscola,
+ * una cifra e un simbolo, senza caratteri che si confondono (0/O, 1/l/I).
+ */
+export function generatePassword(length = 20): string {
+  const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!#$%*+-=?@_'];
+  const all = sets.join('');
+  /** Intero casuale in [0, n), uniforme: si scartano i valori oltre l'ultimo multiplo di n. */
+  const rand = (n: number) => {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / n) * n;
+    do crypto.getRandomValues(buf);
+    while (buf[0] >= limit);
+    return buf[0] % n;
+  };
+  const chars = [...sets.map((x) => x[rand(x.length)]), ...Array.from({ length: Math.max(0, length - sets.length) }, () => all[rand(all.length)])];
+  // i quattro obbligatori non restano in testa
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = rand(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
 }
