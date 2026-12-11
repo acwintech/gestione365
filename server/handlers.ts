@@ -44,6 +44,11 @@ const notYet = (msg: string) => () => {
   throw new Error(msg);
 };
 
+export const CONSENT_MISSING =
+  'Nel tenant l’app Gestione 365 non ha ancora il consenso amministratore, quindi Microsoft non dà i permessi di lettura. ' +
+  'Lo concede un Amministratore globale (o Amministratore applicazioni cloud) del tenant: dal pulsante qui accanto, ' +
+  'oppure in Entra › Applicazioni aziendali › Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore».';
+
 /** Permessi di lettura che senza consenso amministratore il token non ha (bastano due spie). */
 const GRAPH_PROBE = ['Directory.Read.All', 'User.Read.All'];
 
@@ -61,16 +66,19 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     const token = await tokens.token(ctx.user, c.tenantId!, GRAPH_SCOPES, force);
     const have = new Set((tokenScopes(token) ?? GRAPH_PROBE).map((s) => s.toLowerCase()));
     if (!GRAPH_PROBE.some((s) => have.has(s.toLowerCase())))
-      throw new AuthError('Manca il consenso amministratore per le letture Graph: un amministratore del portale lo concede dalla scheda del cliente («Consenso»)', 'consent-required');
+      throw new AuthError(CONSENT_MISSING, 'consent-required');
     return token;
   }
 
-  /** Errore di accesso → stato del cliente, come nell'app Mac. */
+  /**
+   * Consenso mancante → stato del cliente, come nell'app Mac: vale per tutti gli operatori. Un accesso scaduto invece
+   * è solo di chi ha chiamato (i token sono per utente): torna a lui come errore, il cliente resta com'è.
+   */
   async function withAuth<T>(c: ClientRecord, fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } catch (e) {
-      if (e instanceof AuthError) data.updateClient(c.id, { status: 'da-ricollegare', lastError: e.message });
+      if (e instanceof AuthError && e.code === 'consent-required') data.updateClient(c.id, { status: 'da-ricollegare', lastError: e.message });
       throw e;
     }
   }
@@ -136,7 +144,8 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
   async function verify(ctx: Ctx, c: ClientRecord, force: boolean): Promise<Client> {
     return withAuth(c, async () => {
       const token = await graphToken(ctx, c, force);
-      let patch: Partial<ClientRecord> = { status: 'collegato', lastError: undefined, upn: ctx.user.upn };
+      // i permessi ci sono: il consenso è stato dato (dal portale o direttamente in Entra)
+      let patch: Partial<ClientRecord> = { status: 'collegato', lastError: undefined, upn: ctx.user.upn, ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }) };
       if (!c.tenantDomain) {
         const org = await getOrganization(token);
         patch = { ...patch, tenantName: org.name, tenantDomain: org.initialDomain };
@@ -324,7 +333,17 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     for (const c of data.listClients()) if (c.tenantId === tenantId) data.updateClient(c.id, { consentAt: new Date().toISOString(), status: 'collegato', lastError: undefined });
   }
 
-  return { handlers, consentGiven };
+  /** Consenso rifiutato da Microsoft (di solito: chi l'ha chiesto non è amministratore del tenant): il motivo sul cliente. */
+  function consentFailed(tenantId: string, reason: string): void {
+    for (const c of data.listClients())
+      if (c.tenantId === tenantId)
+        data.updateClient(c.id, {
+          status: 'da-ricollegare',
+          lastError: `Consenso non concesso: ${reason} Un amministratore del tenant può darlo anche in Entra › Applicazioni aziendali › Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore».`,
+        });
+  }
+
+  return { handlers, consentGiven, consentFailed };
 }
 
 export type Handlers = ReturnType<typeof createHandlers>['handlers'];

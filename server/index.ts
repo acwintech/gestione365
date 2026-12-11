@@ -60,7 +60,7 @@ const emit: Emit = (event, data) => {
 };
 
 // PowerShell nel container (deploy/Dockerfile); in sviluppo quello di `npm run fetch-pwsh` (vedi .env.example).
-const { handlers, consentGiven } = createHandlers({
+const { handlers, consentGiven, consentFailed } = createHandlers({
   data: new DataStore(cfg.dataDir),
   tokens,
   tenantId: cfg.tenantId,
@@ -273,6 +273,13 @@ app.get('/login', async (_req, res, next) => {
   }
 });
 
+/** Perché Microsoft non ha concesso il consenso, in italiano. */
+function consentError(code: string, description: string): string {
+  if (/AADSTS90094|AADSTS90008|AADSTS65001|admin/i.test(description) || code === 'access_denied')
+    return 'Microsoft lo accetta solo da un Amministratore globale (o Amministratore applicazioni cloud) del tenant, e chi l’ha chiesto non lo è o ha annullato.';
+  return `Microsoft ha risposto: ${code}.`;
+}
+
 /** Messaggi comprensibili per gli errori più comuni che Microsoft rimanda indietro. */
 function microsoftError(code: string, description: string): string {
   if (description.includes('AADSTS50105')) return 'Il tuo account non è assegnato all’app del portale in Entra. Chiedi l’accesso all’amministratore.';
@@ -287,28 +294,32 @@ app.get('/auth/callback', async (req, res, next) => {
   const q = req.query as Record<string, string | undefined>;
   res.set('Set-Cookie', clearLogin);
 
-  if (q.error) {
-    log('login_error', { code: q.error, description: q.error_description?.slice(0, 200) });
-    res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
-    return;
-  }
-  // ritorno dal consenso amministratore (/consenso): niente codice, solo l'esito
-  if (flow?.consent && q.admin_consent !== undefined) {
+  // ritorno dal consenso amministratore (/consenso): niente codice, solo l'esito. Errori compresi: il motivo va sul
+  // cliente e si torna all'interfaccia, non alla pagina di accesso (chi l'ha chiesto è già entrato).
+  if (flow?.consent) {
     const a = authOf(req);
-    if (q.state !== flow.state || !a || a.role !== 'admin') {
+    if (q.state !== flow.state || !a) {
       log('consent_bad_state');
       res.status(400).type('html').send(login({ kind: 'err', text: 'Il consenso è scaduto o non è valido. Riprova dalla scheda del cliente.' }));
       return;
     }
-    if (q.admin_consent !== 'True' || (q.tenant ?? '').toLowerCase() !== cfg.tenantId.toLowerCase()) {
-      log('consent_failed', { upn: a.user.upn, tenant: q.tenant });
-      res.status(400).type('html').send(login({ kind: 'err', text: 'Consenso non concesso.' }));
+    if (q.error || q.admin_consent !== 'True' || (q.tenant ?? '').toLowerCase() !== cfg.tenantId.toLowerCase()) {
+      const why = q.error ? consentError(q.error, q.error_description ?? '') : 'Microsoft non ha confermato il consenso.';
+      log('consent_failed', { upn: a.user.upn, code: q.error, description: q.error_description?.slice(0, 200) });
+      store.log(a.user.upn, 'consenso amministratore non concesso', q.error ?? '');
+      consentFailed(cfg.tenantId, why);
+      res.redirect('/');
       return;
     }
     consentGiven(cfg.tenantId);
     store.log(a.user.upn, 'consenso amministratore', 'tenant WinTech');
     log('consent_ok', { upn: a.user.upn });
     res.redirect('/');
+    return;
+  }
+  if (q.error) {
+    log('login_error', { code: q.error, description: q.error_description?.slice(0, 200) });
+    res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
     return;
   }
   if (!flow || flow.consent || !q.code || q.state !== flow.state) {
@@ -352,12 +363,12 @@ app.get('/auth/callback', async (req, res, next) => {
   }
 });
 
-// Consenso amministratore nel tenant WinTech: concede i permessi dell'app (letture Graph, Exchange). Solo amministratori
-// del portale; Microsoft lo accetta solo da un Amministratore globale del tenant. Ritorno su /auth/callback.
+// Consenso amministratore nel tenant WinTech: concede i permessi dell'app (letture Graph, Exchange). Lo può chiedere
+// chiunque sia entrato: decide Microsoft, che lo accetta solo da un Amministratore globale (o Amministratore applicazioni
+// cloud) del tenant, che può essere anche un operatore del portale. Ritorno su /auth/callback.
 app.get('/consenso', (req, res) => {
   const a = authOf(req);
   if (!a) return void res.redirect('/');
-  if (a.role !== 'admin') return void res.status(403).type('text/plain').send('Solo gli amministratori del portale');
   const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true };
   res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
   const url = new URL(`https://login.microsoftonline.com/${cfg.tenantId}/adminconsent`);

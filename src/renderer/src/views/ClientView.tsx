@@ -126,13 +126,17 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
   );
 }
 
+/** Nel portale il login è dell'operatore: se il cliente non va, quasi sempre manca il consenso nel tenant, non l'accesso. */
+const needsConsent = (c: Client) => isPortal && !c.consentAt;
+
 function ConnectButton({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
   const isNew = client.status === 'nuovo';
+  const consent = isNew || needsConsent(client);
   const working = busy === 'consent' || busy === 'login';
   return (
-    <button className="btn btn--primary" disabled={!!busy} onClick={() => (isNew ? state.consent(client.id) : state.login(client.id))}>
+    <button className="btn btn--primary" disabled={!!busy} onClick={() => (consent ? state.consent(client.id) : state.login(client.id))}>
       {working ? <LoaderCircle size={15} className="spin" /> : <KeyRound size={15} />}
-      {working ? 'In attesa dell’accesso…' : isNew ? 'Collega' : 'Ricollega'}
+      {working ? 'In attesa dell’accesso…' : isNew ? 'Collega' : consent ? 'Consenso amministratore' : 'Ricollega'}
     </button>
   );
 }
@@ -178,7 +182,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
         <div className="alert" role="alert">
           <TriangleAlert size={18} />
           <div>
-            <b>Il collegamento va rinnovato</b>
+            <b>{needsConsent(client) ? 'Serve il consenso amministratore' : 'Il collegamento va rinnovato'}</b>
             {client.lastError ?? 'L’accesso non è più valido.'}
           </div>
           <ConnectButton client={client} busy={busy} state={state} />
