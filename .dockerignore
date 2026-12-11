@@ -1,0 +1,5 @@
+# Il contesto di build del portale è la radice del repo: entra solo server/ (senza node_modules né .env).
+*
+!server/
+server/node_modules
+server/.env

@@ -1,0 +1,35 @@
+# Sulla VM: /srv/stack/gestione365/app/deploy/docker-compose.yml (il repo è clonato in /srv/stack/gestione365/app).
+# Stesso schema di GeoNotaio: rete `web` di Traefik, certificato Let's Encrypt (resolver `lehttp`).
+name: gestione365
+
+services:
+  gestione365:
+    image: gestione365:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: gestione365
+    env_file:
+      - /srv/stack/env/gestione365.env
+    volumes:
+      - /srv/stack/gestione365/data:/data
+    networks:
+      - web
+    restart: unless-stopped
+    mem_limit: 512m
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=web
+      - traefik.http.services.gestione365.loadbalancer.server.port=3000
+      - traefik.http.routers.gestione365.rule=Host(`gestione365.wintechsrl.it`)
+      - traefik.http.routers.gestione365.entrypoints=websecure
+      - traefik.http.routers.gestione365.tls=true
+      - traefik.http.routers.gestione365.tls.certresolver=lehttp
+      - traefik.http.routers.gestione365.service=gestione365
+      - traefik.http.routers.gestione365-http.rule=Host(`gestione365.wintechsrl.it`)
+      - traefik.http.routers.gestione365-http.entrypoints=web
+      - traefik.http.routers.gestione365-http.middlewares=redirect-https@docker
+
+networks:
+  web:
+    external: true

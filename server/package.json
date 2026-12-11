@@ -1,0 +1,24 @@
+{
+  "name": "gestione365-portale",
+  "private": true,
+  "type": "module",
+  "description": "Portale web di Gestione 365 (per ora: login Microsoft e pagina di prova)",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "start": "node index.ts",
+    "dev": "node --watch --env-file=.env index.ts",
+    "test": "node --test",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

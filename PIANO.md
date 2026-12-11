@@ -420,6 +420,12 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
 
 **Tappe**
 1. Server Node + login Microsoft con assegnazione obbligatoria e elenco utenti ammessi; container sulla VM.
+   **Avviata l'11/12/2026** (Andrea ha chiesto di provare login e infrastruttura prima di GDAP): `server/`
+   (Express 5 + MSAL, auth code con PKCE, solo tenant WinTech, cookie firmati 8 ore, elenco `ALLOWED_USERS`
+   nell'env per ora), `deploy/` (Dockerfile, compose Traefik, `deploy.sh`), VM preparata. Usa **la stessa app
+   Entra dell'app Mac** (multi-tenant, già approvata dai clienti: con GDAP servirà proprio lei) con in più la
+   piattaforma Web, l'URI di ritorno `https://gestione365.wintechsrl.it/auth/callback` e un segreto client.
+   L'elenco degli utenti ammessi gestito da una pagina del portale viene dopo.
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.

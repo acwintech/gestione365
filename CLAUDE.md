@@ -33,6 +33,13 @@ npx electron-vite build && python3 -m http.server 5199 --bind 127.0.0.1 -d out/r
 ```
 L'app vera, con clienti e token reali, si pilota via CDP: procedura in PIANO.md, «Pilotare l'app da fuori».
 
+**Portale web** (`server/`, pacchetto separato):
+```bash
+cd server && npm install
+npm run typecheck && npm test    # tsc + node --test
+cp .env.example .env && npm run dev   # http://localhost:3365 (serve un URI di ritorno localhost nell'app Entra)
+```
+
 ---
 
 ## Architettura
@@ -44,6 +51,8 @@ L'app vera, con clienti e token reali, si pilota via CDP: procedura in PIANO.md,
 | `src/shared/types.ts` | l'interfaccia `Api` tra renderer e main | |
 | `src/preload/` | espone `Api` al renderer | |
 | `src/renderer/` | React 19: `views/`, `lib/store.ts`, `lib/api.ts`, `styles/app.css` | |
+| `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): per ora login Microsoft e pagina di prova | pacchetto a sé (`server/package.json`), test con `node --test` |
+| `deploy/` | Dockerfile, compose con le etichette Traefik, `deploy.sh` del portale | si usa sulla VM, vedi `CLAUDE.local.md` |
 
 🛑 **Una funzione nuova del main tocca quattro posti**: handler in `ipc.ts`, firma in `shared/types.ts`,
 `preload/index.ts` e il **mock** in `renderer/src/lib/api.ts`. Senza il mock l'anteprima nel browser si rompe.
