@@ -89,9 +89,9 @@ export function usePortalUser(): PortalUser | null {
  * L'altezza dell'app si divide per lo stesso fattore (--zoom in app.css), così resta alta quanto la finestra.
  */
 export function applyZoom(factor: number): void {
-  const root = document.documentElement;
-  root.style.setProperty('zoom', String(factor));
-  root.style.setProperty('--zoom', String(factor));
+  // lo zoom sta sul body (vedi .web-portal body in app.css), non sulla radice: Firefox sulla radice lo applica
+  // in modo diverso e l'app usciva dalla finestra. Le finestre (createPortal nel body) lo ereditano.
+  document.documentElement.style.setProperty('--zoom', String(factor));
 }
 
 const KEY = 'g365.portal.';

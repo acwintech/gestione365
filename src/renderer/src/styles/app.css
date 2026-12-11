@@ -15,6 +15,7 @@ body {
   color: var(--ink);
   font: 400 14px/1.5 var(--font-ui);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale; /* Firefox su Mac: stesso disegno dei caratteri dell'app */
   overflow: hidden;
   user-select: none;
   transition: background-color 0.25s var(--ease), color 0.25s var(--ease);
@@ -3655,9 +3656,17 @@ a.linkish {
 .web-portal .sidebar__top {
   padding-left: 12px;
 }
-/* la dimensione del testo è lo zoom CSS: l'app resta alta quanto la finestra */
+/* la dimensione del testo è lo zoom CSS del body; le altezze in percentuale (non in vh) restano quelle della
+   finestra in ogni browser, così l'app non esce né in basso né di lato */
+.web-portal body {
+  zoom: var(--zoom, 1);
+}
 .web-portal .app {
-  height: calc(100vh / var(--zoom, 1));
+  height: 100%;
+}
+/* niente righe da monitor nel browser: con lo zoom fanno l'effetto moiré */
+.web-portal body::after {
+  display: none;
 }
 .portal-user {
   display: flex;

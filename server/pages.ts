@@ -15,7 +15,7 @@ export interface Notice {
 /** `css` è il percorso del foglio delle pagine di accesso (dal manifest della build). */
 function page(css: string, title: string, body: string, foot: string): string {
   return `<!DOCTYPE html>
-<html lang="it">
+<html lang="it" class="web-portal">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
