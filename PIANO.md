@@ -429,7 +429,7 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    **Provata l'11/12/2026**: online su https://gestione365.wintechsrl.it (Let's Encrypt), login di Andrea con
    2FA riuscito, pagina di prova e uscita funzionanti.
    **Utenti ammessi (11/12/2026)**: amministratori fissi in `ADMIN_USERS` (nessuno può chiudersi fuori), operatori
-   in SQLite (`/data/portale.db`) gestiti dalla pagina `/utenti` (solo amministratori, moduli con token anti-CSRF,
+   in SQLite (`/data/portale.db`) gestiti dagli amministratori (ora dalla finestra «Utenti ammessi», token anti-CSRF,
    ruolo riletto a ogni richiesta: chi viene tolto perde l'accesso subito) o con `node utenti.ts`. Registro degli
    accessi e delle modifiche. In Entra: assegnazione obbligatoria attiva, solo utenti singoli (niente P1).
    **Interfaccia (11/12/2026)**: il portale mostra **la stessa interfaccia React dell'app Mac** (build
@@ -438,6 +438,10 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    utente con «Utenti ammessi» ed «Esci» in fondo alla barra laterale, Impostazioni senza client ID e componenti
    del Mac, dimensione del testo = zoom CSS (con l'altezza dell'app divisa per lo stesso fattore), tema e
    dimensione salvati nel browser. Gli script e i caratteri si servono solo a chi è entrato.
+   **Accessi nell'interfaccia (11/12/2026)**: «Utenti ammessi» è una finestra dell'app (`views/PortalUsers.tsx`,
+   API `/api/utenti` con token anti-CSRF nell'intestazione), non più una pagina a parte. Le pagine di accesso, uscita
+   e accesso negato usano il foglio dell'app (`styles/login.css` importa tokens e app.css: stessa card, logo,
+   pulsanti, temi), servito anche a chi non è entrato insieme ai caratteri; script e resto dell'interfaccia no.
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.

@@ -12,6 +12,21 @@ export interface PortalUser {
   name: string;
   role: 'admin' | 'operator';
   expiresAt: string;
+  /** token anti-CSRF da rimandare nelle scritture */
+  csrf: string;
+}
+
+export interface Operator {
+  upn: string;
+  addedBy: string;
+  addedAt: string;
+  lastLogin: string | null;
+}
+
+export interface UsersView {
+  admins: string[];
+  operators: Operator[];
+  log: { at: string; who: string; action: string; detail: string }[];
 }
 
 let me: Promise<PortalUser | null> | null = null;
@@ -29,6 +44,37 @@ export function fetchMe(): Promise<PortalUser | null> {
     .catch(() => null);
   return me;
 }
+
+/** Chiamata alle API del portale: sessione scaduta → pagina di accesso; errore → messaggio in italiano. */
+async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    const user = method === 'GET' ? null : await fetchMe();
+    const r = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(user ? { 'X-CSRF-Token': user.csrf } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 401) {
+      window.location.href = '/';
+      return { ok: false, error: 'Sessione scaduta' };
+    }
+    const json = (await r.json().catch(() => ({}))) as T & { error?: string };
+    return r.ok ? { ok: true, data: json } : { ok: false, error: json.error ?? `Errore ${r.status}` };
+  } catch {
+    return { ok: false, error: 'Portale non raggiungibile: controlla la connessione' };
+  }
+}
+
+export const portalUsers = {
+  list: () => call<UsersView>('GET', '/api/utenti'),
+  add: (upn: string) => call<UsersView>('POST', '/api/utenti', { upn }),
+  remove: (upn: string) => call<UsersView>('DELETE', `/api/utenti/${encodeURIComponent(upn)}`),
+};
 
 export function usePortalUser(): PortalUser | null {
   const [user, setUser] = useState<PortalUser | null>(null);

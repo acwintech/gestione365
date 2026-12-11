@@ -55,8 +55,8 @@ Attenzione ai nomi di classe: `.portal` è già delle schede Portali (per questo
 | `src/shared/types.ts` | l'interfaccia `Api` tra renderer e main | |
 | `src/preload/` | espone `Api` al renderer | |
 | `src/renderer/` | React 19: `views/`, `lib/store.ts`, `lib/api.ts`, `styles/app.css` | |
-| `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): login Microsoft, pagina iniziale, utenti ammessi (SQLite) | pacchetto a sé (`server/package.json`), test con `node --test` |
-| `vite.portal.config.ts` | build di **`src/renderer` per il portale** (`VITE_PORTAL=1` → `out/portal`): la stessa interfaccia dell'app Mac | le differenze del portale stanno solo in `lib/portal.ts`, `components/PortalUser.tsx`, `isPortal` e gli stili `.web-portal` |
+| `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): login Microsoft, pagine di accesso (`pages.ts`, con `login.css` della build), API JSON per l'interfaccia (`/api/me`, `/api/utenti`), utenti ammessi in SQLite | pacchetto a sé (`server/package.json`), test con `node --test` |
+| `vite.portal.config.ts` | build di **`src/renderer` per il portale** (`VITE_PORTAL=1` → `out/portal`): la stessa interfaccia dell'app Mac | le differenze del portale stanno solo in `lib/portal.ts`, `components/PortalUser.tsx`, `views/PortalUsers.tsx`, `isPortal` e gli stili `.web-portal`/`.pu-*`. Secondo ingresso `styles/login.css` (pagine di accesso del server, servito anche a chi non è entrato) |
 | `deploy/` | Dockerfile, compose con le etichette Traefik, `deploy.sh` del portale | si usa sulla VM, vedi `CLAUDE.local.md` |
 
 🛑 **Una funzione nuova del main tocca quattro posti**: handler in `ipc.ts`, firma in `shared/types.ts`,

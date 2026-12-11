@@ -13,5 +13,13 @@ export default defineConfig({
   resolve: { alias: { '@shared': resolve('src/shared'), '@core': resolve('src/core'), '@': resolve('src/renderer/src') } },
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-  build: { outDir: resolve('out/portal'), emptyOutDir: true },
+  build: {
+    outDir: resolve('out/portal'),
+    emptyOutDir: true,
+    // il server legge dal manifest il foglio delle pagine di accesso (login.css), che serve anche a chi non è entrato
+    manifest: true,
+    rollupOptions: {
+      input: { index: resolve('src/renderer/index.html'), login: resolve('src/renderer/src/styles/login.css') },
+    },
+  },
 });

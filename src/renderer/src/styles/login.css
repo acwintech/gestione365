@@ -1,0 +1,71 @@
+/* Pagine di accesso del portale (accedi, uscito, accesso negato), rese dal server (server/pages.ts).
+   Stesso foglio dell'app: caratteri, token e componenti (.modal, .btn, .wordmark, .eyebrow) sono quelli veri.
+   È un ingresso a sé della build del portale (vite.portal.config.ts): il server lo serve anche a chi non è entrato. */
+@import '@fontsource-variable/bricolage-grotesque/opsz.css';
+@import '@fontsource-variable/hanken-grotesk/index.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-mono/600.css';
+@import './tokens.css';
+@import './app.css';
+
+.login-screen {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 24px;
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    radial-gradient(44rem 26rem at -10% 110%, color-mix(in srgb, var(--accent-2) 9%, transparent), transparent 70%),
+    var(--paper);
+}
+.login-card {
+  width: min(420px, 100%);
+}
+.login-card .wordmark {
+  padding: 0 0 22px;
+}
+.login-card .eyebrow {
+  display: block;
+  margin-bottom: 10px;
+}
+.login-card .modal__foot {
+  padding-top: 8px;
+}
+.login-btn {
+  width: 100%;
+  height: 40px;
+  text-decoration: none;
+}
+.login-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.login-msg {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--crit) 40%, transparent);
+  background: var(--crit-soft);
+}
+.login-msg--ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: var(--ok-soft);
+}
+.login-who {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  user-select: text;
+}
+.login-foot {
+  text-align: center;
+}
+/* i link-pulsante non prendono il blu/viola dei link del browser */
+a.btn:not(.btn--primary) {
+  color: inherit;
+  text-decoration: none;
+}

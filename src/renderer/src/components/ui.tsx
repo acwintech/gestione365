@@ -65,7 +65,7 @@ export function CopyButton({ value, label = 'Copia' }: { value: string; label?: 
 }
 
 /** Dialogo modale, fuori dal flusso della pagina: può aprirsi anche da dentro un pannello o una tabella. */
-export function Modal({ children, onClose, footer }: { children: ReactNode; onClose: () => void; footer: ReactNode }) {
+export function Modal({ children, onClose, footer, className }: { children: ReactNode; onClose: () => void; footer: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   // chi aveva il fuoco prima dell'apertura: lo riprende alla chiusura
   const opener = useRef(document.activeElement);
@@ -88,7 +88,7 @@ export function Modal({ children, onClose, footer }: { children: ReactNode; onCl
   }, []);
   return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" ref={box}>
+      <div className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" ref={box}>
         <div className="modal__body">{children}</div>
         <div className="modal__foot">{footer}</div>
       </div>

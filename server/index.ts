@@ -1,14 +1,14 @@
-// Portale web di Gestione 365: login con Microsoft (tenant WinTech), pagina iniziale, utenti ammessi.
-// Avvio: `node index.ts` (Node 26 esegue il TypeScript direttamente). Configurazione: config.ts.
+// Portale web di Gestione 365: login con Microsoft (tenant WinTech), l'interfaccia dell'app (build di
+// vite.portal.config.ts) e le API che usa. Avvio: `node index.ts` (Node 26 esegue il TypeScript). Configurazione: config.ts.
 
 import { ConfidentialClientApplication, CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
 import { loadConfig } from './config.ts';
 import { Store } from './db.ts';
-import { deniedPage, helloPage, loginPage, usersPage, type Flash } from './pages.ts';
+import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
 
 const cfg = loadConfig();
@@ -19,14 +19,28 @@ const SCOPES = ['User.Read'];
 const LOGIN_COOKIE = 'g365_login';
 const SESSION_COOKIE = 'g365_session';
 const LOGIN_TTL = 10 * 60_000;
-// Interfaccia (la stessa dell'app Mac, build di vite.portal.config.ts). Senza, resta la pagina di prova.
-const WEB_DIR = process.env.WEB_DIR?.trim() || path.join(import.meta.dirname, 'web');
-const WEB_INDEX = path.join(WEB_DIR, 'index.html');
-const webIndex = existsSync(WEB_INDEX) ? readFileSync(WEB_INDEX, 'utf8') : null;
-/** CSP dell'interfaccia: quella dell'app Mac (src/renderer/index.html), più i limiti di una pagina web. */
-const APP_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const SESSION_TTL = cfg.sessionHours * 3_600_000;
+
+// --- l'interfaccia: senza la build il server non parte ---
+const WEB_DIR = process.env.WEB_DIR?.trim() || path.join(import.meta.dirname, 'web');
+function loadWeb(): { index: string; loginCss: string } {
+  try {
+    const index = readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+    const manifest = JSON.parse(readFileSync(path.join(WEB_DIR, '.vite', 'manifest.json'), 'utf8')) as Record<string, { file: string }>;
+    const entry = Object.entries(manifest).find(([k]) => k.endsWith('styles/login.css'));
+    if (!entry) throw new Error('login.css non è nel manifest');
+    return { index, loginCss: `/${entry[1].file}` };
+  } catch (e) {
+    throw new Error(`Interfaccia non trovata in ${WEB_DIR} (dalla radice: npx vite build -c vite.portal.config.ts): ${(e as Error).message}`);
+  }
+}
+const web = loadWeb();
+/** Le pagine di accesso: foglio e caratteri si servono anche a chi non è entrato. Il resto no. */
+const isPublicAsset = (file: string): boolean => `/assets/${file}` === web.loginCss || /\.woff2?$/.test(file);
+
+/** CSP dell'interfaccia: quella dell'app Mac (src/renderer/index.html), più i limiti di una pagina web. */
+const CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 const msal = new ConfidentialClientApplication({
   auth: {
@@ -44,7 +58,7 @@ app.set('trust proxy', 1); // Traefik davanti
 
 app.use((_req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': CSP,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -55,7 +69,6 @@ app.use((_req, res, next) => {
 });
 
 app.use('/static', express.static(path.join(import.meta.dirname, 'public'), { maxAge: '1h', index: false }));
-app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 
 app.get('/healthz', (_req, res) => {
   res.type('text/plain').send('ok');
@@ -64,6 +77,8 @@ app.get('/healthz', (_req, res) => {
 function log(event: string, data: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }));
 }
+
+const login = (notice?: Notice): string => loginPage(web.loginCss, notice);
 
 function sessionOf(req: Request): { user: SessionUser; expiresAt: Date } | null {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
@@ -80,137 +95,111 @@ interface Authed {
   expiresAt: Date;
 }
 
-/**
- * Utente entrato e ancora ammesso: il ruolo si rilegge a ogni richiesta, così chi viene tolto
- * dall'elenco perde l'accesso subito, non alla scadenza della sessione.
- */
-function authed(req: Request, res: Response): Authed | null {
+/** Utente entrato e ancora ammesso: il ruolo si rilegge a ogni richiesta, così chi viene tolto esce subito. */
+function authOf(req: Request): Authed | null {
   const s = sessionOf(req);
-  if (!s) {
-    if (req.method === 'GET' && req.path === '/') res.type('html').send(loginPage(req.query.uscito ? 'Sei uscito dal portale.' : undefined));
-    else res.redirect('/');
-    return null;
-  }
+  if (!s) return null;
   const role = roleOf(s.user.upn, cfg.adminUsers, store);
-  if (!role) {
-    res.status(403).type('html').send(deniedPage(s.user.upn));
-    return null;
-  }
-  return { user: s.user, role, expiresAt: s.expiresAt };
+  return role ? { user: s.user, role, expiresAt: s.expiresAt } : null;
 }
 
 app.get('/', (req, res) => {
-  const a = authed(req, res);
-  if (!a) return;
-  if (!webIndex) {
-    res.type('html').send(helloPage(a.user, a.role, a.expiresAt));
-    return;
-  }
-  res.set('Content-Security-Policy', APP_CSP).type('html').send(webIndex);
-});
-
-// file dell'interfaccia (script, stili, caratteri): solo a chi è entrato
-app.use('/assets', (req, res, next) => {
-  const s = sessionOf(req);
-  if (!s || !roleOf(s.user.upn, cfg.adminUsers, store)) {
-    res.status(401).type('text/plain').send('Accesso richiesto');
-    return;
-  }
-  res.set('Content-Security-Policy', APP_CSP);
-  next();
-}, express.static(path.join(WEB_DIR, 'assets'), { maxAge: '30d', immutable: true, index: false }));
-
-/** Chi è entrato, per l'interfaccia. */
-app.get('/api/me', (req, res) => {
   const s = sessionOf(req);
   if (!s) {
-    res.status(401).json({ error: 'sessione assente o scaduta' });
+    res.type('html').send(login(req.query.uscito ? { kind: 'ok', text: 'Sei uscito dal portale.' } : undefined));
     return;
   }
-  const role = roleOf(s.user.upn, cfg.adminUsers, store);
-  if (!role) {
-    res.status(403).json({ error: 'non autorizzato' });
+  if (!authOf(req)) {
+    res.status(403).type('html').send(deniedPage(web.loginCss, s.user.upn));
     return;
   }
-  res.json({ upn: s.user.upn, name: s.user.name, role, expiresAt: s.expiresAt.toISOString() });
+  res.type('html').send(web.index);
 });
 
-// --- utenti ammessi (solo amministratori) ---
+// file dell'interfaccia: script e stili solo a chi è entrato; foglio e caratteri delle pagine di accesso a tutti
+app.use(
+  '/assets',
+  (req, res, next) => {
+    if (isPublicAsset(req.path.replace(/^\//, '')) || authOf(req)) return next();
+    res.status(401).type('text/plain').send('Accesso richiesto');
+  },
+  express.static(path.join(WEB_DIR, 'assets'), { maxAge: '30d', immutable: true, index: false }),
+);
 
-const FLASH: Record<string, (upn: string) => Flash> = {
-  aggiunto: (u) => ({ kind: 'ok', text: `${u} aggiunto. Ricorda di assegnarlo anche in Entra, se non l'hai già fatto.` }),
-  presente: (u) => ({ kind: 'err', text: `${u} è già nell'elenco.` }),
-  admin: (u) => ({ kind: 'err', text: `${u} è un amministratore: sta nel file di configurazione, non si cambia da qui.` }),
-  rimosso: (u) => ({ kind: 'ok', text: `${u} non ha più accesso al portale. Toglilo anche in Entra, se non deve più entrare.` }),
-  assente: (u) => ({ kind: 'err', text: `${u} non era nell'elenco.` }),
-  invalido: () => ({ kind: 'err', text: 'Indirizzo non valido: scrivi l\'account completo, per esempio nome@wintechsrl.it.' }),
-};
+// vecchio indirizzo della pagina degli utenti: ora è una finestra dell'interfaccia
+app.get('/utenti', (_req, res) => res.redirect('/'));
 
-function admin(req: Request, res: Response): Authed | null {
-  const a = authed(req, res);
-  if (a && a.role !== 'admin') {
-    res.status(403).type('html').send(deniedPage(a.user.upn));
+// --- API dell'interfaccia (JSON) ---
+
+const api = express.Router();
+api.use(express.json({ limit: '10kb' }));
+
+/** Entrato e ammesso (e amministratore, se richiesto), altrimenti 401/403 in JSON. */
+function apiAuth(req: Request, res: Response, adminOnly = false): Authed | null {
+  const a = authOf(req);
+  if (!a) {
+    res.status(sessionOf(req) ? 403 : 401).json({ error: sessionOf(req) ? 'Non autorizzato' : 'Sessione scaduta: rientra' });
+    return null;
+  }
+  if (adminOnly && a.role !== 'admin') {
+    res.status(403).json({ error: 'Solo gli amministratori del portale' });
     return null;
   }
   return a;
 }
 
-app.get('/utenti', (req, res) => {
-  const a = admin(req, res);
-  if (!a) return;
-  const esito = typeof req.query.esito === 'string' ? FLASH[req.query.esito] : undefined;
-  const upn = typeof req.query.upn === 'string' ? (normalizeUpn(req.query.upn) ?? '') : '';
-  res.type('html').send(
-    usersPage({
-      me: a.user.upn.toLowerCase(),
-      admins: [...cfg.adminUsers].sort(),
-      operators: store.operators(),
-      log: store.recentLog(20),
-      csrf: csrfToken(cfg.sessionSecret, a.user.oid),
-      flash: esito?.(upn),
-    }),
-  );
-});
-
-function back(res: Response, esito: string, upn = ''): void {
-  res.redirect(303, `/utenti?esito=${esito}${upn ? `&upn=${encodeURIComponent(upn)}` : ''}`);
-}
-
-/** Amministratore e modulo autentico (token anti-CSRF), altrimenti risponde e restituisce null. */
-function adminPost(req: Request, res: Response): Authed | null {
-  const a = admin(req, res);
+/** Le scritture vogliono il token anti-CSRF nell'intestazione (lo dà /api/me). */
+function apiWrite(req: Request, res: Response): Authed | null {
+  const a = apiAuth(req, res, true);
   if (!a) return null;
-  if (!csrfOk(cfg.sessionSecret, a.user.oid, (req.body as Record<string, unknown> | undefined)?.csrf)) {
-    log('csrf_rejected', { upn: a.user.upn, path: req.path });
-    res.status(403).type('text/plain').send('Modulo scaduto o non valido: ricarica la pagina e riprova.');
+  if (!csrfOk(cfg.sessionSecret, a.user.oid, req.get('x-csrf-token'))) {
+    log('csrf_rejected', { upn: a.user.upn, path: req.originalUrl });
+    res.status(403).json({ error: 'Richiesta non valida: ricarica la pagina e riprova' });
     return null;
   }
   return a;
 }
 
-app.post('/utenti/aggiungi', (req, res) => {
-  const a = adminPost(req, res);
+api.get('/me', (req, res) => {
+  const a = apiAuth(req, res);
   if (!a) return;
-  const upn = normalizeUpn(String((req.body as Record<string, unknown>).upn ?? ''));
-  if (!upn) return back(res, 'invalido');
-  if (cfg.adminUsers.has(upn)) return back(res, 'admin', upn);
-  if (!store.addOperator(upn, a.user.upn)) return back(res, 'presente', upn);
+  res.json({ upn: a.user.upn, name: a.user.name, role: a.role, expiresAt: a.expiresAt.toISOString(), csrf: csrfToken(cfg.sessionSecret, a.user.oid) });
+});
+
+const usersView = () => ({ admins: [...cfg.adminUsers].sort(), operators: store.operators(), log: store.recentLog(20) });
+
+api.get('/utenti', (req, res) => {
+  if (apiAuth(req, res, true)) res.json(usersView());
+});
+
+api.post('/utenti', (req, res) => {
+  const a = apiWrite(req, res);
+  if (!a) return;
+  const upn = normalizeUpn(String((req.body as { upn?: unknown } | undefined)?.upn ?? ''));
+  if (!upn) return void res.status(400).json({ error: 'Indirizzo non valido: scrivi l’account completo, per esempio nome@wintechsrl.it' });
+  if (cfg.adminUsers.has(upn)) return void res.status(400).json({ error: `${upn} è un amministratore: sta nel file di configurazione` });
+  if (!store.addOperator(upn, a.user.upn)) return void res.status(400).json({ error: `${upn} è già nell’elenco` });
   store.log(a.user.upn, 'operatore aggiunto', upn);
   log('operator_added', { by: a.user.upn, upn });
-  back(res, 'aggiunto', upn);
+  res.json(usersView());
 });
 
-app.post('/utenti/rimuovi', (req, res) => {
-  const a = adminPost(req, res);
+api.delete('/utenti/:upn', (req, res) => {
+  const a = apiWrite(req, res);
   if (!a) return;
-  const upn = normalizeUpn(String((req.body as Record<string, unknown>).upn ?? ''));
-  if (!upn) return back(res, 'invalido');
-  if (cfg.adminUsers.has(upn)) return back(res, 'admin', upn);
-  if (!store.removeOperator(upn)) return back(res, 'assente', upn);
+  const upn = normalizeUpn(String(req.params.upn));
+  if (!upn) return void res.status(400).json({ error: 'Indirizzo non valido' });
+  if (cfg.adminUsers.has(upn)) return void res.status(400).json({ error: `${upn} è un amministratore: sta nel file di configurazione` });
+  if (!store.removeOperator(upn)) return void res.status(404).json({ error: `${upn} non era nell’elenco` });
   store.log(a.user.upn, 'operatore rimosso', upn);
   log('operator_removed', { by: a.user.upn, upn });
-  back(res, 'rimosso', upn);
+  res.json(usersView());
 });
+
+api.use((_req, res) => {
+  res.status(404).json({ error: 'Non trovato' });
+});
+app.use('/api', api);
 
 // --- login con Microsoft ---
 
@@ -236,10 +225,10 @@ app.get('/login', async (_req, res, next) => {
 
 /** Messaggi comprensibili per gli errori più comuni che Microsoft rimanda indietro. */
 function microsoftError(code: string, description: string): string {
-  if (description.includes('AADSTS50105')) return 'Il tuo account non è assegnato all\'app del portale in Entra. Chiedi l\'accesso all\'amministratore.';
+  if (description.includes('AADSTS50105')) return 'Il tuo account non è assegnato all’app del portale in Entra. Chiedi l’accesso all’amministratore.';
   if (description.includes('AADSTS50020') || description.includes('AADSTS700016')) return 'Questo account non appartiene al tenant WinTech.';
   if (code === 'access_denied') return 'Accesso annullato o negato da Microsoft.';
-  return `Microsoft ha rifiutato l'accesso (${code}).`;
+  return `Microsoft ha rifiutato l’accesso (${code}).`;
 }
 
 app.get('/auth/callback', async (req, res, next) => {
@@ -250,12 +239,12 @@ app.get('/auth/callback', async (req, res, next) => {
 
   if (q.error) {
     log('login_error', { code: q.error, description: q.error_description?.slice(0, 200) });
-    res.status(401).type('html').send(loginPage(microsoftError(q.error, q.error_description ?? '')));
+    res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
     return;
   }
   if (!flow || !q.code || q.state !== flow.state) {
     log('login_bad_state');
-    res.status(400).type('html').send(loginPage('Il tentativo di accesso è scaduto o non è valido. Riprova.'));
+    res.status(400).type('html').send(login({ kind: 'err', text: 'Il tentativo di accesso è scaduto o non è valido. Riprova.' }));
     return;
   }
   try {
@@ -275,7 +264,7 @@ app.get('/auth/callback', async (req, res, next) => {
     };
     if (user.tid.toLowerCase() !== cfg.tenantId.toLowerCase() || !user.oid || !user.upn) {
       log('login_wrong_tenant', { tid: user.tid });
-      res.status(403).type('html').send(loginPage('Questo account non appartiene al tenant WinTech.'));
+      res.status(403).type('html').send(login({ kind: 'err', text: 'Questo account non appartiene al tenant WinTech.' }));
       return;
     }
     const role = roleOf(user.upn, cfg.adminUsers, store);
@@ -305,7 +294,7 @@ app.use((_req, res) => {
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   log('error', { message: err instanceof Error ? err.message : String(err) });
-  res.status(500).type('html').send(loginPage('Errore imprevisto. Riprova tra poco.'));
+  res.status(500).type('html').send(login({ kind: 'err', text: 'Errore imprevisto. Riprova tra poco.' }));
 });
 
-app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length, web: Boolean(webIndex) }));
+app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length }));

@@ -3693,3 +3693,55 @@ a.btn--icon {
   color: inherit;
   text-decoration: none;
 }
+.modal--wide {
+  width: min(620px, 100%);
+}
+/* finestra «Utenti ammessi» del portale */
+.pu-add {
+  display: flex;
+  gap: 8px;
+}
+.pu-add .input {
+  flex: 1;
+  min-width: 0;
+}
+.pu-add .btn {
+  height: 38px;
+}
+.pu-list {
+  margin: 0 0 18px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.pu-list .admins__tags {
+  align-items: center;
+}
+.pu-remove {
+  margin: 0;
+}
+.pu-log-label {
+  margin-top: 4px;
+}
+.pu-log {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+.pu-log li {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px solid var(--rule-2);
+}
+.pu-log__when {
+  color: var(--ink-3);
+}
+.pu-log__what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
