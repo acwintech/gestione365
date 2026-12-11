@@ -98,4 +98,6 @@ quindi il comando va scritto nel prompt.
   `npm run dist` solo se richiesto: dura minuti e produce un .dmg da ~200 MB.
 - **`cerca-nei-docs`** → PIANO.md (lungo, è il diario del progetto) e `docs/`.
 - **`verifica-visiva`** → l'anteprima su `http://127.0.0.1:5199` (comando sopra): dati finti, nessun login.
+  **Il portale va provato anche in Firefox** (Andrea lo usa lì): `node ~/Sviluppo/_shared/scripts/firefox.mjs`
+  (`start`, `open`, `cookie`, `eval`, `screenshot`, `stop`), il Firefox installato pilotato via BiDi. agent-browser è solo Chrome.
   Il tema si cambia dalle Impostazioni dell'app. Non usarlo sull'app vera con i tenant reali.
