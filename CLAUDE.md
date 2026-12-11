@@ -38,7 +38,11 @@ L'app vera, con clienti e token reali, si pilota via CDP: procedura in PIANO.md,
 cd server && npm install
 npm run typecheck && npm test    # tsc + node --test
 cp .env.example .env && npm run dev   # http://localhost:3365 (serve un URI di ritorno localhost nell'app Entra)
+npx vite build -c vite.portal.config.ts   # dalla radice: interfaccia del portale in out/portal (WEB_DIR=../out/portal)
 ```
+🛑 **L'interfaccia è una sola.** Il portale non ha una grafica sua: ogni modifica a `src/renderer` vale per l'app Mac
+e per il portale. Una differenza del portale si scrive con `isPortal` (`lib/portal.ts`), mai copiando un componente.
+Attenzione ai nomi di classe: `.portal` è già delle schede Portali (per questo la pagina usa `.web-portal`).
 
 ---
 
@@ -52,6 +56,7 @@ cp .env.example .env && npm run dev   # http://localhost:3365 (serve un URI di r
 | `src/preload/` | espone `Api` al renderer | |
 | `src/renderer/` | React 19: `views/`, `lib/store.ts`, `lib/api.ts`, `styles/app.css` | |
 | `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): login Microsoft, pagina iniziale, utenti ammessi (SQLite) | pacchetto a sé (`server/package.json`), test con `node --test` |
+| `vite.portal.config.ts` | build di **`src/renderer` per il portale** (`VITE_PORTAL=1` → `out/portal`): la stessa interfaccia dell'app Mac | le differenze del portale stanno solo in `lib/portal.ts`, `components/PortalUser.tsx`, `isPortal` e gli stili `.web-portal` |
 | `deploy/` | Dockerfile, compose con le etichette Traefik, `deploy.sh` del portale | si usa sulla VM, vedi `CLAUDE.local.md` |
 
 🛑 **Una funzione nuova del main tocca quattro posti**: handler in `ipc.ts`, firma in `shared/types.ts`,

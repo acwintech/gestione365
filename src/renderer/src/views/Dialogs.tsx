@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CircleCheck, CircleAlert, Monitor, Moon, Sun } from 'lucide-react';
 import { TEXT_SIZES, type AppInfo, type Client, type Theme, type Thresholds } from '@shared/types';
+import { isPortal } from '@/lib/portal';
 import { DEFAULT_THRESHOLDS } from '@core/mailboxes';
 import { Modal } from '@/components/ui';
 
@@ -217,6 +218,8 @@ export function SettingsDialog({ info, theme, onTheme, textSize, onTextSize, onC
         </div>
       </div>
 
+      {!isPortal && (
+        <>
       <div className="field" style={{ marginTop: 22 }}>
         <ClientIdField initial={info.clientId ?? ''} onSave={onClientId} cta="Salva client ID" />
       </div>
@@ -229,6 +232,8 @@ export function SettingsDialog({ info, theme, onTheme, textSize, onTextSize, onC
           {info.dataDir}
         </div>
       </div>
+        </>
+      )}
     </Modal>
   );
 }

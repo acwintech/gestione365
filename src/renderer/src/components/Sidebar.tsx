@@ -3,6 +3,8 @@ import { Monitor, Moon, Plus, Search, Settings, Sun } from 'lucide-react';
 import type { Client, Theme } from '@shared/types';
 import { useClientLights } from '@/lib/lights';
 import { LightDot, Monogram } from './ui';
+import { isPortal } from '@/lib/portal';
+import { PortalUser } from './PortalUser';
 
 const THEME_NEXT: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
 const THEME_LABEL: Record<Theme, string> = { system: 'Tema: come il sistema', light: 'Tema: chiaro', dark: 'Tema: scuro' };
@@ -105,6 +107,7 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
         <button className="btn-new" onClick={onNew} title="Nuovo cliente (⌘N)">
           <Plus size={15} /> Nuovo cliente
         </button>
+        {isPortal && <PortalUser />}
       </div>
     </aside>
   );

@@ -5,6 +5,9 @@ import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { sampleHistory, samplePreviousSnapshot, samplePreviousTenantSnapshot, sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
+import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
+import { applyZoom, isPortal, stored } from './portal';
+
 declare global {
   interface Window {
     api?: Api;
@@ -268,8 +271,40 @@ function createMockApi(): Api {
   };
 }
 
-export const api: Api = window.api ?? createMockApi();
+export const api: Api = window.api ?? (isPortal ? portalApi(createMockApi()) : createMockApi());
 export const isMock = !window.api;
+
+/**
+ * Portale web: per ora i dati sono quelli di esempio (i clienti veri arriveranno con GDAP).
+ * Tema e dimensione del testo restano nel browser, e la dimensione diventa lo zoom della pagina.
+ */
+function portalApi(base: Api): Api {
+  const theme = (stored.get('theme') as Theme | null) ?? 'system';
+  const size = Number(stored.get('textSize')) || DEFAULT_TEXT_SIZE;
+  const zoom = (TEXT_SIZES as readonly number[]).includes(size) ? size : DEFAULT_TEXT_SIZE;
+  applyZoom(zoom);
+  void base.app.setTheme(theme);
+  void base.app.setTextSize(zoom);
+  return {
+    ...base,
+    app: {
+      ...base.app,
+      info: async () => {
+        const r = await base.app.info();
+        return r.ok ? { ok: true, data: { ...r.data, version: __APP_VERSION__ } } : r;
+      },
+      setTheme: async (t) => {
+        stored.set('theme', t);
+        return base.app.setTheme(t);
+      },
+      setTextSize: async (f) => {
+        stored.set('textSize', String(f));
+        applyZoom(f);
+        return base.app.setTextSize(f);
+      },
+    },
+  };
+}
 
 /** Console finta per l'anteprima nel browser: niente PowerShell, risposte di esempio. */
 function mockConsole(): Api['console'] {

@@ -3649,3 +3649,47 @@ a.linkish {
 .out__filter:focus {
   border-color: var(--term-acc);
 }
+
+/* ───────────── portale web (html.web-portal, vedi lib/portal.ts) ───────────── */
+/* niente semafori della finestra Mac da scansare */
+.web-portal .sidebar__top {
+  padding-left: 12px;
+}
+/* la dimensione del testo è lo zoom CSS: l'app resta alta quanto la finestra */
+.web-portal .app {
+  height: calc(100vh / var(--zoom, 1));
+}
+.portal-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.portal-user__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.portal-user__name {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portal-user__sub {
+  font: 500 10.5px/1.4 var(--font-mono);
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+a.btn--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  text-decoration: none;
+}

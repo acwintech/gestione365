@@ -1,0 +1,67 @@
+// La stessa interfaccia dell'app Mac, compilata per il portale web (vite.portal.config.ts, VITE_PORTAL=1).
+// Qui solo ciò che nel browser cambia: utente entrato, uscita, dimensione del testo con lo zoom CSS.
+
+import { useEffect, useState } from 'react';
+
+export const isPortal = import.meta.env.VITE_PORTAL === '1';
+
+if (isPortal) document.documentElement.classList.add('web-portal');
+
+export interface PortalUser {
+  upn: string;
+  name: string;
+  role: 'admin' | 'operator';
+  expiresAt: string;
+}
+
+let me: Promise<PortalUser | null> | null = null;
+
+/** Chi è entrato. Sessione scaduta o tolta: si torna alla pagina di accesso. */
+export function fetchMe(): Promise<PortalUser | null> {
+  me ??= fetch('/api/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(async (r) => {
+      if (r.status === 401 || r.status === 403) {
+        window.location.href = '/';
+        return null;
+      }
+      return r.ok ? ((await r.json()) as PortalUser) : null;
+    })
+    .catch(() => null);
+  return me;
+}
+
+export function usePortalUser(): PortalUser | null {
+  const [user, setUser] = useState<PortalUser | null>(null);
+  useEffect(() => {
+    void fetchMe().then(setUser);
+  }, []);
+  return user;
+}
+
+/**
+ * Nell'app Mac la dimensione del testo è lo zoom di Electron; nel browser è lo zoom CSS della pagina.
+ * L'altezza dell'app si divide per lo stesso fattore (--zoom in app.css), così resta alta quanto la finestra.
+ */
+export function applyZoom(factor: number): void {
+  const root = document.documentElement;
+  root.style.setProperty('zoom', String(factor));
+  root.style.setProperty('--zoom', String(factor));
+}
+
+const KEY = 'g365.portal.';
+export const stored = {
+  get: (k: string): string | null => {
+    try {
+      return localStorage.getItem(KEY + k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string): void => {
+    try {
+      localStorage.setItem(KEY + k, v);
+    } catch {
+      // archiviazione non disponibile: vale solo per questa pagina
+    }
+  },
+};

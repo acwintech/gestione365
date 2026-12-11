@@ -3,6 +3,7 @@
 
 import { ConfidentialClientApplication, CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
 import { loadConfig } from './config.ts';
@@ -18,6 +19,13 @@ const SCOPES = ['User.Read'];
 const LOGIN_COOKIE = 'g365_login';
 const SESSION_COOKIE = 'g365_session';
 const LOGIN_TTL = 10 * 60_000;
+// Interfaccia (la stessa dell'app Mac, build di vite.portal.config.ts). Senza, resta la pagina di prova.
+const WEB_DIR = process.env.WEB_DIR?.trim() || path.join(import.meta.dirname, 'web');
+const WEB_INDEX = path.join(WEB_DIR, 'index.html');
+const webIndex = existsSync(WEB_INDEX) ? readFileSync(WEB_INDEX, 'utf8') : null;
+/** CSP dell'interfaccia: quella dell'app Mac (src/renderer/index.html), più i limiti di una pagina web. */
+const APP_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const SESSION_TTL = cfg.sessionHours * 3_600_000;
 
 const msal = new ConfidentialClientApplication({
@@ -93,7 +101,38 @@ function authed(req: Request, res: Response): Authed | null {
 
 app.get('/', (req, res) => {
   const a = authed(req, res);
-  if (a) res.type('html').send(helloPage(a.user, a.role, a.expiresAt));
+  if (!a) return;
+  if (!webIndex) {
+    res.type('html').send(helloPage(a.user, a.role, a.expiresAt));
+    return;
+  }
+  res.set('Content-Security-Policy', APP_CSP).type('html').send(webIndex);
+});
+
+// file dell'interfaccia (script, stili, caratteri): solo a chi è entrato
+app.use('/assets', (req, res, next) => {
+  const s = sessionOf(req);
+  if (!s || !roleOf(s.user.upn, cfg.adminUsers, store)) {
+    res.status(401).type('text/plain').send('Accesso richiesto');
+    return;
+  }
+  res.set('Content-Security-Policy', APP_CSP);
+  next();
+}, express.static(path.join(WEB_DIR, 'assets'), { maxAge: '30d', immutable: true, index: false }));
+
+/** Chi è entrato, per l'interfaccia. */
+app.get('/api/me', (req, res) => {
+  const s = sessionOf(req);
+  if (!s) {
+    res.status(401).json({ error: 'sessione assente o scaduta' });
+    return;
+  }
+  const role = roleOf(s.user.upn, cfg.adminUsers, store);
+  if (!role) {
+    res.status(403).json({ error: 'non autorizzato' });
+    return;
+  }
+  res.json({ upn: s.user.upn, name: s.user.name, role, expiresAt: s.expiresAt.toISOString() });
 });
 
 // --- utenti ammessi (solo amministratori) ---
@@ -269,4 +308,4 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).type('html').send(loginPage('Errore imprevisto. Riprova tra poco.'));
 });
 
-app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length }));
+app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length, web: Boolean(webIndex) }));

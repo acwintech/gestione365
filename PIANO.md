@@ -432,6 +432,12 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    in SQLite (`/data/portale.db`) gestiti dalla pagina `/utenti` (solo amministratori, moduli con token anti-CSRF,
    ruolo riletto a ogni richiesta: chi viene tolto perde l'accesso subito) o con `node utenti.ts`. Registro degli
    accessi e delle modifiche. In Entra: assegnazione obbligatoria attiva, solo utenti singoli (niente P1).
+   **Interfaccia (11/12/2026)**: il portale mostra **la stessa interfaccia React dell'app Mac** (build
+   `vite.portal.config.ts`, `VITE_PORTAL=1`), con i dati di esempio finché non c'è GDAP (badge «Anteprima · dati di
+   esempio»). Differenze solo dove il browser lo impone: niente spazio per i semafori della finestra, riquadro
+   utente con «Utenti ammessi» ed «Esci» in fondo alla barra laterale, Impostazioni senza client ID e componenti
+   del Mac, dimensione del testo = zoom CSS (con l'altezza dell'app divisa per lo stesso fattore), tema e
+   dimensione salvati nel browser. Gli script e i caratteri si servono solo a chi è entrato.
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.

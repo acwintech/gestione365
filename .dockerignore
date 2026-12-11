@@ -1,5 +1,13 @@
-# Il contesto di build del portale è la radice del repo: entra solo server/ (senza node_modules né .env).
+# Il contesto di build del portale è la radice del repo: entra solo ciò che serve a deploy/Dockerfile.
 *
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.portal.config.ts
+!src/
+src/main
+src/preload
 !server/
 server/node_modules
 server/.env
+server/data
