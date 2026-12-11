@@ -67,7 +67,10 @@ L'app vera, con clienti e token reali, si pilota via CDP: procedura in PIANO.md,
 - **Interfaccia**: colori freddi, moderna, stile terminale di trading con accenti neon; niente palette calde
   né serif. Tema chiaro e scuro. Le misure si prendono con `agent-browser eval`, lo sguardo lo dà `verifica-visiva`.
 - **Release**: versione in `package.json`, sezione «Release x.y ✅» in PIANO.md, `npm run dist`, commit
-  «Release x.y: …». Commit solo su richiesta; il repo non ha remote.
+  «Release x.y: …». Commit e push solo su richiesta.
+- **Git**: repo privato `acwintech/gestione365`, remote `git@github-acwintech:acwintech/gestione365.git`
+  (alias SSH con la chiave di acwintech). Autore dei commit: `acwintech`, impostato nella config locale del
+  repo. 🛑 **L'account gaudioott non deve comparire in questo progetto**: né come autore, né per push o `gh`.
 
 ---
 
