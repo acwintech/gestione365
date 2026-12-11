@@ -426,6 +426,8 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    Entra dell'app Mac** (multi-tenant, già approvata dai clienti: con GDAP servirà proprio lei) con in più la
    piattaforma Web, l'URI di ritorno `https://gestione365.wintechsrl.it/auth/callback` e un segreto client.
    L'elenco degli utenti ammessi gestito da una pagina del portale viene dopo.
+   **Provata l'11/12/2026**: online su https://gestione365.wintechsrl.it (Let's Encrypt), login di Andrea con
+   2FA riuscito, pagina di prova e uscita funzionanti.
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.
