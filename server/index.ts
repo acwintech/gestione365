@@ -1,14 +1,17 @@
-// Portale web di Gestione 365, prima tappa: login con Microsoft (tenant WinTech) e pagina di prova.
+// Portale web di Gestione 365: login con Microsoft (tenant WinTech), pagina iniziale, utenti ammessi.
 // Avvio: `node index.ts` (Node 26 esegue il TypeScript direttamente). Configurazione: config.ts.
 
 import { ConfidentialClientApplication, CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
+import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
 import { loadConfig } from './config.ts';
-import { deniedPage, helloPage, loginPage } from './pages.ts';
+import { Store } from './db.ts';
+import { deniedPage, helloPage, loginPage, usersPage, type Flash } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
 
 const cfg = loadConfig();
+const store = new Store(path.join(cfg.dataDir, 'portale.db'));
 const secure = cfg.baseUrl.startsWith('https://');
 const REDIRECT_URI = `${cfg.baseUrl}/auth/callback`;
 const SCOPES = ['User.Read'];
@@ -44,43 +47,133 @@ app.use((_req, res, next) => {
 });
 
 app.use('/static', express.static(path.join(import.meta.dirname, 'public'), { maxAge: '1h', index: false }));
+app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 
 app.get('/healthz', (_req, res) => {
   res.type('text/plain').send('ok');
 });
 
-function currentUser(req: Request): SessionUser | null {
-  return verify<SessionUser>(cfg.sessionSecret, parseCookies(req.headers.cookie)[SESSION_COOKIE]);
-}
-
 function log(event: string, data: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }));
 }
 
-app.get('/', (req, res) => {
-  const user = currentUser(req);
-  if (!user) {
-    const msg = req.query.uscito ? 'Sei uscito dal portale.' : undefined;
-    res.type('html').send(loginPage(msg));
-    return;
-  }
-  if (!cfg.allowedUsers.has(user.upn.toLowerCase())) {
-    res.status(403).type('html').send(deniedPage(user.upn));
-    return;
-  }
-  res.type('html').send(helloPage(user, sessionExpiry(req) ?? new Date()));
-});
-
-/** Scadenza della sessione letta dal cookie (il payload è leggibile, la firma l'ha già verificata currentUser). */
-function sessionExpiry(req: Request): Date | null {
+function sessionOf(req: Request): { user: SessionUser; expiresAt: Date } | null {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-  try {
-    const { exp } = JSON.parse(Buffer.from(token!.split('.')[0]!, 'base64url').toString('utf8')) as { exp: number };
-    return new Date(exp);
-  } catch {
+  const user = verify<SessionUser>(cfg.sessionSecret, token);
+  if (!user) return null;
+  // il payload è leggibile: la firma l'ha appena verificata verify()
+  const { exp } = JSON.parse(Buffer.from(token!.split('.')[0]!, 'base64url').toString('utf8')) as { exp: number };
+  return { user, expiresAt: new Date(exp) };
+}
+
+interface Authed {
+  user: SessionUser;
+  role: Exclude<Role, null>;
+  expiresAt: Date;
+}
+
+/**
+ * Utente entrato e ancora ammesso: il ruolo si rilegge a ogni richiesta, così chi viene tolto
+ * dall'elenco perde l'accesso subito, non alla scadenza della sessione.
+ */
+function authed(req: Request, res: Response): Authed | null {
+  const s = sessionOf(req);
+  if (!s) {
+    if (req.method === 'GET' && req.path === '/') res.type('html').send(loginPage(req.query.uscito ? 'Sei uscito dal portale.' : undefined));
+    else res.redirect('/');
     return null;
   }
+  const role = roleOf(s.user.upn, cfg.adminUsers, store);
+  if (!role) {
+    res.status(403).type('html').send(deniedPage(s.user.upn));
+    return null;
+  }
+  return { user: s.user, role, expiresAt: s.expiresAt };
 }
+
+app.get('/', (req, res) => {
+  const a = authed(req, res);
+  if (a) res.type('html').send(helloPage(a.user, a.role, a.expiresAt));
+});
+
+// --- utenti ammessi (solo amministratori) ---
+
+const FLASH: Record<string, (upn: string) => Flash> = {
+  aggiunto: (u) => ({ kind: 'ok', text: `${u} aggiunto. Ricorda di assegnarlo anche in Entra, se non l'hai già fatto.` }),
+  presente: (u) => ({ kind: 'err', text: `${u} è già nell'elenco.` }),
+  admin: (u) => ({ kind: 'err', text: `${u} è un amministratore: sta nel file di configurazione, non si cambia da qui.` }),
+  rimosso: (u) => ({ kind: 'ok', text: `${u} non ha più accesso al portale. Toglilo anche in Entra, se non deve più entrare.` }),
+  assente: (u) => ({ kind: 'err', text: `${u} non era nell'elenco.` }),
+  invalido: () => ({ kind: 'err', text: 'Indirizzo non valido: scrivi l\'account completo, per esempio nome@wintechsrl.it.' }),
+};
+
+function admin(req: Request, res: Response): Authed | null {
+  const a = authed(req, res);
+  if (a && a.role !== 'admin') {
+    res.status(403).type('html').send(deniedPage(a.user.upn));
+    return null;
+  }
+  return a;
+}
+
+app.get('/utenti', (req, res) => {
+  const a = admin(req, res);
+  if (!a) return;
+  const esito = typeof req.query.esito === 'string' ? FLASH[req.query.esito] : undefined;
+  const upn = typeof req.query.upn === 'string' ? (normalizeUpn(req.query.upn) ?? '') : '';
+  res.type('html').send(
+    usersPage({
+      me: a.user.upn.toLowerCase(),
+      admins: [...cfg.adminUsers].sort(),
+      operators: store.operators(),
+      log: store.recentLog(20),
+      csrf: csrfToken(cfg.sessionSecret, a.user.oid),
+      flash: esito?.(upn),
+    }),
+  );
+});
+
+function back(res: Response, esito: string, upn = ''): void {
+  res.redirect(303, `/utenti?esito=${esito}${upn ? `&upn=${encodeURIComponent(upn)}` : ''}`);
+}
+
+/** Amministratore e modulo autentico (token anti-CSRF), altrimenti risponde e restituisce null. */
+function adminPost(req: Request, res: Response): Authed | null {
+  const a = admin(req, res);
+  if (!a) return null;
+  if (!csrfOk(cfg.sessionSecret, a.user.oid, (req.body as Record<string, unknown> | undefined)?.csrf)) {
+    log('csrf_rejected', { upn: a.user.upn, path: req.path });
+    res.status(403).type('text/plain').send('Modulo scaduto o non valido: ricarica la pagina e riprova.');
+    return null;
+  }
+  return a;
+}
+
+app.post('/utenti/aggiungi', (req, res) => {
+  const a = adminPost(req, res);
+  if (!a) return;
+  const upn = normalizeUpn(String((req.body as Record<string, unknown>).upn ?? ''));
+  if (!upn) return back(res, 'invalido');
+  if (cfg.adminUsers.has(upn)) return back(res, 'admin', upn);
+  if (!store.addOperator(upn, a.user.upn)) return back(res, 'presente', upn);
+  store.log(a.user.upn, 'operatore aggiunto', upn);
+  log('operator_added', { by: a.user.upn, upn });
+  back(res, 'aggiunto', upn);
+});
+
+app.post('/utenti/rimuovi', (req, res) => {
+  const a = adminPost(req, res);
+  if (!a) return;
+  const upn = normalizeUpn(String((req.body as Record<string, unknown>).upn ?? ''));
+  if (!upn) return back(res, 'invalido');
+  if (cfg.adminUsers.has(upn)) return back(res, 'admin', upn);
+  if (!store.removeOperator(upn)) return back(res, 'assente', upn);
+  store.log(a.user.upn, 'operatore rimosso', upn);
+  log('operator_removed', { by: a.user.upn, upn });
+  back(res, 'rimosso', upn);
+});
+
+// --- login con Microsoft ---
 
 app.get('/login', async (_req, res, next) => {
   try {
@@ -138,7 +231,7 @@ app.get('/auth/callback', async (req, res, next) => {
     const user: SessionUser = {
       oid: String(claims.oid ?? ''),
       tid: String(claims.tid ?? ''),
-      upn: String(claims.preferred_username ?? result.account?.username ?? ''),
+      upn: String(claims.preferred_username ?? result.account?.username ?? '').toLowerCase(),
       name: String(claims.name ?? ''),
     };
     if (user.tid.toLowerCase() !== cfg.tenantId.toLowerCase() || !user.oid || !user.upn) {
@@ -146,8 +239,10 @@ app.get('/auth/callback', async (req, res, next) => {
       res.status(403).type('html').send(loginPage('Questo account non appartiene al tenant WinTech.'));
       return;
     }
-    const allowed = cfg.allowedUsers.has(user.upn.toLowerCase());
-    log(allowed ? 'login_ok' : 'login_denied', { upn: user.upn });
+    const role = roleOf(user.upn, cfg.adminUsers, store);
+    log(role ? 'login_ok' : 'login_denied', { upn: user.upn, role });
+    store.log(user.upn, role ? 'accesso' : 'accesso negato', role === 'admin' ? 'amministratore' : role ? 'operatore' : 'non in elenco');
+    if (role === 'operator') store.touchLogin(user.upn);
     res.set('Set-Cookie', [
       clearLogin,
       cookie(SESSION_COOKIE, sign(cfg.sessionSecret, user, SESSION_TTL), { secure, maxAgeSec: SESSION_TTL / 1000 }),
@@ -159,8 +254,8 @@ app.get('/auth/callback', async (req, res, next) => {
 });
 
 app.get('/logout', (req, res) => {
-  const user = currentUser(req);
-  if (user) log('logout', { upn: user.upn });
+  const s = sessionOf(req);
+  if (s) log('logout', { upn: s.user.upn });
   res.set('Set-Cookie', cookie(SESSION_COOKIE, '', { secure, maxAgeSec: 0 }));
   res.redirect('/?uscito=1');
 });
@@ -171,7 +266,7 @@ app.use((_req, res) => {
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   log('error', { message: err instanceof Error ? err.message : String(err) });
-  res.status(500).type('html').send(loginPage('Errore durante l\'accesso. Riprova tra poco.'));
+  res.status(500).type('html').send(loginPage('Errore imprevisto. Riprova tra poco.'));
 });
 
-app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, allowed: cfg.allowedUsers.size }));
+app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length }));

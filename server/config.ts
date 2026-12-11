@@ -12,8 +12,10 @@ export interface Config {
   tenantId: string;
   /** Chiave per firmare i cookie di sessione (almeno 32 caratteri). */
   sessionSecret: string;
-  /** Utenti ammessi (UPN, minuscolo). Vuoto = nessuno: il portale non fa entrare chi non è in elenco. */
-  allowedUsers: Set<string>;
+  /** Amministratori del portale (UPN, minuscolo): entrano sempre e gestiscono gli utenti ammessi. */
+  adminUsers: Set<string>;
+  /** Cartella dei dati (database). */
+  dataDir: string;
   sessionHours: number;
 }
 
@@ -33,13 +35,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     clientSecret: need('CLIENT_SECRET'),
     tenantId: need('TENANT_ID'),
     sessionSecret: need('SESSION_SECRET'),
-    allowedUsers: new Set(
-      (env.ALLOWED_USERS ?? '')
+    adminUsers: new Set(
+      need('ADMIN_USERS')
         .split(/[,;\s]+/)
         .map((u) => u.trim().toLowerCase())
         .filter(Boolean),
     ),
     sessionHours: Number(env.SESSION_HOURS ?? 8),
+    dataDir: env.DATA_DIR?.trim() || '/data',
   };
   if (missing.length) throw new Error(`Variabili mancanti: ${missing.join(', ')}`);
   if (!GUID.test(cfg.clientId)) throw new Error('CLIENT_ID non è un GUID');

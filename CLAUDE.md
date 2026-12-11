@@ -51,7 +51,7 @@ cp .env.example .env && npm run dev   # http://localhost:3365 (serve un URI di r
 | `src/shared/types.ts` | l'interfaccia `Api` tra renderer e main | |
 | `src/preload/` | espone `Api` al renderer | |
 | `src/renderer/` | React 19: `views/`, `lib/store.ts`, `lib/api.ts`, `styles/app.css` | |
-| `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): per ora login Microsoft e pagina di prova | pacchetto a sé (`server/package.json`), test con `node --test` |
+| `server/` | **portale web** (Express 5 + MSAL, Node 26 che esegue il TypeScript direttamente): login Microsoft, pagina iniziale, utenti ammessi (SQLite) | pacchetto a sé (`server/package.json`), test con `node --test` |
 | `deploy/` | Dockerfile, compose con le etichette Traefik, `deploy.sh` del portale | si usa sulla VM, vedi `CLAUDE.local.md` |
 
 🛑 **Una funzione nuova del main tocca quattro posti**: handler in `ipc.ts`, firma in `shared/types.ts`,

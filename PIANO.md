@@ -428,6 +428,10 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    L'elenco degli utenti ammessi gestito da una pagina del portale viene dopo.
    **Provata l'11/12/2026**: online su https://gestione365.wintechsrl.it (Let's Encrypt), login di Andrea con
    2FA riuscito, pagina di prova e uscita funzionanti.
+   **Utenti ammessi (11/12/2026)**: amministratori fissi in `ADMIN_USERS` (nessuno può chiudersi fuori), operatori
+   in SQLite (`/data/portale.db`) gestiti dalla pagina `/utenti` (solo amministratori, moduli con token anti-CSRF,
+   ruolo riletto a ogni richiesta: chi viene tolto perde l'accesso subito) o con `node utenti.ts`. Registro degli
+   accessi e delle modifiche. In Entra: assegnazione obbligatoria attiva, solo utenti singoli (niente P1).
 2. Clienti da Partner Center (GDAP) e letture Graph.
 3. Exchange e Console con pwsh nel container.
 4. PDF e scritture (amministratori, licenze), registro per utente.

@@ -38,16 +38,18 @@ describe('configurazione', () => {
     CLIENT_SECRET: 's',
     TENANT_ID: '66666666-7777-8888-9999-000000000000',
     SESSION_SECRET: SECRET,
-    ALLOWED_USERS: 'Mario.Rossi@Example.it, luca@example.it',
+    ADMIN_USERS: 'Mario.Rossi@Example.it, luca@example.it',
   };
   it('normalizza indirizzo e utenti ammessi', () => {
     const c = loadConfig(base);
     assert.equal(c.baseUrl, 'https://gestione365.example.it');
-    assert.deepEqual([...c.allowedUsers], ['mario.rossi@example.it', 'luca@example.it']);
+    assert.deepEqual([...c.adminUsers], ['mario.rossi@example.it', 'luca@example.it']);
+    assert.equal(c.dataDir, '/data');
   });
   it('non parte se manca qualcosa o se la chiave è corta', () => {
     assert.throws(() => loadConfig({ ...base, CLIENT_SECRET: '' }), /CLIENT_SECRET/);
     assert.throws(() => loadConfig({ ...base, SESSION_SECRET: 'corta' }), /SESSION_SECRET/);
     assert.throws(() => loadConfig({ ...base, TENANT_ID: 'wintech' }), /TENANT_ID/);
+    assert.throws(() => loadConfig({ ...base, ADMIN_USERS: '' }), /ADMIN_USERS/);
   });
 });
