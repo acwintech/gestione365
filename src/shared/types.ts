@@ -12,6 +12,8 @@ export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
 export type { ClientLight, Light } from '@core/overview';
+export type { GdapPhase, GdapRelationship } from '@core/gdap';
+import type { GdapRelationship } from '@core/gdap';
 
 export type ClientStatus =
   | 'nuovo' //           mai collegato
@@ -32,6 +34,46 @@ export interface Client {
   lastError?: string;
   /** Soglie di valutazione proprie del cliente. Assenti = quelle predefinite (DEFAULT_THRESHOLDS). */
   thresholds?: Thresholds;
+  /**
+   * Relazione GDAP con cui si entra nel cliente (account partner al posto di un suo amministratore). Su un cliente
+   * appena richiesto c'è già, senza tenant: il tenant arriva quando il cliente accetta.
+   */
+  gdapId?: string;
+}
+
+/** L'account partner (tenant CSP) con cui si lavora sui clienti via GDAP. */
+export interface PartnerStatus {
+  /** null = nessun account partner collegato. */
+  upn: string | null;
+  tenantId: string | null;
+  /** Gruppo di sicurezza che riceve i ruoli delle relazioni (GDAP-Gestione365); null se non trovato. */
+  group: { id: string; name: string } | null;
+  /** L'ultimo problema (accesso scaduto, permesso mancante…), da mostrare così com'è. */
+  error: string | null;
+}
+
+/** Una relazione GDAP con il cliente dell'app che le corrisponde (per tenant o per relazione). */
+export interface GdapRow extends GdapRelationship {
+  clientId: string | null;
+  clientName: string | null;
+  /** Cosa manca per lavorare (ruoli, scadenza, relazione chiusa…), o null. */
+  problem: string | null;
+}
+
+export interface GdapOverview {
+  rows: GdapRow[];
+  /** Relazioni attive il cui cliente non è ancora nell'app: «N nuovi clienti in Partner Center». */
+  newClients: number;
+  /** Quando sono state lette. */
+  readAt: string;
+}
+
+export interface GdapRequestResult {
+  relationship: GdapRelationship;
+  /** Il cliente nell'app, in attesa che accetti. */
+  client: Client;
+  /** Il testo da mandare al cliente, con il link. */
+  text: string;
 }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
@@ -211,6 +253,26 @@ export interface Api {
     /** Interrompe il comando in corso chiudendo la sessione (PowerShell non ha un «Ctrl+C» da qui). */
     stop(id: string): Promise<Result<ConsoleStatus>>;
     log(id: string): Promise<Result<ConsoleLogEntry[]>>;
+  };
+  /** Accesso partner (GDAP): account partner, relazioni con i clienti, richieste e collegamento. */
+  partner: {
+    status(): Promise<Result<PartnerStatus>>;
+    /** App Mac: accesso con l'account partner in una finestra. Portale: lo collega un amministratore da una pagina. */
+    connect(): Promise<Result<PartnerStatus>>;
+    /** Toglie l'account partner: i clienti collegati via GDAP vanno ricollegati. */
+    disconnect(): Promise<Result<PartnerStatus>>;
+    /** Relazioni GDAP lette dal tenant CSP, abbinate ai clienti dell'app. */
+    relationships(): Promise<Result<GdapOverview>>;
+    /**
+     * Nuova relazione con il modello di ruoli, pronta per il cliente. `clientId`: un cliente già nell'app (la relazione
+     * vale solo per il suo tenant); senza, si crea il cliente `name` in attesa.
+     */
+    request(input: { name: string; clientId?: string }): Promise<Result<GdapRequestResult>>;
+    /**
+     * Collega il cliente di una relazione attiva: ruoli al gruppo, cliente nell'app (creato se manca), consenso
+     * dell'app se serve, accesso con l'account partner. Se il gruppo non è ancora attivo lo dice e si riprova dopo.
+     */
+    link(relationshipId: string): Promise<Result<Client>>;
   };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;

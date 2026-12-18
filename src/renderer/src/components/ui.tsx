@@ -64,6 +64,23 @@ export function CopyButton({ value, label = 'Copia' }: { value: string; label?: 
   );
 }
 
+/** Bottone di copia con l'etichetta visibile: dove copiare è l'azione principale (link d'invito, testo della mail). */
+export function CopyTextButton({ value, label }: { value: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      className="btn btn--sm"
+      onClick={() => {
+        void navigator.clipboard.writeText(value);
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      }}
+    >
+      {done ? <Check size={13} /> : <Copy size={13} />} {done ? 'Copiato' : label}
+    </button>
+  );
+}
+
 /** Dialogo modale, fuori dal flusso della pagina: può aprirsi anche da dentro un pannello o una tabella. */
 export function Modal({ children, onClose, footer, className }: { children: ReactNode; onClose: () => void; footer: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null);

@@ -80,6 +80,8 @@ const MIGRATIONS: string[] = [
    CREATE INDEX console_log_client ON console_log (client_id, at DESC);`,
   // v6 — quali comandi del registro modificavano (JSON dei cmdlet); NULL = registrato prima, non si sa
   `ALTER TABLE console_log ADD COLUMN writes TEXT;`,
+  // v7 — relazione GDAP con cui si entra nel cliente (account partner); NULL = login con un admin del cliente
+  `ALTER TABLE clients ADD COLUMN gdap_id TEXT;`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -100,6 +102,7 @@ interface ClientRow {
   last_error: string | null;
   /** JSON delle soglie personalizzate, o NULL. */
   thresholds: string | null;
+  gdap_id: string | null;
 }
 
 /** Dati interni del cliente: in più rispetto a Client, partizione e account MSAL. */
@@ -126,6 +129,7 @@ function toRecord(r: ClientRow): ClientRecord {
     consentAt: u(r.consent_at),
     lastError: u(r.last_error),
     thresholds: r.thresholds ? resolveThresholds(JSON.parse(r.thresholds)) : undefined,
+    gdapId: u(r.gdap_id),
   };
 }
 
@@ -146,6 +150,7 @@ const COLUMNS: Record<string, string> = {
   loggedAt: 'logged_at',
   consentAt: 'consent_at',
   lastError: 'last_error',
+  gdapId: 'gdap_id',
 };
 
 export class Store {

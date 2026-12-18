@@ -52,3 +52,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!(cfg.sessionHours > 0 && cfg.sessionHours <= 24)) throw new Error('SESSION_HOURS fra 1 e 24');
   return cfg;
 }
+
+/**
+ * Accesso partner (GDAP) con l'account di servizio del tenant CSP: facoltativo. Senza queste due variabili il portale
+ * lavora come prima, solo sul tenant WinTech.
+ */
+export interface PartnerConfig {
+  /** Tenant CSP (dove sta l'account di servizio e le relazioni GDAP). */
+  tenantId: string;
+  /** Chiave della cache dei token dell'account di servizio (almeno 32 caratteri), distinta da SESSION_SECRET. */
+  key: string;
+}
+
+export function loadPartnerConfig(env: NodeJS.ProcessEnv = process.env): PartnerConfig | null {
+  const tenantId = env.PARTNER_TENANT_ID?.trim() ?? '';
+  const key = env.PARTNER_KEY?.trim() ?? '';
+  if (!tenantId && !key) return null;
+  if (!GUID.test(tenantId)) throw new Error('PARTNER_TENANT_ID non è un GUID');
+  if (key.length < 32) throw new Error('PARTNER_KEY troppo corta (minimo 32 caratteri)');
+  if (key === env.SESSION_SECRET?.trim()) throw new Error('PARTNER_KEY deve essere diversa da SESSION_SECRET');
+  return { tenantId, key };
+}

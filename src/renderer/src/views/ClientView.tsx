@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Ellipsis, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Ellipsis, Handshake, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import type { ChangeSet, Client, Portal } from '@shared/types';
 import { api } from '@/lib/api';
 import { isPortal } from '@/lib/portal';
@@ -12,7 +12,9 @@ import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
 import { Console } from './Console';
 import { AdminsPanel } from './Admins';
-import { CopyButton, Menu, Monogram, StatusBadge } from '@/components/ui';
+import { CopyButton, CopyTextButton, Menu, Monogram, StatusBadge } from '@/components/ui';
+import { loadRelationships, usePartner } from '@/lib/partner';
+import { inviteText, PHASE_LABEL } from '@core/gdap';
 import { useToast } from '@/components/toasts';
 
 const TABS = [
@@ -33,9 +35,11 @@ interface Props {
   onRename: () => void;
   onRemove: () => void;
   onThresholds: () => void;
+  /** Richiesta di relazione GDAP per questo cliente. */
+  onGdapRequest: () => void;
 }
 
-export function ClientView({ client, state, tab, onTab, onRename, onRemove, onThresholds }: Props) {
+export function ClientView({ client, state, tab, onTab, onRename, onRemove, onThresholds, onGdapRequest }: Props) {
   const busy = state.busy[client.id];
   const linked = client.status === 'collegato';
 
@@ -85,6 +89,11 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
                 <button onClick={() => (close(), state.consent(client.id))} disabled={!!busy}>
                   <ShieldCheck size={14} /> Ripeti consenso admin
                 </button>
+                {!isPortal && !client.gdapId && (
+                  <button onClick={() => (close(), onGdapRequest())} title="Crea la relazione GDAP e il link da mandare al cliente">
+                    <Handshake size={14} /> Richiedi relazione GDAP…
+                  </button>
+                )}
                 <hr />
                 <button onClick={() => (close(), onThresholds())}>
                   <SlidersHorizontal size={14} /> Soglie…
@@ -159,7 +168,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
     // il riepilogo delle licenze dipende anche dalle caselle (le condivise): si rilegge quando cambiano
     if (client.status !== 'nuovo') void refreshTenantSummaries();
   }, [client.id, client.status, reportAt]);
-  if (client.status === 'nuovo') return <ConnectGuide client={client} busy={busy} state={state} />;
+  if (client.status === 'nuovo') return client.gdapId ? <GdapGuide client={client} busy={busy} state={state} /> : <ConnectGuide client={client} busy={busy} state={state} />;
   const s = report?.summary;
   const attention = s ? s.crit + s.warn : 0;
   const wasted = tenant?.wastedLicenses ?? 0;
@@ -432,6 +441,81 @@ function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; st
         <p className="muted" style={{ fontSize: 13, margin: '12px 0 0' }}>
           Il cliente può revocare l’accesso quando vuole da Entra → Applicazioni aziendali.
         </p>
+      </aside>
+    </div>
+  );
+}
+
+/** Cliente con la relazione GDAP richiesta: si aspetta che la accetti, poi si collega con l'account partner. */
+function GdapGuide({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
+  const partner = usePartner();
+  const row = partner.overview?.rows.find((r) => r.id === client.gdapId);
+  const ready = row?.phase === 'attiva' || row?.phase === 'in-scadenza';
+  const working = busy === 'consent' || busy === 'login';
+  useEffect(() => {
+    void loadRelationships();
+  }, [client.id]);
+  return (
+    <div className="grid-2">
+      <section>
+        <h2 className="section-title" style={{ fontSize: 26 }}>
+          Collega {client.name} via GDAP
+        </h2>
+        <ol className="steps">
+          <li>
+            <b>Il cliente accetta</b>
+            <p>
+              Un suo Amministratore globale apre il link della relazione <span className="mono">{row?.name ?? 'GDAP'}</span> e la approva in Microsoft 365. Il link vale una
+              volta sola: mandalo solo a lui.
+            </p>
+          </li>
+          <li>
+            <b>Collega</b>
+            <p>
+              L’app assegna i ruoli della relazione al gruppo degli operatori e dà il consenso dell’app con l’account partner: al massimo una finestra Microsoft con
+              «Accetto».
+            </p>
+          </li>
+          <li>
+            <b>Pronto</b>
+            <p>Da lì il cliente si apre con l’account partner, senza account nel suo tenant.</p>
+          </li>
+        </ol>
+        <div className="panel__actions">
+          <button className="btn btn--primary" onClick={() => state.login(client.id)} disabled={!!busy || (!!row && !ready)}>
+            {working ? <LoaderCircle size={15} className="spin" /> : <Handshake size={15} />}
+            {working ? 'Collegamento…' : 'Collega via GDAP'}
+          </button>
+          <button className="btn" onClick={() => void loadRelationships()} disabled={partner.loading}>
+            <RefreshCw size={14} className={partner.loading ? 'spin' : undefined} /> Controlla lo stato
+          </button>
+        </div>
+      </section>
+
+      <aside className="card panel" style={{ alignSelf: 'start' }}>
+        <div className="panel__head">
+          <div>
+            <span className="panel__tag">gdap / relazione</span>
+            <h2 className="section-title" style={{ fontSize: 18 }}>
+              {row ? PHASE_LABEL[row.phase] : partner.status?.upn ? 'Stato non letto' : 'Account partner non collegato'}
+            </h2>
+          </div>
+        </div>
+        {row?.inviteUrl && (row.phase === 'in-attesa' || row.phase === 'bozza') && (
+          <>
+            <p className="muted" style={{ fontSize: 13, margin: '0 0 10px' }}>
+              Il cliente non l’ha ancora accettata. Link da mandare:
+            </p>
+            <div className="mono selectable gdap__link">{row.inviteUrl}</div>
+            <div className="panel__actions">
+              <CopyTextButton value={row.inviteUrl} label="Copia link" />
+              <CopyTextButton value={inviteText(row, row.inviteUrl)} label="Copia testo della mail" />
+            </div>
+          </>
+        )}
+        {row?.problem && <p className="txt-crit" style={{ fontSize: 13, margin: 0 }}>{row.problem}</p>}
+        {ready && !row?.problem && <p className="muted" style={{ fontSize: 13, margin: 0 }}>Accettata da {row?.customerName ?? 'il cliente'}: premi «Collega via GDAP».</p>}
+        {!partner.status?.upn && <p className="muted" style={{ fontSize: 13, margin: 0 }}>Collega l’account partner dalla pagina «Accesso partner» nella barra a sinistra.</p>}
       </aside>
     </div>
   );

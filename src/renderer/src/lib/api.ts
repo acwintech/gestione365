@@ -1,8 +1,9 @@
-import type { Api, AppInfo, Client, ClientSummary, ConsoleLogEntry, ConsoleStatus, ConsoleTable, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
+import type { Api, AppInfo, Client, ClientSummary, GdapRow, PartnerStatus, ConsoleLogEntry, ConsoleStatus, ConsoleTable, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
 import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { inviteText, relationshipName, relationshipProblem, toRelationship, GDAP_ROLES, type RawRelationship } from '@core/gdap';
 import { sampleHistory, samplePreviousSnapshot, samplePreviousTenantSnapshot, sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
 import { isPortal } from './portal';
@@ -114,6 +115,23 @@ function createMockApi(): Api {
   };
   const tenantListeners = new Set<(p: TenantProgress) => void>();
   const tenantRunning = new Set<string>();
+
+  // accesso partner (GDAP): un account collegato e qualche relazione in stati diversi
+  let partner: PartnerStatus = { upn: 'operatore@wintechpartner.onmicrosoft.com', tenantId: '0b7e1f00-0000-4000-8000-00000000c5b0', group: { id: 'g1', name: 'GDAP-Gestione365' }, error: null };
+  const allRoles = GDAP_ROLES.map((r) => ({ roleDefinitionId: r.id }));
+  const relId = (n: number) => `${String(n).padStart(8, '0')}-1111-4222-8333-444444444444-0b7e1f00-0000-4000-8000-00000000c5b0`;
+  let rels: RawRelationship[] = [
+    { id: relId(1), displayName: 'studioferri-wintech', status: 'active', autoExtendDuration: 'P180D', endDateTime: iso(-60 * 24 * 600), createdDateTime: iso(60 * 24 * 30), customer: { tenantId: clients[0].tenantId, displayName: clients[0].tenantName }, accessDetails: { unifiedRoles: allRoles } },
+    { id: relId(2), displayName: 'farmaciacentrale-wintech', status: 'active', autoExtendDuration: 'P180D', endDateTime: iso(-60 * 24 * 700), createdDateTime: iso(60 * 24 * 3), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: allRoles } },
+    { id: relId(3), displayName: 'studiobianchi-wintech', status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: iso(60 * 5), customer: null, accessDetails: { unifiedRoles: allRoles } },
+    { id: relId(4), displayName: 'wintechadmin', status: 'active', autoExtendDuration: 'PT0S', endDateTime: iso(-60 * 24 * 20), createdDateTime: iso(60 * 24 * 345), customer: { tenantId: '4a5b6c7d-0000-4000-8000-0000000000aa', displayName: 'Notaio Verdi' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
+  ];
+  const gdapRows = (): GdapRow[] =>
+    rels.map((raw) => {
+      const r = toRelationship(raw);
+      const c = clients.find((x) => x.gdapId === r.id) ?? clients.find((x) => r.customerTenantId && x.tenantId === r.customerTenantId);
+      return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
+    });
 
   return {
     app: {
@@ -256,6 +274,51 @@ function createMockApi(): Api {
         return ok(true as const);
       },
       setLicenses: async () => (await wait(700), ok(true as const)),
+    },
+    partner: {
+      status: async () => (await wait(), ok({ ...partner })),
+      connect: async () => {
+        await wait(900);
+        partner = { upn: 'operatore@wintechpartner.onmicrosoft.com', tenantId: '0b7e1f00-0000-4000-8000-00000000c5b0', group: { id: 'g1', name: 'GDAP-Gestione365' }, error: null };
+        return ok({ ...partner });
+      },
+      disconnect: async () => {
+        partner = { upn: null, tenantId: null, group: null, error: null };
+        return ok({ ...partner });
+      },
+      relationships: async () => {
+        await wait(600);
+        if (!partner.upn) return { ok: false, error: 'Collega prima l’account partner: Impostazioni › Accesso partner (GDAP)' };
+        const rows = gdapRows();
+        const fresh = new Set(rows.filter((r) => r.phase === 'attiva' && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
+        return ok({ rows, newClients: fresh.size, readAt: new Date().toISOString() });
+      },
+      request: async ({ name, clientId: cid }) => {
+        await wait(900);
+        let c = cid ? clients.find((x) => x.id === cid) : undefined;
+        if (!c) {
+          c = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString() };
+          clients = [...clients, c];
+        }
+        const raw: RawRelationship = { id: relId(rels.length + 1), displayName: relationshipName(c.name, rels.map((r) => r.displayName)), status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: new Date().toISOString(), customer: null, accessDetails: { unifiedRoles: allRoles } };
+        rels = [raw, ...rels];
+        c.gdapId = raw.id;
+        const rel = toRelationship(raw);
+        return ok({ relationship: rel, client: { ...c }, text: inviteText(rel, rel.inviteUrl!) });
+      },
+      link: async (id) => {
+        await wait(1200);
+        const r = toRelationship(rels.find((x) => x.id === id)!);
+        if (r.phase !== 'attiva') return { ok: false, error: `La relazione «${r.name}» non è ancora attiva` };
+        if (r.missingAppRoles.length) return { ok: false, error: relationshipProblem(r)! };
+        let c = clients.find((x) => x.gdapId === id) ?? clients.find((x) => x.tenantId === r.customerTenantId);
+        if (!c) {
+          c = { id: crypto.randomUUID(), name: r.customerName ?? r.name, status: 'nuovo', createdAt: new Date().toISOString() };
+          clients = [...clients, c];
+        }
+        Object.assign(c, { gdapId: id, tenantId: r.customerTenantId, tenantName: r.customerName, tenantDomain: `${r.name.replace('-wintech', '')}.onmicrosoft.com`, upn: partner.upn, status: 'collegato', loggedAt: new Date().toISOString(), lastError: undefined });
+        return ok({ ...c });
+      },
     },
     events: {
       onSyncProgress(cb) {

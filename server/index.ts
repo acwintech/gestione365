@@ -7,7 +7,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
-import { loadConfig } from './config.ts';
+import { loadConfig, loadPartnerConfig } from './config.ts';
+import { SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
 import { Store } from './db.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
@@ -50,6 +51,8 @@ const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 const tokens = new Tokens(cfg, store);
+const partnerCfg = loadPartnerConfig();
+const service = partnerCfg ? new ServiceAccount(cfg, partnerCfg, store) : null;
 const crypto = new CryptoProvider();
 
 // Avanzamento degli aggiornamenti: a tutti i browser collegati (Server-Sent Events su /api/eventi).
@@ -60,9 +63,11 @@ const emit: Emit = (event, data) => {
 };
 
 // PowerShell nel container (deploy/Dockerfile); in sviluppo quello di `npm run fetch-pwsh` (vedi .env.example).
+const data = new DataStore(cfg.dataDir);
 const { handlers, consentGiven, consentFailed } = createHandlers({
-  data: new DataStore(cfg.dataDir),
+  data,
   tokens,
+  service,
   tenantId: cfg.tenantId,
   clientId: cfg.clientId,
   emit,
@@ -298,23 +303,54 @@ app.get('/auth/callback', async (req, res, next) => {
   // cliente e si torna all'interfaccia, non alla pagina di accesso (chi l'ha chiesto è già entrato).
   if (flow?.consent) {
     const a = authOf(req);
+    const tenant = (flow.tenant ?? cfg.tenantId).toLowerCase();
     if (q.state !== flow.state || !a) {
       log('consent_bad_state');
       res.status(400).type('html').send(login({ kind: 'err', text: 'Il consenso è scaduto o non è valido. Riprova dalla scheda del cliente.' }));
       return;
     }
-    if (q.error || q.admin_consent !== 'True' || (q.tenant ?? '').toLowerCase() !== cfg.tenantId.toLowerCase()) {
+    if (q.error || q.admin_consent !== 'True' || (q.tenant ?? '').toLowerCase() !== tenant) {
       const why = q.error ? consentError(q.error, q.error_description ?? '') : 'Microsoft non ha confermato il consenso.';
-      log('consent_failed', { upn: a.user.upn, code: q.error, description: q.error_description?.slice(0, 200) });
-      store.log(a.user.upn, 'consenso amministratore non concesso', q.error ?? '');
-      consentFailed(cfg.tenantId, why);
+      log('consent_failed', { upn: a.user.upn, tenant, code: q.error, description: q.error_description?.slice(0, 200) });
+      store.log(a.user.upn, 'consenso amministratore non concesso', `${tenant} · ${q.error ?? ''}`);
+      consentFailed(tenant, why);
       res.redirect('/');
       return;
     }
-    consentGiven(cfg.tenantId);
-    store.log(a.user.upn, 'consenso amministratore', 'tenant WinTech');
-    log('consent_ok', { upn: a.user.upn });
+    consentGiven(tenant);
+    store.log(a.user.upn, 'consenso amministratore', flow.tenant ? `tenant ${tenant} (GDAP)` : 'tenant WinTech');
+    log('consent_ok', { upn: a.user.upn, tenant });
     res.redirect('/');
+    return;
+  }
+
+  // ritorno dal collegamento dell'account di servizio: il codice si riscatta per lui, la sessione resta quella di prima
+  if (flow?.partner) {
+    const a = authOf(req);
+    if (!a || a.role !== 'admin' || !service || q.state !== flow.state) {
+      log('partner_bad_state');
+      res.redirect('/');
+      return;
+    }
+    if (q.error || !q.code) {
+      log('partner_link_error', { upn: a.user.upn, code: q.error, description: q.error_description?.slice(0, 200) });
+      store.log(a.user.upn, 'account di servizio non collegato', q.error ?? '');
+      res.redirect('/?partner=errore');
+      return;
+    }
+    try {
+      const msal = service.client(false);
+      const result = await msal.acquireTokenByCode({ code: q.code, scopes: SERVICE_LOGIN_SCOPES, redirectUri: REDIRECT_URI, codeVerifier: flow.verifier });
+      if (!result.account) throw new Error('Microsoft non ha restituito l’account');
+      service.saveLink(msal, result.account, a.user.upn);
+      store.log(a.user.upn, 'account di servizio collegato', result.account.username);
+      log('partner_linked', { by: a.user.upn, upn: result.account.username });
+      res.redirect('/?partner=collegato');
+    } catch (e) {
+      log('partner_link_error', { upn: a.user.upn, message: (e as Error).message.slice(0, 200) });
+      store.log(a.user.upn, 'account di servizio non collegato', (e as Error).message.slice(0, 160));
+      res.redirect('/?partner=errore');
+    }
     return;
   }
   if (q.error) {
@@ -322,7 +358,7 @@ app.get('/auth/callback', async (req, res, next) => {
     res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
     return;
   }
-  if (!flow || flow.consent || !q.code || q.state !== flow.state) {
+  if (!flow || flow.consent || flow.partner || !q.code || q.state !== flow.state) {
     log('login_bad_state');
     res.status(400).type('html').send(login({ kind: 'err', text: 'Il tentativo di accesso è scaduto o non è valido. Riprova.' }));
     return;
@@ -366,17 +402,50 @@ app.get('/auth/callback', async (req, res, next) => {
 // Consenso amministratore nel tenant WinTech: concede i permessi dell'app (letture Graph, Exchange). Lo può chiedere
 // chiunque sia entrato: decide Microsoft, che lo accetta solo da un Amministratore globale (o Amministratore applicazioni
 // cloud) del tenant, che può essere anche un operatore del portale. Ritorno su /auth/callback.
+// Con ?cliente=<id> di un cliente GDAP il consenso è nel suo tenant, e lo dà l'account di servizio (Amministratore
+// applicazioni cloud nella relazione): su Microsoft si entra con lui.
 app.get('/consenso', (req, res) => {
   const a = authOf(req);
   if (!a) return void res.redirect('/');
-  const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true };
+  const id = typeof req.query.cliente === 'string' ? req.query.cliente : '';
+  let tenant: string | undefined;
+  if (id) {
+    const c = data.listClients().find((x) => x.id === id);
+    if (c?.tenantId && c.tenantId.toLowerCase() !== cfg.tenantId.toLowerCase()) tenant = c.tenantId;
+  }
+  const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true, ...(tenant ? { tenant } : {}) };
   res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
-  const url = new URL(`https://login.microsoftonline.com/${cfg.tenantId}/adminconsent`);
+  const url = new URL(`https://login.microsoftonline.com/${tenant ?? cfg.tenantId}/adminconsent`);
   url.searchParams.set('client_id', cfg.clientId);
   url.searchParams.set('redirect_uri', REDIRECT_URI);
   url.searchParams.set('state', flow.state);
-  log('consent_start', { upn: a.user.upn });
+  if (tenant) url.searchParams.set('login_hint', service?.status()?.upn ?? '');
+  log('consent_start', { upn: a.user.upn, tenant: tenant ?? 'wintech' });
   res.redirect(url.toString());
+});
+
+// Collegamento dell'account di servizio del tenant CSP (solo amministratori): login Microsoft con quell'account,
+// poi i suoi token restano al server. La sessione del portale non cambia.
+app.get('/partner/collega', async (req, res, next) => {
+  const a = authOf(req);
+  if (!a || a.role !== 'admin' || !service) return void res.redirect('/');
+  try {
+    const { verifier, challenge } = await crypto.generatePkceCodes();
+    const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier, partner: true };
+    const url = await service.client(false).getAuthCodeUrl({
+      scopes: SERVICE_LOGIN_SCOPES,
+      redirectUri: REDIRECT_URI,
+      codeChallenge: challenge,
+      codeChallengeMethod: 'S256',
+      state: flow.state,
+      prompt: 'login',
+    });
+    res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
+    log('partner_link_start', { upn: a.user.upn });
+    res.redirect(url);
+  } catch (e) {
+    next(e);
+  }
 });
 
 app.get('/logout', (req, res) => {

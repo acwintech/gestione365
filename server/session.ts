@@ -10,6 +10,10 @@ export interface LoginFlow {
   verifier: string;
   /** Consenso amministratore (/consenso): al ritorno non c'è un codice da riscattare. */
   consent?: boolean;
+  /** Tenant del consenso, se non è quello WinTech (un cliente GDAP, consenso dato dall'account di servizio). */
+  tenant?: string;
+  /** Collegamento dell'account di servizio (/partner/collega): il codice si riscatta per lui, non per una sessione. */
+  partner?: boolean;
 }
 
 export interface SessionUser {

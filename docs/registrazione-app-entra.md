@@ -87,3 +87,32 @@ cp spike/config.example.json spike/config.json
 
 **Revoca**: nel tenant del cliente, Entra → **Applicazioni aziendali** → `Gestione 365` → Elimina.
 I token salvati sul Mac smettono di funzionare subito.
+
+## 5. Accesso partner (GDAP)
+
+Con GDAP l'app apre i clienti con l'**account partner** del tenant CSP (`wintechonlineit.onmicrosoft.com`), senza un
+account nel tenant del cliente. Per leggere e creare le relazioni serve in più un permesso delegato di Graph:
+
+| Permesso | A cosa serve |
+|---|---|
+| `DelegatedAdminRelationship.ReadWrite.All` | pagina **Accesso partner**: leggere le relazioni GDAP, crearne di nuove (con il link per il cliente), assegnare i ruoli al gruppo `GDAP-Gestione365` |
+
+🛑 **Non va aggiunto qui, nelle Autorizzazioni API.** L'app chiede `.default` su ogni cliente: un permesso nuovo
+nella registrazione costringerebbe a ripetere il consenso su tutti, per un permesso che nei tenant dei clienti non
+serve. L'app lo chiede **per nome**, solo all'accesso con l'account partner (Impostazioni non c'entrano: pagina
+**Accesso partner › Collega l'account partner**), e solo nel tenant CSP.
+
+- La prima volta Microsoft mostra la richiesta di consenso: l'account partner è Amministratore globale nel tenant
+  CSP, quindi può accettare. Spuntando **«Consenso per conto dell'organizzazione»** vale anche per l'account di
+  servizio del portale.
+- Le operazioni sulle relazioni le accetta solo un account con il ruolo **Agente amministratore** in Partner Center
+  (in sola lettura bastano Agente vendite o Agente help desk).
+- Consenso dell'app nel tenant di un cliente GDAP: lo dà l'account partner, grazie al ruolo **Amministratore
+  applicazioni cloud** della relazione. L'app lo fa da sola al primo «Collega»: si apre una finestra Microsoft già
+  autenticata, basta «Accetto».
+
+**Portale web**: lavora con l'account di servizio `gestione365@wintechonlineit.onmicrosoft.com` (membro di
+`GDAP-Gestione365`, nessun ruolo nel tenant CSP). Va collegato una volta da un amministratore del portale (pagina
+Accesso partner) e il server ne tiene i token cifrati con `PARTNER_KEY`. Per vedere le relazioni anche dal portale
+servono il consenso dell'organizzazione al permesso sopra e il ruolo Agente vendite all'account di servizio;
+senza, i clienti GDAP si aggiungono a mano con il tenant.

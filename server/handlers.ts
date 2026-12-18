@@ -1,11 +1,14 @@
 // L'interfaccia `Api` dell'app (src/shared/types.ts) servita dal portale: gli stessi passi di src/main/ipc.ts,
 // con i moduli dell'app riusati tali e quali (database, Graph, DNS, PowerShell Exchange, valutazione in src/core).
-// Differenze: i token sono dell'operatore entrato (tokens.ts), non del cliente; i clienti per ora sono solo il
-// tenant WinTech (con GDAP arriveranno da Partner Center); le scritture sui tenant e i PDF arrivano dopo.
+// Differenze: sul tenant WinTech i token sono dell'operatore entrato (tokens.ts); sugli altri clienti (GDAP) sono
+// dell'account di servizio del tenant CSP (partner.ts), uguale per tutti gli operatori. Le scritture sui tenant, i PDF
+// e la creazione delle relazioni GDAP restano all'app Mac.
 // Questo file importa da src/: gira solo nella build (vite.server.config.ts), non con `node index.ts`.
 
 import { existsSync } from 'node:fs';
-import type { AppInfo, Client, ClientSummary, MailboxReport, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, GdapOverview, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import { parseTenantInput } from '@core/clients';
+import { GDAP_GROUP, PHASE_LABEL, relationshipProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -13,7 +16,9 @@ import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
-import { collectGraph, getOrganization } from '../src/main/graph';
+import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
+import { findGdapGroup, getRelationship, groupAssignment, listRelationships } from '../src/main/graph-partner';
+import type { ServiceAccount } from './partner.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
 import { runScript, type PwshPaths } from '../src/main/exchange';
@@ -35,7 +40,8 @@ export type Emit = (event: 'sync' | 'tenant', data: SyncProgress | TenantProgres
 type Handler = (ctx: Ctx, ...args: never[]) => unknown;
 
 const NOT_YET = {
-  clients: 'Nel portale i clienti arriveranno da Partner Center, con GDAP: per ora c’è solo il tenant WinTech',
+  clients: 'Nel portale i clienti si aggiungono con l’accesso partner (GDAP): un amministratore collega prima l’account di servizio dalla pagina «Accesso partner»',
+  request: 'Le nuove relazioni GDAP si creano dall’app Mac (serve un account Agente amministratore): qui si collegano quando il cliente le ha accettate',
   writes: 'Le modifiche ai tenant dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
   pdf: 'I report PDF dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
   console: 'La Console Exchange nel portale arriva in una tappa successiva: per ora si usa dall’app Mac',
@@ -52,8 +58,8 @@ export const CONSENT_MISSING =
 /** Permessi di lettura che senza consenso amministratore il token non ha (bastano due spie). */
 const GRAPH_PROBE = ['Directory.Read.All', 'User.Read.All'];
 
-export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit }) {
-  const { data, tokens, emit, pwsh } = opts;
+export function createHandlers(opts: { data: DataStore; tokens: Tokens; service: ServiceAccount | null; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit }) {
+  const { data, tokens, emit, pwsh, service } = opts;
   data.setSetting('clientId', opts.clientId); // tenantData lo usa per riconoscere la nostra app tra quelle del tenant
 
   // Il tenant WinTech è il primo (e per ora unico) cliente del portale.
@@ -62,8 +68,23 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     data.updateClient(c.id, { tenantId: opts.tenantId, status: 'collegato' });
   }
 
+  /** Il tenant WinTech si legge con l'operatore entrato; ogni altro cliente con l'account di servizio (GDAP). */
+  const viaService = (c: ClientRecord) => c.tenantId?.toLowerCase() !== opts.tenantId.toLowerCase();
+
+  function needService(): ServiceAccount {
+    if (!service) throw new Error('Accesso partner non configurato sul server: mancano PARTNER_TENANT_ID e PARTNER_KEY');
+    return service;
+  }
+
+  function tokenFor(ctx: Ctx, c: ClientRecord, scopes: string[], force = false): Promise<string> {
+    return viaService(c) ? needService().token(c.tenantId!, scopes, force) : tokens.token(ctx.user, c.tenantId!, scopes, force);
+  }
+
+  /** L'account con cui PowerShell si collega a Exchange: quello dei token. */
+  const exoUpn = (ctx: Ctx, c: ClientRecord) => (viaService(c) ? (needService().status()?.upn ?? '') : ctx.user.upn);
+
   async function graphToken(ctx: Ctx, c: ClientRecord, force = false): Promise<string> {
-    const token = await tokens.token(ctx.user, c.tenantId!, GRAPH_SCOPES, force);
+    const token = await tokenFor(ctx, c, GRAPH_SCOPES, force);
     const have = new Set((tokenScopes(token) ?? GRAPH_PROBE).map((s) => s.toLowerCase()));
     if (!GRAPH_PROBE.some((s) => have.has(s.toLowerCase())))
       throw new AuthError(CONSENT_MISSING, 'consent-required');
@@ -145,7 +166,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     return withAuth(c, async () => {
       const token = await graphToken(ctx, c, force);
       // i permessi ci sono: il consenso è stato dato (dal portale o direttamente in Entra)
-      let patch: Partial<ClientRecord> = { status: 'collegato', lastError: undefined, upn: ctx.user.upn, ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }) };
+      let patch: Partial<ClientRecord> = { status: 'collegato', lastError: undefined, upn: exoUpn(ctx, c), ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }) };
       if (!c.tenantDomain) {
         const org = await getOrganization(token);
         patch = { ...patch, tenantName: org.name, tenantDomain: org.initialDomain };
@@ -160,9 +181,39 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     },
     clients: {
       list: () => data.listClients().map(toPublic),
-      add: notYet(NOT_YET.clients),
-      rename: notYet(NOT_YET.clients),
-      remove: notYet(NOT_YET.clients),
+      // Un cliente GDAP a mano: nome e tenant (dominio o ID). Si collega poi con l'account di servizio.
+      add: async (ctx: Ctx, name: string, tenant?: string) => {
+        admin(ctx);
+        needService();
+        const clean = String(name ?? '').trim();
+        if (!clean) throw new Error('Il nome del cliente è obbligatorio');
+        const tenantId = await tenantOf(String(tenant ?? ''));
+        const c = data.addClient(clean);
+        ctx.log('cliente aggiunto', `${clean} · ${tenantId}`);
+        return toPublic(data.updateClient(c.id, { tenantId }));
+      },
+      rename: (ctx: Ctx, id: string, name: string) => {
+        admin(ctx);
+        const c = client(id);
+        const clean = String(name ?? '').trim();
+        if (!clean) throw new Error('Il nome del cliente è obbligatorio');
+        ctx.log('cliente rinominato', `${c.name} → ${clean}`);
+        return toPublic(data.updateClient(c.id, { name: clean }));
+      },
+      remove: (ctx: Ctx, id: string) => {
+        admin(ctx);
+        const c = client(id);
+        if (!viaService(c)) throw new Error('Il tenant WinTech resta sempre nel portale');
+        data.removeClient(c.id);
+        reports.delete(c.id);
+        ctx.log('cliente rimosso', c.name);
+        return true as const;
+      },
+      login: async (ctx: Ctx, id: string) => {
+        const c = client(id);
+        if (!viaService(c)) throw Object.assign(new Error('Serve un nuovo accesso al portale'), { code: 'relogin' });
+        return verify(ctx, c, true);
+      },
       verify: (ctx: Ctx, id: string) => verify(ctx, client(id), true),
       renewAll: async (ctx: Ctx) => {
         for (const c of data.listClients()) {
@@ -218,9 +269,9 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
         const started = Date.now();
         try {
           send({ phase: 'token', done: 0, total: 0, current: '' });
-          const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokens.token(ctx.user, c.tenantId!, EXO_SCOPES), graphToken(ctx, c)]));
+          const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokenFor(ctx, c, EXO_SCOPES), graphToken(ctx, c)]));
           const [exo, graph] = await Promise.all([
-            withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, ctx.user.upn, (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
+            withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoUpn(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
             collectGraph(graphTok, ac.signal),
           ]);
           send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
@@ -265,9 +316,8 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
           send('lettura');
           // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
           const exoRun = existsSync(pwsh.pwsh)
-            ? tokens
-                .token(ctx.user, c.tenantId!, EXO_SCOPES)
-                .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, ctx.user.upn, () => {}, ac.signal)))
+            ? tokenFor(ctx, c, EXO_SCOPES)
+                .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoUpn(ctx, c), () => {}, ac.signal)))
                 .then(
                   (exo) => ({ exo, error: null }),
                   (e: Error) => ({ exo: null, error: e.message }),
@@ -318,6 +368,60 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
       setLicenses: notYet(NOT_YET.writes),
       exportPdf: notYet(NOT_YET.pdf),
     },
+    partner: {
+      status: (): PartnerStatus => partnerStatus(),
+      // il collegamento passa dalle pagine Microsoft: /partner/collega (index.ts)
+      connect: () => {
+        throw new Error('L’account di servizio si collega dalla pagina «Accesso partner»');
+      },
+      disconnect: (ctx: Ctx) => {
+        admin(ctx);
+        needService().unlink();
+        group = null;
+        for (const c of data.listClients()) if (viaService(c) && c.status === 'collegato') data.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account di servizio scollegato' });
+        ctx.log('account di servizio scollegato');
+        return partnerStatus();
+      },
+      relationships: async (): Promise<GdapOverview> => {
+        const rels = await listRelationships(await partnerGraph());
+        const clients = data.listClients();
+        const rows = rels.map((r) => {
+          const c = clients.find((x) => x.gdapId === r.id) ?? (r.customerTenantId ? clients.find((x) => x.tenantId?.toLowerCase() === r.customerTenantId) : undefined);
+          return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
+        });
+        const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
+        return { rows, newClients: fresh.size, readAt: new Date().toISOString() };
+      },
+      request: notYet(NOT_YET.request),
+      // Collega una relazione attiva: il cliente nel portale e l'accesso con l'account di servizio. L'assegnazione dei
+      // ruoli al gruppo la fa l'app Mac (serve l'Agente amministratore): qui si controlla soltanto.
+      link: async (ctx: Ctx, relationshipId: string): Promise<Client> => {
+        admin(ctx);
+        if (typeof relationshipId !== 'string' || !relationshipId) throw new Error('Relazione non valida');
+        const token = await partnerGraph();
+        const rel = await getRelationship(token, relationshipId);
+        if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza') throw new Error(`La relazione «${rel.name}» è ${PHASE_LABEL[rel.phase]}: si collega quando il cliente l’ha accettata`);
+        if (!rel.customerTenantId) throw new Error(`La relazione «${rel.name}» non indica il tenant del cliente`);
+        if (rel.missingAppRoles.length) throw new Error(relationshipProblem(rel)!);
+        const g = group ?? (group = await findGdapGroup(token));
+        if (!g) throw new Error(`Nel tenant CSP manca il gruppo di sicurezza «${GDAP_GROUP}»`);
+        const state = await groupAssignment(token, rel.id, g.id);
+        if (state !== 'attiva')
+          throw new Error(
+            state === 'assente'
+              ? `I ruoli della relazione «${rel.name}» non sono ancora assegnati al gruppo ${g.name}: «Collega» dall’app Mac li assegna`
+              : `L’assegnazione dei ruoli al gruppo ${g.name} è ${state === 'in-corso' ? 'in corso: riprova tra qualche minuto' : 'in errore: guardala in Partner Center'}`,
+          );
+        const clients = data.listClients();
+        let c = clients.find((x) => x.gdapId === rel.id) ?? clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId);
+        if (!c) {
+          c = data.addClient(rel.customerName ?? rel.name);
+          ctx.log('cliente aggiunto', `${c.name} · relazione ${rel.name}`);
+        }
+        c = data.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
+        return verify(ctx, c, true);
+      },
+    },
     console: {
       status: notYet(NOT_YET.console),
       start: notYet(NOT_YET.console),
@@ -328,15 +432,50 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; tenantId
     },
   } satisfies Record<string, Record<string, Handler>>;
 
+  // ---------- accesso partner ----------
+  let group: { id: string; name: string } | null = null;
+
+  function admin(ctx: Ctx): void {
+    if (ctx.role !== 'admin') throw new Error('Solo gli amministratori del portale');
+  }
+
+  /** Token Graph dell'account di servizio nel tenant CSP, per leggere le relazioni. */
+  async function partnerGraph(): Promise<string> {
+    const s = needService();
+    const token = await s.token(s.tenantId, GRAPH_SCOPES);
+    const scp = (tokenScopes(token) ?? []).map((x) => x.toLowerCase());
+    if (!scp.some((x) => x.startsWith('delegatedadminrelationship.')))
+      throw new Error(
+        'L’account di servizio non può leggere le relazioni GDAP: nella registrazione dell’app manca DelegatedAdminRelationship.Read.All (con il consenso nel tenant CSP), ' +
+          'e all’account serve il ruolo Agente vendite o Agente amministratore in Partner Center. I clienti si aggiungono comunque a mano, con il tenant.',
+      );
+    return token;
+  }
+
+  function partnerStatus(): PartnerStatus {
+    if (!service) return { upn: null, tenantId: null, group: null, error: 'Accesso partner non configurato sul server (PARTNER_TENANT_ID, PARTNER_KEY)' };
+    const s = service.status();
+    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group, error: null };
+  }
+
+  async function tenantOf(input: string): Promise<string> {
+    const t = parseTenantInput(input);
+    if ('error' in t) throw new Error(t.error);
+    const id = 'tenantId' in t ? t.tenantId : await resolveTenantId(t.domain);
+    const other = data.listClients().find((c) => c.tenantId?.toLowerCase() === id.toLowerCase());
+    if (other) throw new Error(`Il tenant ${id} è già del cliente «${other.name}»`);
+    return id;
+  }
+
   /** Dopo un consenso amministratore riuscito: il cliente del tenant risulta collegato col consenso dato. */
   function consentGiven(tenantId: string): void {
-    for (const c of data.listClients()) if (c.tenantId === tenantId) data.updateClient(c.id, { consentAt: new Date().toISOString(), status: 'collegato', lastError: undefined });
+    for (const c of data.listClients()) if (c.tenantId?.toLowerCase() === tenantId.toLowerCase()) data.updateClient(c.id, { consentAt: new Date().toISOString(), status: 'collegato', lastError: undefined });
   }
 
   /** Consenso rifiutato da Microsoft (di solito: chi l'ha chiesto non è amministratore del tenant): il motivo sul cliente. */
   function consentFailed(tenantId: string, reason: string): void {
     for (const c of data.listClients())
-      if (c.tenantId === tenantId)
+      if (c.tenantId?.toLowerCase() === tenantId.toLowerCase())
         data.updateClient(c.id, {
           status: 'da-ricollegare',
           lastError: `Consenso non concesso: ${reason} Un amministratore del tenant può darlo anche in Entra › Applicazioni aziendali › Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore».`,

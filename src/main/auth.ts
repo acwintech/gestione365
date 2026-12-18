@@ -17,6 +17,8 @@ import type { ClientRecord } from './db';
 export const GRAPH_SCOPES = ['https://graph.microsoft.com/.default'];
 export const EXO_SCOPES = ['https://outlook.office365.com/.default'];
 const REDIRECT_URI = 'https://login.microsoftonline.com/common/oauth2/nativeclient';
+/** Partizione dell'account partner: i suoi cookie servono al consenso via GDAP senza rifare l'accesso. */
+export const PARTNER_PARTITION = 'persist:partner';
 
 export class AuthError extends Error {
   constructor(message: string, readonly code: 'consent-required' | 'login-required' | 'cancelled' | 'other') {
@@ -58,8 +60,8 @@ export class Auth {
    * Apre una finestra nella partizione del cliente su `url` e aspetta il redirect su REDIRECT_URI.
    * Restituisce i parametri del redirect.
    */
-  private captureRedirect(client: ClientRecord, url: string, title: string): Promise<URLSearchParams> {
-    const ses = session.fromPartition(client.partition);
+  private captureRedirect(partition: string, url: string, title: string): Promise<URLSearchParams> {
+    const ses = session.fromPartition(partition);
     return new Promise((resolve, reject) => {
       const win = new BrowserWindow({
         width: 500,
@@ -103,7 +105,7 @@ export class Auth {
       prompt: 'select_account',
       loginHint: client.upn,
     });
-    const params = await this.captureRedirect(client, url, `Accesso — ${client.name}`);
+    const params = await this.captureRedirect(client.partition, url, `Accesso — ${client.name}`);
     const error = params.get('error');
     if (error) {
       const desc = params.get('error_description') ?? '';
@@ -133,12 +135,67 @@ export class Auth {
     const url =
       `https://login.microsoftonline.com/${tenant}/adminconsent` +
       `?client_id=${this.clientId}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}`;
-    const params = await this.captureRedirect(client, url, `Consenso amministratore — ${client.name}`);
+    const params = await this.captureRedirect(client.partition, url, `Consenso amministratore — ${client.name}`);
     if (params.get('admin_consent') !== 'True') {
       const desc = params.get('error_description')?.split('\n')[0] ?? 'consenso non concesso';
       throw new AuthError(desc, 'other');
     }
     return this.login(client);
+  }
+
+  // ---------- account partner (GDAP) ----------
+
+  /** Accesso con l'account partner (tenant CSP), con i permessi espliciti per le relazioni GDAP. */
+  async partnerLogin(scopes: string[]): Promise<LoginResult> {
+    const { verifier, challenge } = await new CryptoProvider().generatePkceCodes();
+    const url = await this.pca.getAuthCodeUrl({ scopes, redirectUri: REDIRECT_URI, codeChallenge: challenge, codeChallengeMethod: 'S256', prompt: 'select_account' });
+    const params = await this.captureRedirect(PARTNER_PARTITION, url, 'Accesso — account partner');
+    const error = params.get('error');
+    if (error) throw new AuthError(`${error}: ${(params.get('error_description') ?? '').split('\n')[0]}`, error === 'consent_required' ? 'consent-required' : 'other');
+    const res = await this.pca.acquireTokenByCode({ code: params.get('code') ?? '', scopes, redirectUri: REDIRECT_URI, codeVerifier: verifier });
+    if (!res.account) throw new AuthError('Nessun account restituito dal login', 'other');
+    return { homeAccountId: res.account.homeAccountId, tenantId: res.account.tenantId, upn: res.account.username };
+  }
+
+  /**
+   * Token silenzioso dell'account partner per un tenant: il suo (CSP) per le relazioni, quello di un cliente per
+   * lavorarci via GDAP. È il primo accesso a un cliente GDAP: nessuna finestra, basta la relazione attiva.
+   */
+  async partnerToken(homeAccountId: string, tenantId: string, scopes: string[], forceRefresh = false): Promise<string> {
+    const account = await this.pca.getTokenCache().getAccountByHomeId(homeAccountId);
+    if (!account) throw new AuthError('Account partner non più presente: ricollegalo dalle Impostazioni', 'login-required');
+    try {
+      const r = await this.pca.acquireTokenSilent({ account, scopes, authority: `https://login.microsoftonline.com/${tenantId}`, forceRefresh });
+      return r.accessToken;
+    } catch (e) {
+      if (e instanceof InteractionRequiredAuthError) {
+        const consent = e.errorCode === 'consent_required' || String(e.errorMessage).includes('AADSTS65001');
+        throw new AuthError(
+          consent ? 'Nel tenant manca il consenso dell’app' : `Accesso partner da rinnovare: ricollegalo dalle Impostazioni (${String(e.errorMessage).split('\n')[0].slice(0, 160)})`,
+          consent ? 'consent-required' : 'login-required',
+        );
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Consenso amministratore nel tenant di un cliente dato dall'account partner via GDAP (Amministratore applicazione
+   * cloud nella relazione): si apre nella partizione del partner, quindi di solito basta un clic su «Accetto».
+   */
+  async partnerConsent(tenantId: string, clientName: string): Promise<void> {
+    const url = `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${this.clientId}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}`;
+    const params = await this.captureRedirect(PARTNER_PARTITION, url, `Consenso amministratore (GDAP) — ${clientName}`);
+    if (params.get('admin_consent') !== 'True') throw new AuthError(params.get('error_description')?.split('\n')[0] ?? 'consenso non concesso', 'other');
+  }
+
+  /** Toglie l'account partner: token e cookie della sua partizione. */
+  async forgetPartner(homeAccountId: string | undefined): Promise<void> {
+    if (homeAccountId) {
+      const acc = await this.pca.getTokenCache().getAccountByHomeId(homeAccountId);
+      if (acc) await this.pca.getTokenCache().removeAccount(acc);
+    }
+    await session.fromPartition(PARTNER_PARTITION).clearData();
   }
 
   private async account(client: ClientRecord): Promise<AccountInfo> {

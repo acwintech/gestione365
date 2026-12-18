@@ -2,9 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell, t
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AppInfo, Client, ClientSummary, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, PartnerStatus, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
-import { missingScopes, validAlias, validEmail, type CreateAdminInput, type InviteAdminInput, type LicenseChange, type WriteKind } from '@core/admins';
+import { missingScopes, tokenScopes, validAlias, validEmail, type CreateAdminInput, type InviteAdminInput, type LicenseChange, type WriteKind } from '@core/admins';
 import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from './graph-admin';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
@@ -12,6 +12,8 @@ import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
+import { GDAP_GROUP, inviteText, PHASE_LABEL, relationshipProblem } from '@core/gdap';
+import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, PARTNER_SCOPES, requestRelationship } from './graph-partner';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
@@ -155,7 +157,8 @@ export function registerIpc(store: Store, dataDir: string) {
   handle('clients:remove', async (id: string) => {
     const c = store.getClient(id);
     if (store.getSetting('clientId')) {
-      const shared = store.listClients().some((x) => x.id !== c.id && x.homeAccountId === c.homeAccountId);
+      // l'account resta se lo usa un altro cliente o se è l'account partner (GDAP)
+      const shared = c.homeAccountId === store.getSetting('partnerHomeAccountId') || store.listClients().some((x) => x.id !== c.id && x.homeAccountId === c.homeAccountId);
       await getAuth().forget(c, shared ? undefined : c.homeAccountId);
     }
     store.removeClient(id);
@@ -165,12 +168,210 @@ export function registerIpc(store: Store, dataDir: string) {
   });
   handle('clients:consent', async (id: string) => {
     const c = store.getClient(id);
+    if (c.gdapId && !c.tenantId && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    if (viaGdap(c)) return gdapConnect(c, true);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().consentAndLogin(c), true));
   });
   handle('clients:login', async (id: string) => {
     const c = store.getClient(id);
+    if (c.gdapId && !c.tenantId && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    if (viaGdap(c)) return gdapConnect(c, false);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().login(c), false));
   });
+
+  // ---------- Accesso partner (GDAP) ----------
+  // Un account partner (tenant CSP) per tutti i clienti con relazione GDAP: niente login per cliente, i token per
+  // ogni tenant si chiedono in silenzio. Le relazioni si leggono e si creano con Graph nel tenant CSP.
+
+  const PARTNER_KEYS = ['partnerHomeAccountId', 'partnerUpn', 'partnerTenantId', 'partnerGroupId', 'partnerGroupName', 'partnerError'] as const;
+  const setting = (k: (typeof PARTNER_KEYS)[number]) => store.getSetting(k) || null;
+
+  function partnerStatus(): PartnerStatus {
+    const id = setting('partnerGroupId');
+    return {
+      upn: setting('partnerUpn'),
+      tenantId: setting('partnerTenantId'),
+      group: id ? { id, name: setting('partnerGroupName') ?? GDAP_GROUP } : null,
+      error: setting('partnerError'),
+    };
+  }
+
+  function partnerAccount() {
+    const home = setting('partnerHomeAccountId');
+    const tenant = setting('partnerTenantId');
+    if (!home || !tenant) throw new Error('Collega prima l’account partner: Impostazioni › Accesso partner (GDAP)');
+    return { home, tenant, upn: setting('partnerUpn') ?? '' };
+  }
+
+  /** Token Graph del partner nel tenant CSP. Un errore resta nello stato, così le Impostazioni lo mostrano. */
+  async function partnerGraph(force = false): Promise<string> {
+    const p = partnerAccount();
+    try {
+      const t = await getAuth().partnerToken(p.home, p.tenant, PARTNER_SCOPES, force);
+      if (setting('partnerError')) store.setSetting('partnerError', '');
+      return t;
+    } catch (e) {
+      store.setSetting('partnerError', (e as Error).message);
+      throw e;
+    }
+  }
+
+  /** Il cliente si apre con l'account partner (relazione GDAP collegata) invece che con un suo amministratore. */
+  const viaGdap = (c: ClientRecord) => !!c.gdapId && !!c.tenantId && !!setting('partnerHomeAccountId') && (c.homeAccountId === setting('partnerHomeAccountId') || !c.homeAccountId);
+
+  /**
+   * Accesso a un cliente con l'account partner: token silenzioso nel suo tenant; se manca il consenso dell'app lo dà
+   * l'account partner (una finestra, di solito un clic). Poi come dopo un login: nome, dominio, collegato.
+   */
+  async function gdapConnect(c: ClientRecord, forceConsent: boolean): Promise<Client> {
+    const p = partnerAccount();
+    const tenant = c.tenantId!;
+    const hasRead = (t: string) => (tokenScopes(t) ?? []).some((s) => s.toLowerCase() === 'directory.read.all');
+    let consented = false;
+    const silent = async () => {
+      try {
+        return await getAuth().partnerToken(p.home, tenant, GRAPH_SCOPES, true);
+      } catch (e) {
+        if (e instanceof AuthError && e.code === 'consent-required') return null;
+        // AADSTS50020 e simili: l'account partner non entra (gruppo non ancora attivo, relazione chiusa)
+        if (e instanceof AuthError)
+          throw new AuthError(`L’account partner non entra nel tenant di «${c.name}»: la relazione GDAP è attiva e il gruppo ha i ruoli? (${e.message})`, 'login-required');
+        throw e;
+      }
+    };
+    return withAuthErrors(c, async () => {
+      let token = forceConsent ? null : await silent();
+      if (!token || !hasRead(token)) {
+        await getAuth().partnerConsent(tenant, c.name);
+        consented = true;
+        token = await silent();
+        if (!token || !hasRead(token)) throw new AuthError('Consenso dato ma Microsoft non dà ancora i permessi: riprova tra un minuto', 'consent-required');
+      }
+      const conflict = tenantConflict(c, tenant, p.upn, store.listClients());
+      if (conflict) throw new Error(conflict);
+      closeConsole(c.id);
+      let updated = store.updateClient(c.id, {
+        homeAccountId: p.home,
+        upn: p.upn,
+        status: 'collegato',
+        loggedAt: new Date().toISOString(),
+        lastError: undefined,
+        ...(consented ? { consentAt: new Date().toISOString() } : {}),
+      });
+      const org = await getOrganization(token);
+      updated = store.updateClient(c.id, { tenantName: org.name, tenantDomain: org.initialDomain });
+      return toPublic(updated);
+    });
+  }
+
+  handle('partner:status', () => partnerStatus());
+
+  handle('partner:connect', async () => {
+    const auth = getAuth();
+    const r = await auth.partnerLogin(PARTNER_SCOPES);
+    const prev = setting('partnerHomeAccountId');
+    if (prev && prev !== r.homeAccountId) {
+      // un altro account partner: i clienti collegati col vecchio vanno ricollegati
+      for (const c of store.listClients()) if (c.homeAccountId === prev) store.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account partner cambiato: ricollega il cliente' });
+    }
+    store.setSetting('partnerHomeAccountId', r.homeAccountId);
+    store.setSetting('partnerUpn', r.upn);
+    store.setSetting('partnerTenantId', r.tenantId);
+    store.setSetting('partnerError', '');
+    try {
+      const g = await findGdapGroup(await partnerGraph(true));
+      store.setSetting('partnerGroupId', g?.id ?? '');
+      store.setSetting('partnerGroupName', g?.name ?? '');
+      if (!g) store.setSetting('partnerError', `Nel tenant CSP non c’è il gruppo di sicurezza «${GDAP_GROUP}»: crealo in Entra e mettici l’account partner`);
+    } catch (e) {
+      store.setSetting('partnerError', (e as Error).message);
+    }
+    return partnerStatus();
+  });
+
+  handle('partner:disconnect', async () => {
+    const home = setting('partnerHomeAccountId');
+    if (home) {
+      for (const c of store.listClients())
+        if (c.homeAccountId === home) store.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account partner scollegato: ricollegalo dalle Impostazioni' });
+    }
+    await getAuth().forgetPartner(home ?? undefined);
+    for (const k of PARTNER_KEYS) store.setSetting(k, '');
+    return partnerStatus();
+  });
+
+  handle('partner:relationships', async (): Promise<GdapOverview> => {
+    const rels = await listRelationships(await partnerGraph());
+    const clients = store.listClients();
+    const rows = rels.map((r) => {
+      const c = clients.find((x) => x.gdapId === r.id) ?? (r.customerTenantId ? clients.find((x) => x.tenantId?.toLowerCase() === r.customerTenantId) : undefined);
+      return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
+    });
+    const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
+    return { rows, newClients: fresh.size, readAt: new Date().toISOString() };
+  });
+
+  handle('partner:request', async (input: { name: string; clientId?: string }): Promise<GdapRequestResult> => {
+    const name = String(input?.name ?? '').trim();
+    let c = input?.clientId ? store.getClient(input.clientId) : null;
+    if (!c && !name) throw new Error('Il nome del cliente è obbligatorio');
+    const token = await partnerGraph();
+    const existing = (await listRelationships(token)).map((r) => r.name);
+    if (!c) c = store.addClient(name);
+    const target = c;
+    const rel = await logged(
+      target.id,
+      `Graph (tenant CSP): nuova relazione GDAP per «${target.name}»${target.tenantId ? ` (solo tenant ${target.tenantId})` : ''}, 10 ruoli, 730 giorni, estensione automatica`,
+      ['POST /tenantRelationships/delegatedAdminRelationships', 'POST …/requests (lockForApproval)'],
+      () => requestRelationship(token, target.name, existing, target.tenantId),
+      (r) => `Relazione «${r.name}» in attesa del cliente`,
+    );
+    c = store.updateClient(target.id, { gdapId: rel.id });
+    return { relationship: rel, client: toPublic(c), text: inviteText(rel, rel.inviteUrl!) };
+  });
+
+  handle('partner:link', (relationshipId: string) => gdapLink(relationshipId));
+
+  /**
+   * Collega la relazione GDAP a un cliente dell'app (quello che l'ha richiesta, o quello dello stesso tenant, o uno
+   * nuovo): ruoli al gruppo se mancano, poi l'accesso con l'account partner.
+   */
+  async function gdapLink(relationshipId: string): Promise<Client> {
+    if (typeof relationshipId !== 'string' || !relationshipId) throw new Error('Relazione non valida');
+    const token = await partnerGraph();
+    const rel = await getRelationship(token, relationshipId);
+    if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza')
+      throw new Error(`La relazione «${rel.name}» è ${PHASE_LABEL[rel.phase]}: si collega quando il cliente l’ha accettata e Microsoft l’ha attivata`);
+    if (!rel.customerTenantId) throw new Error(`La relazione «${rel.name}» non indica il tenant del cliente`);
+    if (rel.missingAppRoles.length) throw new Error(relationshipProblem(rel)!);
+
+    let group = partnerStatus().group;
+    if (!group) {
+      group = await findGdapGroup(token);
+      if (!group) throw new Error(`Nel tenant CSP manca il gruppo di sicurezza «${GDAP_GROUP}»: crealo in Entra e mettici l’account partner`);
+      store.setSetting('partnerGroupId', group.id);
+      store.setSetting('partnerGroupName', group.name);
+    }
+
+    const clients = store.listClients();
+    let c = clients.find((x) => x.gdapId === rel.id) ?? clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId);
+    if (c?.tenantId && c.tenantId.toLowerCase() !== rel.customerTenantId)
+      throw new Error(`La relazione «${rel.name}» l’ha accettata il tenant ${rel.customerName ?? rel.customerTenantId}, non quello di «${c.name}»`);
+    if (!c) c = store.addClient(rel.customerName ?? rel.name);
+    c = store.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
+
+    const state = await groupAssignment(token, rel.id, group.id);
+    if (state === 'assente') {
+      const g = group;
+      await logged(c.id, `Graph (tenant CSP): ruoli della relazione «${rel.name}» al gruppo ${g.name}`, ['POST …/accessAssignments'], () => assignGroup(token, rel, g.id), () => 'Assegnazione creata');
+    }
+    if (state === 'errore') throw new Error(`L’assegnazione dei ruoli al gruppo ${group.name} su «${rel.name}» è in errore: guardala in Partner Center`);
+    if (state !== 'attiva') {
+      store.updateClient(c.id, { lastError: `Ruoli assegnati al gruppo ${group.name}: Microsoft li sta attivando` });
+      throw new Error(`Ruoli assegnati al gruppo ${group.name}: Microsoft li sta attivando, di solito in pochi minuti. Poi premi di nuovo «Collega».`);
+    }
+    return gdapConnect(c, false);
+  }
   // ---------- Scritture su Graph (amministratori, licenze) ----------
   // Ognuna ha bisogno di permessi di scrittura: se il consenso del cliente non li comprende, lo si dice
   // prima di toccare il tenant. Tutte vanno nel registro della console, come le modifiche da PowerShell.

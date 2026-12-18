@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Monitor, Moon, Plus, Search, Settings, Sun } from 'lucide-react';
+import { Handshake, Monitor, Moon, Plus, Search, Settings, Sun } from 'lucide-react';
+import { attentionCount, usePartner } from '@/lib/partner';
 import type { Client, Theme } from '@shared/types';
 import { useClientLights } from '@/lib/lights';
 import { LightDot, Monogram } from './ui';
@@ -13,16 +14,21 @@ interface Props {
   clients: Client[];
   selected: string | null;
   onSelect: (id: string | null) => void;
+  /** La pagina GDAP è aperta. */
+  gdap: boolean;
+  onGdap: () => void;
   onNew: () => void;
   onSettings: () => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
 }
 
-export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme, onTheme }: Props) {
+export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSettings, theme, onTheme }: Props) {
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const lights = useClientLights(clients);
+  const partner = usePartner();
+  const attention = attentionCount(partner.overview);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -74,7 +80,7 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
       </div>
 
       <nav className="nav" aria-label="Clienti">
-        <button className="nav-item nav-item--all" aria-current={selected === null} onClick={() => onSelect(null)}>
+        <button className="nav-item nav-item--all" aria-current={selected === null && !gdap} onClick={() => onSelect(null)}>
           <Monogram name="" all />
           <span>
             <div className="nav-item__name">Tutti i clienti</div>
@@ -83,6 +89,24 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
             </div>
           </span>
           <span className="nav-item__count">{clients.length}</span>
+        </button>
+        <button className="nav-item nav-item--all" aria-current={gdap} onClick={onGdap}>
+          <span className="mono-tile mono-tile--all" aria-hidden>
+            <Handshake size={15} />
+          </span>
+          <span>
+            <div className="nav-item__name">Accesso partner</div>
+            <div className="nav-item__sub">
+              {partner.status && !partner.status.upn
+                ? 'GDAP da collegare'
+                : partner.overview?.newClients
+                  ? `${partner.overview.newClients === 1 ? '1 cliente nuovo' : `${partner.overview.newClients} clienti nuovi`}`
+                  : attention
+                    ? `${attention} da guardare`
+                    : 'relazioni GDAP'}
+            </div>
+          </span>
+          {attention > 0 && <span className="nav-item__count nav-gdap__count">{attention}</span>}
         </button>
 
         <div className="nav__label">
@@ -104,12 +128,10 @@ export function Sidebar({ clients, selected, onSelect, onNew, onSettings, theme,
       </nav>
 
       <div className="sidebar__foot">
-        {/* nel portale i clienti arriveranno da Partner Center (GDAP), non si aggiungono a mano */}
-        {!isPortal && (
-          <button className="btn-new" onClick={onNew} title="Nuovo cliente (⌘N)">
-            <Plus size={15} /> Nuovo cliente
-          </button>
-        )}
+        {/* nel portale un cliente nuovo è sempre GDAP: lo aggiunge un amministratore, con il tenant */}
+        <button className="btn-new" onClick={onNew} title={isPortal ? 'Nuovo cliente GDAP' : 'Nuovo cliente (⌘N)'}>
+          <Plus size={15} /> Nuovo cliente
+        </button>
         {isPortal && <PortalUser />}
       </div>
     </aside>

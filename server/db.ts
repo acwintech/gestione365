@@ -20,6 +20,16 @@ export interface LogEntry {
   detail: string;
 }
 
+export interface ServiceAccountRow {
+  upn: string;
+  homeAccountId: string;
+  tenantId: string;
+  /** Cache MSAL cifrata. */
+  data: string;
+  linkedBy: string;
+  linkedAt: string;
+}
+
 export class Store {
   readonly db: DatabaseSync;
 
@@ -45,6 +55,17 @@ export class Store {
         oid TEXT PRIMARY KEY,
         upn TEXT NOT NULL,
         dati TEXT NOT NULL,
+        aggiornato_il TEXT NOT NULL
+      );
+      -- l'account di servizio del tenant CSP (GDAP): una riga sola, cache MSAL cifrata con PARTNER_KEY
+      CREATE TABLE IF NOT EXISTS account_servizio (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        upn TEXT NOT NULL,
+        home_account_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        dati TEXT NOT NULL,
+        collegato_da TEXT NOT NULL,
+        collegato_il TEXT NOT NULL,
         aggiornato_il TEXT NOT NULL
       );
     `);
@@ -94,6 +115,36 @@ export class Store {
 
   deleteTokenCache(oid: string): void {
     this.db.prepare('DELETE FROM token_cache WHERE oid = ?').run(oid);
+  }
+
+  serviceAccount(): ServiceAccountRow | null {
+    const r = this.db.prepare('SELECT * FROM account_servizio WHERE id = 1').get();
+    if (!r) return null;
+    return {
+      upn: String(r.upn),
+      homeAccountId: String(r.home_account_id),
+      tenantId: String(r.tenant_id),
+      data: String(r.dati),
+      linkedBy: String(r.collegato_da),
+      linkedAt: String(r.collegato_il),
+    };
+  }
+
+  /** Nuovo collegamento dell'account di servizio (sostituisce quello di prima). */
+  linkServiceAccount(a: Omit<ServiceAccountRow, 'linkedAt'>, now = new Date()): void {
+    this.db.prepare('DELETE FROM account_servizio').run();
+    this.db
+      .prepare('INSERT INTO account_servizio (id, upn, home_account_id, tenant_id, dati, collegato_da, collegato_il, aggiornato_il) VALUES (1, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.upn.toLowerCase(), a.homeAccountId, a.tenantId, a.data, a.linkedBy.toLowerCase(), now.toISOString(), now.toISOString());
+  }
+
+  /** La cache dei token cambiata da MSAL (refresh token ruotato). */
+  saveServiceCache(data: string, now = new Date()): void {
+    this.db.prepare('UPDATE account_servizio SET dati = ?, aggiornato_il = ? WHERE id = 1').run(data, now.toISOString());
+  }
+
+  unlinkServiceAccount(): void {
+    this.db.prepare('DELETE FROM account_servizio').run();
   }
 
   touchLogin(upn: string, now = new Date()): void {

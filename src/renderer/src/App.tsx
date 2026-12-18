@@ -5,6 +5,8 @@ import { api, isMock } from '@/lib/api';
 import { isPortal } from '@/lib/portal';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
+import { Gdap, RequestDialog } from '@/views/Gdap';
+import { loadPartner } from '@/lib/partner';
 import { ClientView, type TabKey } from '@/views/ClientView';
 import { NameDialog, RemoveDialog, SettingsDialog, ThresholdsDialog } from '@/views/Dialogs';
 import { Setup } from '@/views/Setup';
@@ -12,17 +14,21 @@ import { forgetClient, refreshSummaries } from '@/lib/mailboxes';
 import { forgetTenant, refreshTenantSummaries } from '@/lib/tenant';
 import { OPEN_TAB } from '@/lib/console';
 
-type Dialog = { kind: 'new' } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'thresholds'; id: string } | { kind: 'settings' } | null;
+type Dialog = { kind: 'new' } | { kind: 'gdap'; id: string } | { kind: 'rename'; id: string } | { kind: 'remove'; id: string } | { kind: 'thresholds'; id: string } | { kind: 'settings' } | null;
 
 export function App() {
   const state = useAppState();
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('panoramica');
   const [dialog, setDialog] = useState<Dialog>(null);
+  /** La pagina dell'accesso partner (GDAP) al posto del registro; un cliente selezionato ha la precedenza. */
+  const [gdap, setGdap] = useState(false);
   useThemeAttr(state.theme);
   useEffect(() => {
     void refreshSummaries();
     void refreshTenantSummaries();
+    // relazioni GDAP all'avvio: la barra laterale dice subito se ci sono clienti nuovi o relazioni da sistemare
+    void loadPartner();
   }, []);
 
   useEffect(() => {
@@ -58,6 +64,7 @@ export function App() {
     if (selected && selected !== id) void api.console.setMode(selected, 'read');
     setSelected(id);
     setTab('panoramica');
+    setGdap(false);
   };
 
   return (
@@ -66,6 +73,8 @@ export function App() {
         clients={clients}
         selected={client?.id ?? null}
         onSelect={open}
+        gdap={gdap && !client}
+        onGdap={() => (open(null), setGdap(true))}
         onNew={() => setDialog({ kind: 'new' })}
         onSettings={() => setDialog({ kind: 'settings' })}
         theme={state.theme}
@@ -87,7 +96,10 @@ export function App() {
               onRename={() => setDialog({ kind: 'rename', id: client.id })}
               onRemove={() => setDialog({ kind: 'remove', id: client.id })}
               onThresholds={() => setDialog({ kind: 'thresholds', id: client.id })}
+              onGdapRequest={() => setDialog({ kind: 'gdap', id: client.id })}
             />
+          ) : gdap ? (
+            <Gdap clients={clients} onOpen={open} />
           ) : (
             <Overview clients={clients} onOpen={open} onNew={() => setDialog({ kind: 'new' })} />
           )}
@@ -97,7 +109,11 @@ export function App() {
       {dialog?.kind === 'new' && (
         <NameDialog
           title="Nuovo cliente"
-          text="Dagli un nome, poi collegalo con l’account di un suo amministratore o, se c’è la relazione GDAP, con l’account partner."
+          text={
+            isPortal
+              ? 'Nel portale i clienti si aprono con l’account di servizio GDAP: serve la relazione attiva e il tenant del cliente. Solo per gli amministratori.'
+              : 'Dagli un nome, poi collegalo con l’account di un suo amministratore o, se c’è la relazione GDAP, con l’account partner. Senza relazione: ⋯ › Richiedi relazione GDAP.'
+          }
           cta="Aggiungi"
           withTenant
           onClose={() => setDialog(null)}
@@ -110,6 +126,7 @@ export function App() {
           }}
         />
       )}
+      {dialog?.kind === 'gdap' && dialogClient && <RequestDialog client={dialogClient} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'rename' && dialogClient && (
         <NameDialog
           title="Rinomina cliente"

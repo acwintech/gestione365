@@ -1,0 +1,378 @@
+// Pagina «Accesso partner · GDAP»: l'account partner, le relazioni con i clienti lette dal tenant CSP, i clienti da
+// collegare (anche in blocco), le richieste in attesa con il link da mandare, le relazioni con un problema.
+import { useEffect, useState } from 'react';
+import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Send } from 'lucide-react';
+import type { Client, GdapRow, PartnerStatus } from '@shared/types';
+import { PHASE_LABEL, GDAP_GROUP } from '@core/gdap';
+import { CopyButton, CopyTextButton, Modal, Monogram } from '@/components/ui';
+import { useToast } from '@/components/toasts';
+import { day, relative } from '@/lib/format';
+import { isPortal } from '@/lib/portal';
+import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
+import { Stat } from './Mailboxes';
+
+interface Props {
+  clients: Client[];
+  onOpen: (id: string) => void;
+}
+
+/** Il cliente della relazione è già collegato con l'account partner: niente da fare. */
+function isLinked(r: GdapRow, clients: Client[], partner: PartnerStatus | undefined): boolean {
+  const c = r.clientId ? clients.find((x) => x.id === r.clientId) : undefined;
+  return !!c && c.gdapId === r.id && c.status === 'collegato' && !!partner?.upn && c.upn?.toLowerCase() === partner.upn.toLowerCase();
+}
+
+const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
+
+export function Gdap({ clients, onOpen }: Props) {
+  const p = usePartner();
+  const toast = useToast();
+  const [request, setRequest] = useState(false);
+  const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
+
+  useEffect(() => {
+    void loadPartner();
+  }, []);
+
+  if (p.status === undefined) return null;
+  if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} />;
+
+  const rows = p.overview?.rows ?? [];
+  const toLink = rows.filter((r) => active(r) && !isLinked(r, clients, p.status) && !r.missingAppRoles.length);
+  const pending = rows.filter((r) => r.phase === 'in-attesa' || r.phase === 'bozza' || r.phase === 'attivazione');
+  const problems = rows.filter((r) => r.problem && r.phase !== 'chiusa');
+  const linked = rows.filter((r) => isLinked(r, clients, p.status)).length;
+
+  const link = async (r: GdapRow) => {
+    const res = await linkRelationship(r.id);
+    if (res.ok) toast('ok', `${res.data.name} collegato via GDAP`);
+    else toast('err', res.error);
+    void loadRelationships();
+  };
+
+  const linkAll = async () => {
+    const list = [...toLink];
+    const errors: string[] = [];
+    setBulk({ done: 0, total: list.length, errors });
+    for (const [i, r] of list.entries()) {
+      const res = await linkRelationship(r.id);
+      if (!res.ok) errors.push(`${r.customerName ?? r.name}: ${res.error}`);
+      setBulk({ done: i + 1, total: list.length, errors: [...errors] });
+    }
+    void loadRelationships();
+    toast(errors.length ? 'err' : 'ok', errors.length ? `${list.length - errors.length} collegati, ${errors.length} da riprovare` : `${list.length} clienti collegati via GDAP`);
+  };
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <div className="eyebrow">Partner · GDAP</div>
+          <h1 className="page-title" style={{ marginTop: 10 }}>
+            Accesso <em>partner</em>
+          </h1>
+        </div>
+        <div className="panel__actions" style={{ margin: 0 }}>
+          <button className="btn" onClick={() => void loadRelationships()} disabled={p.loading}>
+            {p.loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Rileggi
+          </button>
+          {/* le relazioni nuove le crea l'app Mac: l'account di servizio del portale non è Agente amministratore */}
+          {!isPortal && (
+            <button className="btn btn--primary" onClick={() => setRequest(true)}>
+              <Plus size={15} /> Nuova richiesta
+            </button>
+          )}
+        </div>
+      </header>
+
+      <PartnerStrip status={p.status} />
+
+      {p.error && (
+        <div className="alert" role="alert">
+          <CircleAlert size={18} />
+          <div>
+            <b>Relazioni non lette</b>
+            {p.error}
+          </div>
+        </div>
+      )}
+
+      <section className="stats" style={{ '--cols': 4 } as React.CSSProperties} aria-label="Riepilogo GDAP">
+        <Stat i={0} label="Collegati" value={String(linked)} empty={!linked} tone={linked ? 'ok' : undefined} note="clienti aperti con l’account partner" />
+        <Stat i={1} label="Da collegare" value={String(toLink.length)} empty={!toLink.length} tone={toLink.length ? 'warn' : undefined} note="relazione attiva, cliente da collegare" />
+        <Stat i={2} label="In attesa" value={String(pending.length)} empty={!pending.length} note="il cliente non ha ancora accettato" />
+        <Stat i={3} label="Da sistemare" value={String(problems.length)} empty={!problems.length} tone={problems.length ? 'crit' : undefined} note="ruoli mancanti o in scadenza" />
+      </section>
+
+      {toLink.length > 0 && (
+        <div className="syncall syncall--warn">
+          <div className="syncall__row">
+            <span>
+              <b>{toLink.length === 1 ? '1 cliente' : `${toLink.length} clienti`}</b> con la relazione attiva da collegare all’app
+              {p.overview?.newClients ? ` · ${p.overview.newClients === 1 ? '1 nuovo' : `${p.overview.newClients} nuovi`} in Partner Center` : ''}
+            </span>
+            <button className="btn btn--primary btn--sm" onClick={() => void linkAll()} disabled={!!bulk && bulk.done < bulk.total}>
+              {bulk && bulk.done < bulk.total ? (
+                <>
+                  <LoaderCircle size={13} className="spin" /> {bulk.done}/{bulk.total}
+                </>
+              ) : (
+                <>
+                  <Link2 size={13} /> Collega tutti
+                </>
+              )}
+            </button>
+          </div>
+          {!isPortal && <div className="muted" style={{ fontSize: 12 }}>Dove l’app non ha ancora il consenso si apre una finestra Microsoft: basta «Accetto».</div>}
+          {bulk && bulk.errors.length > 0 && (
+            <ul className="syncall__errors">
+              {bulk.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="section-head">
+        <h2 className="section-title">Relazioni</h2>
+        <span className="muted" style={{ fontSize: 12.5 }}>
+          {p.overview ? `Lette da Partner Center ${relative(p.overview.readAt)}` : p.loading ? 'Lettura in corso…' : ''}
+        </span>
+      </div>
+
+      {rows.length === 0 && !p.loading ? (
+        <p className="muted">
+          {p.error ? 'Relazioni non disponibili.' : isPortal ? 'Nessuna relazione GDAP.' : 'Nessuna relazione GDAP. «Nuova richiesta» ne crea una con il modello di ruoli e ti dà il link da mandare al cliente.'}
+        </p>
+      ) : (
+        <div className="ledger-wrap ledger-wrap--scroll">
+          <table className="ledger ledger--fixed gdap">
+            <colgroup>
+              <col />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 168 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Cliente e relazione</th>
+                <th>Stato</th>
+                <th title="Fine della relazione; «si rinnova» se ha l’estensione automatica">Scadenza</th>
+                <th aria-hidden />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <RelationRow key={r.id} i={i} r={r} linked={isLinked(r, clients, p.status)} linking={!!p.linking[r.id]} onLink={() => void link(r)} onOpen={onOpen} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {request && <RequestDialog onClose={() => setRequest(false)} />}
+    </div>
+  );
+}
+
+function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i: number; linked: boolean; linking: boolean; onLink: () => void; onOpen: (id: string) => void }) {
+  const who = r.clientName ?? r.customerName ?? (r.phase === 'in-attesa' ? 'cliente non ancora noto' : r.name);
+  const tone = r.problem && r.phase !== 'chiusa' ? 'crit' : r.phase === 'chiusa' ? 'muted' : r.phase === 'attiva' || r.phase === 'in-scadenza' ? (linked ? 'ok' : 'warn') : 'idle';
+  return (
+    <tr style={{ '--i': i } as React.CSSProperties} className={r.phase === 'chiusa' ? 'gdap__closed' : undefined}>
+      <td>
+        <div className="who">
+          <Monogram name={who} />
+          <div className="reg__id">
+            <div className="reg__top">
+              {r.clientId ? (
+                <button className="linkish who__name ellipsis" onClick={() => onOpen(r.clientId!)}>
+                  {who}
+                </button>
+              ) : (
+                <span className="who__name ellipsis">{who}</span>
+              )}
+            </div>
+            <div className={`who__sub ellipsis${r.problem && r.phase !== 'chiusa' ? ' txt-crit' : ''}`} title={r.problem ?? r.name}>
+              <span className="mono">{r.name}</span>
+              {r.problem ? ` · ${r.problem}` : r.extraRoles.length ? ` · anche ${r.extraRoles.join(', ')}` : ''}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td>
+        <span className={`gdap__phase gdap__phase--${tone}`}>{linked ? 'collegato' : PHASE_LABEL[r.phase]}</span>
+      </td>
+      <td className="cell-small">
+        {r.autoExtend ? <span title={r.endAt ? `Fine attuale ${day(r.endAt)}, poi +6 mesi` : undefined}>si rinnova</span> : r.endAt ? <span className={r.daysLeft !== null && r.daysLeft <= 30 ? 'txt-warn mono' : 'mono'}>{day(r.endAt)}</span> : <span className="placeholder-dash">—</span>}
+      </td>
+      <td className="gdap__actions">
+        {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}
+        {(r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
+          <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
+            {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function PartnerStrip({ status }: { status: PartnerStatus }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  return (
+    <div className="syncall">
+      <div className="syncall__row">
+        <span>
+          Account partner <b className="mono">{status.upn}</b>
+          {status.group ? (
+            <>
+              {' '}
+              · ruoli al gruppo <b>{status.group.name}</b>
+            </>
+          ) : (
+            <span className="txt-warn"> · gruppo «{GDAP_GROUP}» non trovato nel tenant CSP</span>
+          )}
+        </span>
+        <span className="panel__actions" style={{ margin: 0 }}>
+          <button className="btn btn--sm" onClick={() => void connectPartner()} title="Rifà l’accesso, anche con un altro account">
+            <LogIn size={13} /> Ricollega
+          </button>
+          <button
+            className="btn btn--sm btn--ghost"
+            disabled={busy}
+            onClick={async () => {
+              if (!window.confirm('Scollegare l’account partner? I clienti aperti via GDAP andranno ricollegati.')) return;
+              setBusy(true);
+              const r = await disconnectPartner();
+              setBusy(false);
+              toast(r.ok ? 'ok' : 'err', r.ok ? 'Account partner scollegato' : r.error);
+            }}
+          >
+            Scollega
+          </button>
+        </span>
+      </div>
+      {status.error && <div className="txt-warn" style={{ fontSize: 12.5 }}>{status.error}</div>}
+    </div>
+  );
+}
+
+function ConnectPartner({ connecting, error }: { connecting: boolean; error: string | null }) {
+  const toast = useToast();
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <div className="eyebrow">Partner · GDAP</div>
+          <h1 className="page-title" style={{ marginTop: 10 }}>
+            Accesso <em>partner</em>
+          </h1>
+        </div>
+      </header>
+      <div className="grid-2">
+        <section>
+          <ol className="steps">
+            <li>
+              <b>Account partner</b>
+              <p>
+                {isPortal
+                  ? 'Un amministratore del portale collega l’account di servizio del tenant CSP: da lì il portale lavora su tutti i clienti con la relazione GDAP.'
+                  : 'Entra con il tuo account del tenant CSP (Agente amministratore in Partner Center): da lì l’app apre tutti i clienti con la relazione GDAP, senza un login per cliente.'}
+              </p>
+            </li>
+            <li>
+              <b>Relazioni</b>
+              <p>L’app legge le relazioni da Partner Center, ti dice quali clienti collegare e crea le richieste nuove con il link da mandare.</p>
+            </li>
+            <li>
+              <b>Gruppo</b>
+              <p>
+                I ruoli di ogni relazione vanno al gruppo di sicurezza <span className="mono">{GDAP_GROUP}</span> del tenant CSP, che deve contenere l’account.
+              </p>
+            </li>
+          </ol>
+          {error && <p className="txt-warn">{error}</p>}
+          <div className="panel__actions">
+            <button
+              className="btn btn--primary"
+              disabled={connecting}
+              onClick={async () => {
+                const r = await connectPartner();
+                if (!r.ok && r.code !== 'cancelled') toast('err', r.error);
+              }}
+            >
+              {connecting ? <LoaderCircle size={15} className="spin" /> : <LogIn size={15} />} {connecting ? 'In attesa dell’accesso…' : 'Collega l’account partner'}
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Nuova richiesta di relazione: per un cliente nuovo (nome) o per uno già nell'app (clientId). */
+export function RequestDialog({ client, onClose }: { client?: Client; onClose: () => void }) {
+  const [name, setName] = useState(client?.name ?? '');
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ url: string; text: string; name: string } | null>(null);
+  const submit = async () => {
+    if ((!client && !name.trim()) || working) return;
+    setWorking(true);
+    setError(null);
+    const r = await requestRelationship(client ? { name: client.name, clientId: client.id } : { name: name.trim() });
+    setWorking(false);
+    if (r.ok) setDone({ url: r.data.relationship.inviteUrl ?? '', text: r.data.text, name: r.data.relationship.name });
+    else setError(r.error);
+  };
+  if (done)
+    return (
+      <Modal onClose={onClose} footer={<button className="btn btn--primary" onClick={onClose}>Fatto</button>}>
+        <h2 className="modal__title">Richiesta pronta</h2>
+        <p className="modal__text">
+          La relazione <span className="mono">{done.name}</span> aspetta il cliente: manda il link a un suo Amministratore globale. Il link vale una volta sola e lo può accettare
+          qualsiasi tenant, quindi va solo a lui. Quando l’ha accettata, «Collega» nella pagina GDAP fa il resto.
+        </p>
+        <div className="field">
+          <span className="field__label">Link per il cliente</span>
+          <div className="mono selectable gdap__link">{done.url}</div>
+          <div className="panel__actions">
+            <CopyTextButton value={done.url} label="Copia link" />
+            <CopyTextButton value={done.text} label="Copia testo della mail" />
+          </div>
+        </div>
+      </Modal>
+    );
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn btn--primary" onClick={submit} disabled={(!client && !name.trim()) || working}>
+            {working ? <LoaderCircle size={15} className="spin" /> : <Send size={15} />} Crea la richiesta
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">Richiesta GDAP{client ? ` per ${client.name}` : ''}</h2>
+      <p className="modal__text">
+        Crea in Partner Center una relazione con il modello WinTech: 10 ruoli (niente Amministratore globale), due anni, rinnovo automatico di 6 mesi. Ti dà il link da mandare al
+        cliente.{client?.tenantId ? ' La potrà accettare solo il tenant di questo cliente.' : ''}
+      </p>
+      {!client && (
+        <label className="field">
+          <span className="field__label">Nome del cliente</span>
+          <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="es. Studio Rossi" maxLength={80} />
+          <span className="field__hint">Diventa anche il nome della relazione, «nomecliente-wintech», che il cliente vede in Microsoft 365.</span>
+        </label>
+      )}
+      {error && <p className="txt-crit">{error}</p>}
+    </Modal>
+  );
+}

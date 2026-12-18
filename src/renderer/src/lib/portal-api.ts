@@ -84,8 +84,13 @@ export function createPortalApi(): Api {
       rename: call('clients', 'rename'),
       remove: call('clients', 'remove'),
       // consenso amministratore nel tenant e nuovo accesso: pagine Microsoft, poi si torna al portale
-      consent: () => leave('/consenso'),
-      login: () => leave('/login'),
+      // il server sceglie il tenant: WinTech, o quello del cliente GDAP (consenso dato dall'account di servizio)
+      consent: (id) => leave(`/consenso?cliente=${encodeURIComponent(id)}`),
+      // un cliente GDAP si ricollega in silenzio con l'account di servizio; il tenant WinTech con un nuovo accesso
+      login: async (id) => {
+        const r = await call<Client>('clients', 'login')(id);
+        return !r.ok && r.code === 'relogin' ? leave('/login') : r;
+      },
       verify: call('clients', 'verify'),
       renewAll: call('clients', 'renewAll'),
       setThresholds: call('clients', 'setThresholds'),
@@ -147,6 +152,15 @@ export function createPortalApi(): Api {
       setMode: call('console', 'setMode'),
       stop: call('console', 'stop'),
       log: call('console', 'log'),
+    },
+    partner: {
+      status: call('partner', 'status'),
+      // l'account di servizio si collega con le pagine Microsoft: si lascia il portale e si torna qui
+      connect: () => leave('/partner/collega'),
+      disconnect: call('partner', 'disconnect'),
+      relationships: call('partner', 'relationships'),
+      request: call('partner', 'request'),
+      link: call('partner', 'link'),
     },
     events: {
       onSyncProgress: events.onSync,

@@ -59,6 +59,14 @@ const api: Api = {
     setLicenses: call('tenant:setLicenses') as Api['tenant']['setLicenses'],
     exportPdf: call('tenant:exportPdf') as Api['tenant']['exportPdf'],
   },
+  partner: {
+    status: call('partner:status') as Api['partner']['status'],
+    connect: call('partner:connect') as Api['partner']['connect'],
+    disconnect: call('partner:disconnect') as Api['partner']['disconnect'],
+    relationships: call('partner:relationships') as Api['partner']['relationships'],
+    request: call('partner:request') as Api['partner']['request'],
+    link: call('partner:link') as Api['partner']['link'],
+  },
   events: {
     onSyncProgress(cb) {
       const fn = (_e: Electron.IpcRendererEvent, p: SyncProgress) => cb(p);
