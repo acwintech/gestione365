@@ -1,6 +1,7 @@
 import { BrowserWindow, session, shell } from 'electron';
 import type { PortalKey } from '@shared/types';
-import { isPortalUrl, portalsFor } from '@core/portals';
+import { aoboUrl, isPortalUrl, portalsFor } from '@core/portals';
+import { PARTNER_PARTITION } from './auth';
 import type { ClientRecord } from './db';
 
 export { isPortalUrl, portalsFor };
@@ -19,7 +20,8 @@ function show(client: ClientRecord, id: string, name: string, url: string, navig
     return;
   }
 
-  const ses = session.fromPartition(client.partition);
+  // cliente GDAP: si entra con l'account partner, i cui cookie stanno nella sua partizione
+  const ses = session.fromPartition(client.gdapId ? PARTNER_PARTITION : client.partition);
   const win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -46,7 +48,7 @@ function show(client: ClientRecord, id: string, name: string, url: string, navig
 export function openPortalUrl(client: ClientRecord, url: string) {
   if (!isPortalUrl(url)) throw new Error('Indirizzo non ammesso: solo i portali di amministrazione Microsoft');
   const host = new URL(url).hostname.toLowerCase();
-  show(client, `${client.id}:url:${host}`, host, url, true);
+  show(client, `${client.id}:url:${host}`, host, aoboUrl(url, client), true);
 }
 
 /** Apre la pagina iniziale di un portale. */

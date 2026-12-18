@@ -19,12 +19,13 @@ import {
 import type { Client, MailboxReport, MailboxRow, PolicyView, Severity, Thresholds, Trend } from '@shared/types';
 import { api } from '@/lib/api';
 import { cancelSync, loadReport, progressText, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
-import { bytes, day, duration, growth, inDays, onDay, percent, relative, shortDate } from '@/lib/format';
+import { bytes, day, duration, growth, inDays, onDay, openOnKey, percent, relative, shortDate } from '@/lib/format';
 import { CopyButton } from '@/components/ui';
 import { Accept, AcceptedCount } from '@/components/Accept';
 import { useToast } from '@/components/toasts';
 import { FixButtons } from '@/components/Fix';
 import { fixForMailboxIssue } from '@core/fixes';
+import { NewMailboxButton } from './UserDialogs';
 
 export const SEV_LABEL: Record<Severity, string> = { crit: 'Critico', warn: 'Attenzione', info: 'Info', ok: 'OK' };
 const SEV_RANK: Record<Severity, number> = { ok: 0, info: 1, warn: 2, crit: 3 };
@@ -232,6 +233,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           )}
         </div>
         <div className="toolbar__actions">
+          <NewMailboxButton client={client} />
           <button className="btn" onClick={() => exportAs('pdf')} disabled={busy || !!exporting} title="Report da consegnare al cliente">
             {exporting === 'pdf' ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />} Report PDF
           </button>
@@ -304,10 +306,10 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
             <col />
             <col style={{ width: '13%' }} />
             <col style={{ width: '13%' }} />
-            <col style={{ width: '15%' }} />
-            <col style={{ width: 124 }} />
+            <col style={{ width: '14%' }} />
+            <col style={{ width: 140 }} />
             {wide && <col style={{ width: 92 }} />}
-            <col style={{ width: '20%' }} />
+            <col style={{ width: '15%' }} />
           </colgroup>
           <thead>
             <tr>
@@ -327,7 +329,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
               // le accettate con nota restano nel dettaglio: qui conta ciò che è ancora aperto
               const pending = r.issues.filter((x) => !x.accepted);
               return (
-                <tr key={r.id} style={{ '--i': Math.min(i, 12) } as React.CSSProperties} onClick={() => setOpen(r.id)} aria-selected={open === r.id}>
+                <tr key={r.id} style={{ '--i': Math.min(i, 12) } as React.CSSProperties} onClick={() => setOpen(r.id)} onKeyDown={(e) => openOnKey(e, () => setOpen(r.id))} tabIndex={0} aria-selected={open === r.id}>
                   <td className="sev-cell" title={SEV_LABEL[r.status]}>
                     <SevIcon sev={r.status} size={16} />
                     <span className="sr-only">{SEV_LABEL[r.status]}</span>

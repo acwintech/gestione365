@@ -298,7 +298,7 @@ function SkuRows({ clientId, sku: k }: { clientId: string; sku: SkuRow }) {
           <span className="sr-only">{SEV_LABEL[k.status]}</span>
         </td>
         <td>
-          <div className="who__name ellipsis" title={k.name}>
+          <div className="who__name clamp2" title={k.name}>
             {k.name}
           </div>
           <div className="who__sub ellipsis selectable">{k.part}</div>

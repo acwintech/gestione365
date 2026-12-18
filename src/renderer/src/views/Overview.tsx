@@ -1,7 +1,7 @@
 import { ArrowRight, LoaderCircle, Plus, RefreshCw, Square, X } from 'lucide-react';
 import type { Client, Light } from '@shared/types';
-import { LightDot, Monogram, StatusBadge } from '@/components/ui';
-import { bytes, day, growth, relative, shortDate, today } from '@/lib/format';
+import { LightDot, Monogram } from '@/components/ui';
+import { bytes, day, growth, openOnKey, relative, shortDate, today } from '@/lib/format';
 import { useClientLights } from '@/lib/lights';
 import { useMailboxes } from '@/lib/mailboxes';
 import { useTenant } from '@/lib/tenant';
@@ -82,13 +82,13 @@ export function Overview({ clients, onOpen, onNew }: Props) {
           <colgroup>
             <col style={{ width: 36 }} />
             <col />
-            <col style={{ width: 76 }} />
-            <col style={{ width: 106 }} />
+            <col style={{ width: 136 }} />
+            <col style={{ width: 104 }} />
             <col style={{ width: 92 }} />
-            <col style={{ width: 76 }} />
-            <col style={{ width: 86 }} />
+            <col style={{ width: 92 }} />
             <col style={{ width: 100 }} />
-            <col style={{ width: 30 }} />
+            <col style={{ width: 92 }} />
+            <col style={{ width: 26 }} />
           </colgroup>
           <thead>
             <tr>
@@ -96,20 +96,31 @@ export function Overview({ clients, onOpen, onNew }: Props) {
                 <span className="sr-only">Semaforo</span>
               </th>
               <th title="Sotto il nome, il primo motivo del semaforo; a destra lo stato dell’accesso">Cliente</th>
-              <th className="num" title="Caselle critiche / da attenzionare">
+              {/* sotto ogni titolo cosa dicono i numeri: si legge senza passare il mouse */}
+              <th className="num" title="Caselle in tutto · critiche / da guardare">
                 Caselle
+                <Legend crit="critiche" warn="avvisi" />
               </th>
               <th className="num" title="Spazio usato dalle caselle principali e crescita al mese">
                 Spazio
+                <span className="th__sub">usato</span>
               </th>
               <th className="num" title="Licenze pagate e non assegnate; sotto, quelle assegnate a utenti disattivati o inattivi">
                 Licenze
+                <span className="th__sub">libere</span>
               </th>
               <th className="num" title="Controlli del tenant da sistemare / da migliorare">
                 Tenant
+                <Legend crit="critici" warn="avvisi" />
               </th>
-              <th title="Prossimo rinnovo o scadenza tra gli abbonamenti a pagamento">Rinnovo</th>
-              <th title="Il più vecchio tra l’aggiornamento delle caselle e quello di licenze e tenant">Aggiornato</th>
+              <th title="Prossimo rinnovo o scadenza tra gli abbonamenti a pagamento">
+                Rinnovo
+                <span className="th__sub">prossimo</span>
+              </th>
+              <th title="Il più vecchio tra l’aggiornamento delle caselle e quello di licenze e tenant">
+                Aggiornato
+                <span className="th__sub">dati</span>
+              </th>
               <th aria-hidden />
             </tr>
           </thead>
@@ -123,7 +134,7 @@ export function Overview({ clients, onOpen, onNew }: Props) {
               // il più vecchio dei due: è quello che dice quanto ci si può fidare della riga
               const oldest = m && t ? (m.takenAt < t.takenAt ? m.takenAt : t.takenAt) : (m ?? t)?.takenAt;
               return (
-                <tr key={c.id} style={{ '--i': i } as React.CSSProperties} onClick={() => onOpen(c.id)}>
+                <tr key={c.id} style={{ '--i': i } as React.CSSProperties} onClick={() => onOpen(c.id)} onKeyDown={(e) => openOnKey(e, () => onOpen(c.id))} tabIndex={0}>
                   <td>
                     <LightDot light={light} status={c.status} />
                   </td>
@@ -136,7 +147,7 @@ export function Overview({ clients, onOpen, onNew }: Props) {
                           <span className="who__name ellipsis" title={c.tenantDomain}>
                             {c.name}
                           </span>
-                          <StatusBadge status={c.status} />
+                          {/* niente badge di stato: lo dicono già il pallino e, sotto, il motivo («accesso da rinnovare», «mai collegato») */}
                         </div>
                         {light.reasons.length ? (
                           <div className={`who__sub reg__why reg__why--${light.light}`} title={light.reasons.join('\n')}>
@@ -149,7 +160,20 @@ export function Overview({ clients, onOpen, onNew }: Props) {
                       </div>
                     </div>
                   </td>
-                  <td className="num">{m ? <Pair crit={m.crit} warn={m.warn} /> : <span className="placeholder-dash">—</span>}</td>
+                  <td className="num">
+                    {m ? (
+                      <span className="tally" title={`${m.total} caselle: ${m.crit} critiche, ${m.warn} da guardare`}>
+                        <span className="tally__total">
+                          {m.total}
+                          <span className="tally__unit">{m.total === 1 ? 'casella' : 'caselle'}</span>
+                        </span>
+                        <span className="tally__dot">·</span>
+                        <Pair crit={m.crit} warn={m.warn} />
+                      </span>
+                    ) : (
+                      <span className="placeholder-dash">—</span>
+                    )}
+                  </td>
                   <td className="num">
                     {m ? (
                       <>
@@ -173,7 +197,7 @@ export function Overview({ clients, onOpen, onNew }: Props) {
                   <td className="num">{t ? <Pair crit={t.crit} warn={t.warn} /> : <span className="placeholder-dash">—</span>}</td>
                   <td className="cell-small">
                     {renewal ? (
-                      <span className={`mono${renewal.days <= 30 ? ' txt-warn' : ''}`} title={`${renewal.name} · ${renewal.days === 0 ? 'oggi' : renewal.days === 1 ? 'domani' : `tra ${renewal.days} giorni`}`}>
+                      <span className={`mono nowrap${renewal.days <= 30 ? ' txt-warn' : ''}`} title={`${renewal.name} · ${renewal.days === 0 ? 'oggi' : renewal.days === 1 ? 'domani' : `tra ${renewal.days} giorni`}`}>
                         {day(renewal.date)}
                       </span>
                     ) : (
@@ -285,6 +309,15 @@ function SyncAllStrip({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 /** Critici / da attenzionare: lo zero resta, ma spento. */
+/** Legenda sotto il titolo di una colonna a coppia: i colori sono gli stessi dei numeri. */
+function Legend({ crit, warn }: { crit: string; warn: string }) {
+  return (
+    <span className="th__sub">
+      <span className="th__crit">{crit}</span> / <span className="th__warn">{warn}</span>
+    </span>
+  );
+}
+
 function Pair({ crit, warn }: { crit: number; warn: number }) {
   return (
     <>

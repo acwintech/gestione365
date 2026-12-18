@@ -128,6 +128,8 @@ function createMockApi(): Api {
     // la prova di prima con Farmacia Centrale, chiusa: nella pagina è una nota sotto la relazione buona
     { id: relId(5), displayName: 'farmaciacentrale-prova', status: 'terminated', autoExtendDuration: 'PT0S', endDateTime: iso(60 * 24 * 40), createdDateTime: iso(60 * 24 * 400), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
   ];
+  // lo Studio Ferri è già passato a GDAP: nell'intestazione il badge «GDAP»
+  clients[0].gdapId ??= relId(1);
   const gdapRows = (): GdapRow[] =>
     rels.map((raw) => {
       const r = toRelationship(raw);

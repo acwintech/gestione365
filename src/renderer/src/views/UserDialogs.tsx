@@ -1,11 +1,12 @@
 // Caselle degli utenti di un cliente: casella nuova con le licenze, utente che se ne va (casella condivisa o
 // cancellazione). Le stesse finestre nell'app Mac e nel portale; nel portale togliere un utente è degli amministratori.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CircleCheck, LoaderCircle, TriangleAlert, UserMinus, UserPlus } from 'lucide-react';
 import type { Client, CreateUserResult, Person, TenantData } from '@shared/types';
 import { aliasFrom, SHARED_FREE_LIMIT_BYTES, validAlias } from '@core/admins';
 import { api } from '@/lib/api';
-import { syncTenant } from '@/lib/tenant';
+import { loadTenant, syncTenant, useTenant } from '@/lib/tenant';
+import { useCan } from '@/lib/portal';
 import { useMailboxes } from '@/lib/mailboxes';
 import { CopyButton, Modal } from '@/components/ui';
 import { useToast } from '@/components/toasts';
@@ -261,5 +262,28 @@ export function RemoveUserDialog({ client, person, onClose }: { client: Client; 
         </p>
       )}
     </Modal>
+  );
+}
+
+/**
+ * «Nuova casella…» fuori dalla scheda Licenze (barra della scheda Caselle): servono utenti, domini e licenze del
+ * tenant, quindi è spento finché il tenant non è stato letto. Nel portale solo per operatori e amministratori.
+ */
+export function NewMailboxButton({ client }: { client: Client }) {
+  const canWork = useCan('operator');
+  const data = useTenant().data[client.id];
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (canWork && data === undefined) void loadTenant(client.id);
+  }, [canWork, client.id, data]);
+  if (!canWork) return null;
+  const why = client.status !== 'collegato' ? 'Prima ricollega il cliente' : !data?.people ? 'Aggiorna prima la scheda Licenze: servono utenti e licenze del tenant' : undefined;
+  return (
+    <>
+      <button className="btn" disabled={!!why} title={why ?? 'Un utente nuovo con la sua casella e le licenze'} onClick={() => setOpen(true)}>
+        <UserPlus size={14} /> Nuova casella…
+      </button>
+      {open && data && <NewUserDialog client={client} data={data} onClose={() => setOpen(false)} />}
+    </>
   );
 }

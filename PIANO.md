@@ -503,6 +503,15 @@ nel portale (logica comune in `src/main/user-flow.ts`), da Licenze › *Utenti c
 - **Da provare su un tenant reale**, sul cliente che indica Andrea: casella nuova con licenza, casella condivisa,
   cancellazione.
 
+**Portali dei clienti GDAP (18/12/2026)**: i link ai portali Microsoft (scheda Portali e tasti dei controlli, es.
+«Entra ID») aprivano il tenant dell'account del browser o il login. Ora per i clienti GDAP vanno «per conto del
+cliente» (`aoboUrl` in `src/core/portals.ts`), nei formati letti da Partner Center › Clienti › Gestione servizi:
+Entra/Intune/Azure col dominio nel percorso, Exchange/Teams `?delegatedOrg=`, Defender/Purview `?tid=`, interfaccia
+di amministrazione e SharePoint con `BeginClientSession.aspx` (si arriva alla home, non alla pagina precisa).
+App Mac: la finestra del portale usa la sessione dell'account partner. Portale web: nel browser si deve essere entrati
+in Microsoft con un account **del tenant partner (wintechonlineit) che sta nel gruppo GDAP-Gestione365**: l'account
+wintechsrl.it non ha ruoli GDAP, e Microsoft non ammette ospiti. Da provare per ogni portale su un cliente reale.
+
 **Account di servizio, rinnovo (18/12/2026)**: Microsoft fa scadere l'accesso dopo 90 giorni senza uso. Il server lo
 rinnova da solo (un minuto dopo l'avvio, poi ogni 12 ore: refresh che salva un refresh token nuovo; log
 `service_renewed` / `service_renew_failed`). Se il rinnovo fallisce, o non riesce da 60 giorni, la pagina Accesso

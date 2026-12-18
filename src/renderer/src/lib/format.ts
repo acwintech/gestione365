@@ -95,6 +95,9 @@ export function duration(ms: number): string {
 
 /** «oggi», «domani», «tra 75 giorni» */
 export function inDays(n: number): string {
+  // oltre l'anno i giorni non dicono più nulla (e non stanno nella colonna)
+  if (n >= 730) return `tra oltre ${Math.floor(n / 365)} anni`;
+  if (n > 365) return 'tra oltre un anno';
   return n <= 0 ? 'oggi' : n === 1 ? 'domani' : `tra ${n.toLocaleString('it-IT')} giorni`;
 }
 
@@ -102,4 +105,11 @@ export function inDays(n: number): string {
 export function euro(n: number | null | undefined, empty = '—'): string {
   if (n == null) return empty;
   return n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+}
+
+/** Riga di tabella che si apre: Invio o spazio fanno come il clic (la riga ha tabIndex 0). */
+export function openOnKey(e: { key: string; target: EventTarget; currentTarget: EventTarget; preventDefault(): void }, open: () => void): void {
+  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  open();
 }

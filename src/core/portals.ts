@@ -2,7 +2,51 @@
 // sessione del cliente, src/main/portals.ts) e il portale web (nuova scheda del browser).
 import type { Client, Portal } from '@shared/types';
 
-export function portalsFor(client: Pick<Client, 'tenantDomain'>): Portal[] {
+type PortalClient = Pick<Client, 'tenantDomain'> & Partial<Pick<Client, 'tenantId' | 'gdapId'>>;
+
+/**
+ * Indirizzo «per conto del cliente» (AOBO) di un portale, per i clienti in GDAP: senza, il portale apre il tenant
+ * dell'account con cui si è entrati (il nostro) o chiede il login. Formati letti da Partner Center › Clienti ›
+ * Gestione servizi (18/12/2026): Entra, Intune e Azure col dominio nel percorso, Exchange e Teams con delegatedOrg,
+ * Defender e Purview con tid, interfaccia di amministrazione e SharePoint con BeginClientSession (lì la pagina precisa
+ * si perde: si arriva alla home del cliente). Si entra con un account del tenant partner che sta nel gruppo GDAP.
+ */
+export function aoboUrl(url: string, client: PortalClient): string {
+  const tid = client.tenantId;
+  if (!client.gdapId || !tid) return url;
+  const org = client.tenantDomain ?? tid;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  const host = u.hostname.toLowerCase();
+  const session = (dest: string) => `https://admin.cloud.microsoft/Partner/BeginClientSession.aspx?CTID=${encodeURIComponent(tid)}&CSDEST=${dest}`;
+  if (host === 'entra.microsoft.com' || host === 'intune.microsoft.com' || host === 'portal.azure.com') {
+    // il tenant come primo pezzo del percorso; se c'è già (es. portal.azure.com/<dominio>) si lascia
+    const first = u.pathname.split('/')[1] ?? '';
+    if (first.includes('.') || /^[0-9a-f-]{36}$/i.test(first)) return url;
+    return `${u.origin}/${encodeURIComponent(org)}${u.pathname === '/' ? '/' : u.pathname}${u.search}${u.hash}`;
+  }
+  if (host === 'admin.exchange.microsoft.com' || host === 'admin.teams.microsoft.com') {
+    u.searchParams.set('delegatedOrg', org);
+    return u.toString();
+  }
+  if (host === 'security.microsoft.com' || host === 'compliance.microsoft.com' || host === 'purview.microsoft.com') {
+    u.searchParams.set('tid', tid);
+    return u.toString();
+  }
+  if (host === 'admin.microsoft.com' || host === 'admin.cloud.microsoft') return u.pathname.toLowerCase().startsWith('/partner/') ? url : session('o365admincenter');
+  if (host.endsWith('-admin.sharepoint.com')) return session('SharePoint');
+  return url;
+}
+
+export function portalsFor(client: PortalClient): Portal[] {
+  return basePortals(client).map((p) => (p.url ? { ...p, url: aoboUrl(p.url, client) } : p));
+}
+
+function basePortals(client: PortalClient): Portal[] {
   // contoso.onmicrosoft.com → https://contoso-admin.sharepoint.com
   const prefix = client.tenantDomain?.replace(/\.onmicrosoft\.com$/i, '');
   return [

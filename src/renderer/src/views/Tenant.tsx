@@ -191,8 +191,8 @@ function Domains({ domains }: { domains: DomainRow[] }) {
         <table className="ledger ledger--fixed dns">
           <colgroup>
             <col />
-            <col style={{ width: '16%' }} />
-            <col style={{ width: '13%' }} />
+            <col style={{ width: '17%' }} />
+            <col style={{ width: '14%' }} />
             <col style={{ width: '15%' }} />
             <col style={{ width: '15%' }} />
           </colgroup>

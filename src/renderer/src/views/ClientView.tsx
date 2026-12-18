@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Ellipsis, Handshake, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
-import type { ChangeSet, Client, Portal } from '@shared/types';
+import type { ChangeSet, Client, GdapRow, Portal } from '@shared/types';
 import { api } from '@/lib/api';
 import { isPortal, useCan } from '@/lib/portal';
 import type { AppState, Busy } from '@/lib/store';
@@ -43,7 +43,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
   const busy = state.busy[client.id];
   const canWork = useCan('operator');
   // relazione GDAP chiusa o rimasta in bozza: se ne può chiedere (o completare) una sullo stesso cliente
-  const gdapPhase = usePartner().overview?.rows.find((r) => r.id === client.gdapId)?.phase;
+  const gdapRow = usePartner().overview?.rows.find((r) => r.id === client.gdapId);
+  const gdapPhase = gdapRow?.phase;
   const canRemove = useCan('admin');
   const linked = client.status === 'collegato';
 
@@ -56,6 +57,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
             <h1 className="page-title">{client.name}</h1>
             <div className="page-meta">
               <StatusBadge status={client.status} />
+              <AccessBadge client={client} row={gdapRow} />
               {client.thresholds && (
                 <span className="tag tag--accent" title="Questo cliente è valutato con soglie sue: si cambiano da ⋯ › Soglie…">
                   soglie personalizzate
@@ -566,5 +568,32 @@ function Portals({ client }: { client: Client }) {
         ))}
       </div>
     </>
+  );
+}
+
+/**
+ * Come si entra nel cliente: con GDAP (l'account partner, nessuna password del cliente) o con un suo amministratore.
+ * Con GDAP il dettaglio della relazione (nome, stato, scadenza) è nel suggerimento.
+ */
+function AccessBadge({ client, row }: { client: Client; row?: GdapRow }) {
+  if (!client.gdapId)
+    return (
+      <span className="badge badge--access" title="Si entra con un account amministratore del cliente, non con la relazione GDAP">
+        accesso diretto
+      </span>
+    );
+  const active = row?.phase === 'attiva';
+  const detail = row
+    ? [
+        `Relazione GDAP «${row.name}»: ${PHASE_LABEL[row.phase]}`,
+        row.autoExtend ? 'si rinnova da sola' : row.endAt ? `scade il ${new Date(row.endAt).toLocaleDateString('it-IT')}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : 'Relazione GDAP: stato non ancora letto (pagina Accesso partner)';
+  return (
+    <span className={`badge badge--gdap${row && !active ? ' badge--gdap-off' : ''}`} title={`Si entra con l’account partner, senza credenziali del cliente.\n${detail}`}>
+      <Handshake size={12} /> GDAP{row && !active ? ` · ${row.phase === 'in-attesa' ? 'in attesa' : PHASE_LABEL[row.phase]}` : ''}
+    </span>
   );
 }

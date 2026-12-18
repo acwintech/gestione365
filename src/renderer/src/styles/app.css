@@ -342,6 +342,24 @@ button {
   width: 6px;
   height: 6px;
 }
+/* come si entra nel cliente: GDAP in accento (con un filo di neon), accesso diretto neutro */
+.badge--gdap {
+  gap: 6px;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 12px -4px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.badge--gdap-off {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  color: var(--warn-text);
+  box-shadow: none;
+}
+.badge--access {
+  background: transparent;
+  color: var(--ink-3);
+}
 
 /* ───────────── main ───────────── */
 .main {
@@ -766,9 +784,15 @@ button {
   animation: rise 0.45s var(--ease) both;
   animation-delay: calc(var(--i, 0) * 40ms + 160ms);
 }
-.ledger tbody tr:hover {
+.ledger tbody tr:hover,
+.ledger tbody tr:focus-visible {
   background: var(--surface-hover);
 }
+/* riga raggiunta con Tab: la stessa barra del passaggio del mouse, niente contorno del browser */
+.ledger tbody tr:focus-visible {
+  outline: none;
+}
+.ledger tbody tr:focus-visible td:first-child::before,
 .ledger tbody tr:hover td:first-child::before {
   content: '';
   position: absolute;
@@ -779,7 +803,8 @@ button {
   background: var(--accent);
   box-shadow: var(--neon-accent);
 }
-.ledger tbody tr:hover .row-go {
+.ledger tbody tr:hover .row-go,
+.ledger tbody tr:focus-visible .row-go {
   opacity: 1;
   transform: translateX(0);
   color: var(--accent);
@@ -2622,7 +2647,7 @@ a.linkish {
 
 /* registro clienti: molte colonne, margini stretti; se non ci sta, scorre */
 .reg {
-  min-width: 940px;
+  min-width: 900px;
 }
 .reg th,
 .reg td {
@@ -2651,6 +2676,15 @@ a.linkish {
   margin-left: auto;
   flex-shrink: 0;
 }
+/* il nome viene prima: se col badge non ci sta, il badge va sotto invece di schiacciarlo */
+.reg__top {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.reg__top .who__name {
+  flex: 0 1 auto;
+  min-width: min(100%, 16ch);
+}
 .reg .who__sub {
   margin-top: 3px;
   white-space: nowrap;
@@ -2675,6 +2709,41 @@ a.linkish {
   margin: 0 5px;
   color: var(--ink-3);
   opacity: 0.5;
+}
+/* sottotitolo di una colonna: cosa dicono i numeri, senza passare il mouse */
+.ledger th .th__sub {
+  display: block;
+  margin-top: 5px;
+  font: 400 10.5px/1.1 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+.th__crit {
+  color: var(--crit-text);
+}
+.th__warn {
+  color: var(--warn-text);
+}
+/* «12 caselle · 0 / 0»: il totale in chiaro, la coppia dei problemi accanto */
+.tally {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.tally__total {
+  color: var(--ink);
+}
+.tally__unit {
+  margin-left: 4px;
+  font: 400 11.5px var(--font-ui);
+  color: var(--ink-3);
+}
+.tally__dot {
+  margin: 0 7px;
+  color: var(--ink-3);
+  opacity: 0.6;
 }
 
 /* sei indicatori: numeri più piccoli; l'ultimo non va mai a capo nell'etichetta */
@@ -3842,4 +3911,19 @@ a.btn--icon {
 }
 .pa__log {
   max-height: 380px;
+}
+
+/* testo che può andare su due righe invece di tagliarsi (nomi di abbonamenti e policy) */
+.clamp2 {
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.3;
+}
+
+.nowrap {
+  white-space: nowrap;
 }

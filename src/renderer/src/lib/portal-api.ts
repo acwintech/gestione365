@@ -4,7 +4,7 @@
 
 import type { Api, Client, MailboxReport, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
 import { mailboxesCsv } from '@core/csv';
-import { isPortalUrl } from '@core/portals';
+import { aoboUrl, isPortalUrl } from '@core/portals';
 import { applyZoom, PORTAL_DEFAULT_TEXT_SIZE, PORTAL_TEXT_SIZES, rpc, stored } from './portal';
 
 const ok = <T>(data: T): Result<T> => ({ ok: true, data });
@@ -57,6 +57,7 @@ export function createPortalApi(): Api {
   applyZoom(textSize);
 
   const portals = new Map<string, Portal[]>(); // per aprire un portale senza aspettare la rete (blocco dei popup)
+  const known = new Map<string, Client>(); // clienti dall'ultimo elenco: i link dei clienti GDAP vanno «per conto del cliente»
   const events = progressEvents();
   const call = <T>(group: string, method: string) => (...args: unknown[]) => rpc<T>(group, method, args) as Promise<Result<T>>;
 
@@ -79,7 +80,11 @@ export function createPortalApi(): Api {
       },
     },
     clients: {
-      list: call('clients', 'list'),
+      list: async () => {
+        const r = await rpc<Client[]>('clients', 'list', []);
+        if (r.ok) for (const c of r.data) known.set(c.id, c);
+        return r;
+      },
       add: call('clients', 'add'),
       rename: call('clients', 'rename'),
       remove: call('clients', 'remove'),
@@ -114,9 +119,10 @@ export function createPortalApi(): Api {
         window.open(url, '_blank', 'noopener');
         return ok(true as const);
       },
-      openUrl: async (_id, url) => {
+      openUrl: async (id, url) => {
         if (!isPortalUrl(url)) return fail('Indirizzo non valido');
-        window.open(url, '_blank', 'noopener');
+        const c = known.get(id);
+        window.open(c ? aoboUrl(url, c) : url, '_blank', 'noopener');
         return ok(true as const);
       },
     },
