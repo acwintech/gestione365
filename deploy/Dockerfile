@@ -24,9 +24,10 @@ RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdat
  && POWERSHELL_TELEMETRY_OPTOUT=1 /opt/pwsh/pwsh -NoLogo -NoProfile -NonInteractive -Command \
     "Save-PSResource -Name ExchangeOnlineManagement -Version '${EXO_VERSION}' -Path /opt/modules -Repository PSGallery -TrustRepository"
 
-# 3) Il portale.
+# 3) Il portale. Chromium stampa i PDF dei report (server/pdf.ts, uno alla volta, chiuso dopo ogni PDF);
+#    font-dejavu solo come ripiego per i caratteri che i font dell'app non hanno.
 FROM node:26-alpine
-RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdata userspace-rcu zlib
+RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdata userspace-rcu zlib chromium font-dejavu
 COPY --from=pwsh /opt/pwsh /opt/pwsh
 COPY --from=pwsh /opt/modules /opt/modules
 WORKDIR /app
@@ -38,7 +39,13 @@ COPY server/public ./public
 COPY pwsh/*.ps1 ./pwsh/
 COPY --from=build /src/server/dist ./dist
 COPY --from=build /src/out/portal ./web
-ENV NODE_ENV=production PORT=3000 POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off
+# i font dell'app per i PDF (gli stessi di src/main/pdf-common.ts)
+COPY --from=build /src/node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-opsz-normal.woff2 \
+     /src/node_modules/@fontsource-variable/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2 \
+     /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2 \
+     /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2 \
+     /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2 ./fonts/
+ENV NODE_ENV=production PORT=3000 POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off CHROMIUM_PATH=/usr/bin/chromium
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1

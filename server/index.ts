@@ -4,7 +4,7 @@
 
 import { CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds, ROLE_LABEL, type Role } from './access.ts';
 import { loadConfig, loadPartnerConfig } from './config.ts';
@@ -15,6 +15,7 @@ import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } 
 import { LOGIN_SCOPES, Tokens } from './tokens.ts';
 import { dispatch, type HandlerTable } from './rpc.ts';
 import { createHandlers, type Ctx, type Emit } from './handlers.ts';
+import { pdfPrinter } from './pdf.ts';
 import { Store as DataStore } from '../src/main/db';
 
 const cfg = loadConfig();
@@ -71,6 +72,11 @@ const { handlers, consentGiven, consentFailed } = createHandlers({
   tenantId: cfg.tenantId,
   clientId: cfg.clientId,
   emit,
+  // Chromium per i PDF (deploy/Dockerfile); in sviluppo CHROMIUM_PATH verso un Chrome qualsiasi
+  pdf: pdfPrinter({
+    chromium: [process.env.CHROMIUM_PATH?.trim(), '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => p && existsSync(p)) ?? '/usr/bin/chromium',
+    fontsDir: process.env.PDF_FONTS?.trim() || path.join(ROOT, 'fonts'),
+  }),
   pwsh: {
     pwsh: process.env.PWSH_PATH?.trim() || '/opt/pwsh/pwsh',
     modules: process.env.PWSH_MODULES?.trim() || '/opt/modules',

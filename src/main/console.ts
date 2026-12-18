@@ -46,12 +46,24 @@ export class ConsoleSession {
   closed = false;
   /** Il token con cui la sessione è collegata: se MSAL ne dà uno nuovo, si ricollega. */
   token: string;
+  private onClose: (by: ClosedBy | null) => void;
+  private idleMs: number;
 
   /**
    * `onClose`: `by` dice perché la sessione si è chiusa da sola; null se chi l'ha chiesto lo sa già
    * (chiusura richiesta, connessione fallita, comando in corso che riceve l'errore).
    */
-  constructor(paths: PwshPaths, token: string, upn: string, private onClose: (by: ClosedBy | null) => void) {
+  /** `idleMs`: dopo quanto si chiude da sola senza comandi (il portale la tiene più corta: la memoria è poca). */
+  constructor(
+    paths: PwshPaths,
+    token: string,
+    upn: string,
+    onClose: (by: ClosedBy | null) => void,
+    idleMs = IDLE_MS,
+  ) {
+    // campi scritti a mano: il portale compila questo file e il type stripping di Node non accetta le proprietà nei parametri
+    this.onClose = onClose;
+    this.idleMs = idleMs;
     if (!existsSync(paths.pwsh)) throw new ConsoleError('PowerShell portatile non trovato: esegui npm run fetch-pwsh');
     this.token = token;
     this.child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'console.ps1')], {
@@ -124,7 +136,7 @@ export class ConsoleSession {
   /** L'inattività si conta da quando non c'è più nulla in corso: un comando lungo non viene chiuso a metà. */
   private touch() {
     clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.close('idle'), IDLE_MS);
+    this.idle = setTimeout(() => this.close('idle'), this.idleMs);
   }
 
   private request(op: string, fields: Record<string, unknown>): Promise<Record<string, unknown>> {

@@ -29,8 +29,9 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   // collegare può voler dire dare il consenso dell'app nel tenant del cliente (via Partner Center): una scrittura
   'clients.login': 'operator',
   'clients.setThresholds': 'operator',
-  'clients.inviteAdmin': 'operator',
-  'clients.createAdmin': 'operator',
+  // un Amministratore globale nel tenant del cliente: solo gli amministratori del portale
+  'clients.inviteAdmin': 'admin',
+  'clients.createAdmin': 'admin',
   'issues.accept': 'operator',
   'issues.unaccept': 'operator',
   'tenant.setPrice': 'operator',
@@ -43,6 +44,11 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'partner.link': 'operator',
   'partner.disconnect': 'admin',
   'partner.members': 'admin',
+  // la Console Exchange: guardare stato e registro è di tutti, aprirla e lanciare comandi degli operatori.
+  // setMode resta a tutti: l'app lo chiama a ogni cambio di cliente per tornare in sola lettura, e senza «run» non serve
+  'console.start': 'operator',
+  'console.run': 'operator',
+  'console.stop': 'operator',
 };
 
 export function rpcNeeds(group: string, method: string): UserRole {

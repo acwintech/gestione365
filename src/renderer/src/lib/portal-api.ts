@@ -17,13 +17,21 @@ const leave = <T>(url: string): Promise<Result<T>> => {
   return new Promise(() => {});
 };
 
-function download(name: string, text: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name: string, content: string | Uint8Array<ArrayBuffer>, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Un PDF fatto dal server (Chromium nel container): arriva in base64 e si scarica col suo nome. */
+async function pdfDownload(group: 'mailboxes' | 'tenant', args: unknown[]): Promise<Result<string | null>> {
+  const r = await rpc<{ name: string; pdf: string }>(group, 'exportPdf', args);
+  if (!r.ok) return r;
+  download(r.data.name, Uint8Array.from(atob(r.data.pdf), (ch) => ch.charCodeAt(0)), 'application/pdf');
+  return ok(r.data.name);
 }
 
 /** Avanzamento dagli aggiornamenti: una sola connessione, aperta al primo ascoltatore. */
@@ -152,7 +160,7 @@ export function createPortalApi(): Api {
         download(file, mailboxesCsv(r.data), 'text/csv;charset=utf-8');
         return ok(file);
       },
-      exportPdf: call('mailboxes', 'exportPdf'),
+      exportPdf: (id) => pdfDownload('mailboxes', [id]),
     },
     tenant: {
       get: call('tenant', 'get'),
@@ -164,14 +172,13 @@ export function createPortalApi(): Api {
       createUser: call('tenant', 'createUser'),
       createShared: call('tenant', 'createShared'),
       removeUser: call('tenant', 'removeUser'),
-      exportPdf: call('tenant', 'exportPdf'),
+      exportPdf: (id, report) => pdfDownload('tenant', [id, report]),
     },
     console: {
       status: call('console', 'status'),
       start: call('console', 'start'),
       run: call('console', 'run'),
-      // la Console nel portale non c'è ancora: niente chiamata al server (App la usa a ogni cambio di cliente)
-      setMode: async () => fail('La Console Exchange nel portale arriva in una tappa successiva'),
+      setMode: call('console', 'setMode'),
       stop: call('console', 'stop'),
       log: call('console', 'log'),
     },

@@ -1,14 +1,14 @@
 // L'interfaccia `Api` dell'app (src/shared/types.ts) servita dal portale: gli stessi passi di src/main/ipc.ts,
 // con i moduli dell'app riusati tali e quali (database, Graph, DNS, PowerShell Exchange, valutazione in src/core).
 // Differenze: sul tenant WinTech i token sono dell'operatore entrato (tokens.ts); sugli altri clienti (GDAP) sono
-// dell'account di servizio del tenant CSP (partner.ts), uguale per tutti gli operatori. Le scritture sui tenant, i PDF
-// e la creazione delle relazioni GDAP restano all'app Mac.
+// dell'account di servizio del tenant CSP (partner.ts), uguale per tutti gli operatori. I PDF li stampa Chromium nel
+// container (pdf.ts) e vanno al browser in base64; la Console tiene le sessioni PowerShell sul server.
 // Questo file importa da src/: gira solo nella build (vite.server.config.ts), non con `node index.ts`.
 
 import { existsSync } from 'node:fs';
-import type { AppInfo, Client, ClientSummary, GdapMember, GdapOverview, MyPartnerAccount, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, ConsoleMode, ConsoleRunResult, ConsoleStatus, TenantReportKind, GdapMember, GdapOverview, MyPartnerAccount, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
 import { parseTenantInput } from '@core/clients';
-import { GDAP_GROUP, memberProblem } from '@core/gdap';
+import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN, memberProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -25,8 +25,12 @@ import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
 import { runScript, type PwshPaths } from '../src/main/exchange';
-import { missingScopes, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
-import { setUserLicenses, tenantCountry } from '../src/main/graph-admin';
+import { ConsoleError, ConsoleSession } from '../src/main/console';
+import { mailboxReportHtml } from '@core/report-html';
+import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
+import type { PdfPrinter } from './pdf.ts';
+import { missingScopes, validAlias, validEmail, type CreateAdminInput, type InviteAdminInput, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
+import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from '../src/main/graph-admin';
 import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from '../src/main/user-flow';
 import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, type Tokens } from './tokens.ts';
 import type { SessionUser } from './session.ts';
@@ -47,16 +51,6 @@ type Handler = (ctx: Ctx, ...args: never[]) => unknown;
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const NOT_YET = {
-  clients: 'Nel portale i clienti si aggiungono con l’accesso partner (GDAP): un amministratore collega prima l’account di servizio dalla pagina «Accesso partner»',
-  writes: 'Le modifiche ai tenant dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
-  pdf: 'I report PDF dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
-  console: 'La Console Exchange nel portale arriva in una tappa successiva: per ora si usa dall’app Mac',
-};
-const notYet = (msg: string) => () => {
-  throw new Error(msg);
-};
-
 export const CONSENT_MISSING =
   'Nel tenant l’app Gestione 365 non ha ancora il consenso amministratore, quindi Microsoft non dà i permessi di lettura. ' +
   'Lo concede un Amministratore globale (o Amministratore applicazioni cloud) del tenant: dal pulsante qui accanto, ' +
@@ -65,7 +59,10 @@ export const CONSENT_MISSING =
 /** Permessi di lettura che senza consenso amministratore il token non ha (bastano due spie). */
 const GRAPH_PROBE = ['Directory.Read.All', 'User.Read.All'];
 
-export function createHandlers(opts: { data: DataStore; tokens: Tokens; service: ServiceAccount | null; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit }) {
+/** Nome di file senza i caratteri che i sistemi non accettano. */
+const safeName = (s: string) => s.replace(/[\\/:*?"<>|]/g, '-');
+
+export function createHandlers(opts: { data: DataStore; tokens: Tokens; service: ServiceAccount | null; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit; pdf: PdfPrinter }) {
   const { data, tokens, emit, pwsh, service } = opts;
   data.setSetting('clientId', opts.clientId); // tenantData lo usa per riconoscere la nostra app tra quelle del tenant
 
@@ -133,6 +130,138 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       pwshRunning--;
       pwshQueue.shift()?.();
     }
+  }
+
+  /** Il cliente su cui aggiungere un Amministratore globale: con GDAP no (vedi clients.inviteAdmin). */
+  function adminTarget(id: unknown): ClientRecord {
+    const c = client(id);
+    if (viaService(c)) throw new Error(GDAP_NO_GLOBAL_ADMIN);
+    if (c.status !== 'collegato') throw new Error('Prima ricollega il cliente');
+    return c;
+  }
+
+  // ---------- Console ----------
+  // Ogni sessione è un PowerShell collegato a Exchange (~150 MB): nel container al massimo CONSOLE_MAX aperte, chiuse
+  // dopo CONSOLE_IDLE_MS senza comandi. Per aprirne una oltre il limite si chiude quella ferma da più tempo.
+  const CONSOLE_MAX = 2;
+  const CONSOLE_IDLE_MS = 10 * 60_000;
+  const EDIT_MS = 10 * 60_000;
+  const consoles = new Map<string, ConsoleSession>();
+  const consoleStarting = new Map<string, Promise<ConsoleSession>>();
+  const consoleUsed = new Map<string, number>();
+  const editUntil = new Map<string, number>();
+  /** La sessione è dell'account con cui si collega: l'account di servizio per i clienti GDAP, l'utente sul tenant WinTech. */
+  const consoleKey = (ctx: Ctx, c: ClientRecord) => `${c.id}|${exoUpn(ctx, c).toLowerCase()}`;
+  const editKey = (ctx: Ctx, c: ClientRecord) => `${c.id}|${ctx.user.upn.toLowerCase()}`;
+  const modeOf = (ctx: Ctx, c: ClientRecord): ConsoleMode => ((editUntil.get(editKey(ctx, c)) ?? 0) > Date.now() ? 'edit' : 'read');
+
+  function consoleStatus(ctx: Ctx, c: ClientRecord): ConsoleStatus {
+    const k = consoleKey(ctx, c);
+    const s = consoles.get(k);
+    const mode = modeOf(ctx, c);
+    return {
+      state: consoleStarting.has(k) ? 'starting' : !s || s.closed ? 'off' : s.busy ? 'busy' : 'ready',
+      mode,
+      editUntil: mode === 'edit' ? new Date(editUntil.get(editKey(ctx, c))!).toISOString() : null,
+    };
+  }
+
+  /** Posto per una sessione nuova: si chiude la più ferma tra quelle senza comandi in corso. */
+  function makeRoom() {
+    for (const [k, s] of consoles) if (s.closed) consoles.delete(k);
+    if (consoles.size + consoleStarting.size < CONSOLE_MAX) return;
+    const idle = [...consoles].filter(([, s]) => !s.busy).sort((a, b) => (consoleUsed.get(a[0]) ?? 0) - (consoleUsed.get(b[0]) ?? 0));
+    if (!idle.length) throw new Error(`Già ${CONSOLE_MAX} Console al lavoro su altri clienti: riprova tra poco`);
+    const [k, s] = idle[0]!;
+    s.close();
+    consoles.delete(k);
+  }
+
+  async function openConsole(ctx: Ctx, c: ClientRecord): Promise<ConsoleSession> {
+    const k = consoleKey(ctx, c);
+    const live = consoles.get(k);
+    if (live && !live.closed) return live;
+    const pending = consoleStarting.get(k);
+    if (pending) return pending;
+    makeRoom();
+    const p = (async () => {
+      const token = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
+      const s = new ConsoleSession(
+        pwsh,
+        token,
+        exoUpn(ctx, c),
+        () => {
+          if (consoles.get(k) === s) consoles.delete(k);
+        },
+        CONSOLE_IDLE_MS,
+      );
+      await s.ready;
+      consoles.set(k, s);
+      consoleUsed.set(k, Date.now());
+      return s;
+    })();
+    consoleStarting.set(k, p);
+    try {
+      return await p;
+    } finally {
+      consoleStarting.delete(k);
+    }
+  }
+
+  const firstLines = (s: string, n = 12) => s.split('\n').filter((l) => l.trim()).slice(0, n).join('\n').slice(0, 2000);
+
+  async function runConsole(ctx: Ctx, c: ClientRecord, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }): Promise<ConsoleRunResult> {
+    const command = String(text ?? '').trim();
+    if (!command) return { kind: 'invalid', error: 'Comando vuoto' };
+    if (command.length > 8000) return { kind: 'invalid', error: 'Comando troppo lungo' };
+    const k = consoleKey(ctx, c);
+    const s = await openConsole(ctx, c);
+    if (s.busy) throw new Error('Un comando è già in esecuzione su questo cliente: aspetta o interrompi');
+    // il token Exchange dura circa un'ora: se ce n'è uno nuovo, la sessione si ricollega
+    const token = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
+    if (token !== s.token) await s.reconnect(token);
+    consoleUsed.set(k, Date.now());
+    const a = await s.analyze(command);
+    if (!a.ok) return { kind: 'invalid', error: a.error ?? 'Comando non valido' };
+    if (a.blocked.length) return { kind: 'blocked', commands: a.blocked };
+    const mode = modeOf(ctx, c);
+    if (a.writes.length && mode === 'read') return { kind: 'readonly', writes: a.writes };
+    if (a.writes.length && !opts?.confirmed) return { kind: 'confirm', writes: a.writes };
+    // nel registro PRIMA di eseguire, come interrotto: se la sessione cade a metà la riga resta
+    const logId = data.logCommand(c.id, {
+      at: new Date().toISOString(),
+      mode,
+      command: `${command}  # ${ctx.user.upn}`,
+      ok: false,
+      summary: a.writes.length ? 'Interrotto: esito sconosciuto. La modifica può essere avvenuta, anche in parte: controlla sul tenant.' : 'Interrotto: nessun esito.',
+      action: typeof opts?.action === 'string' ? opts.action.slice(0, 80) : null,
+      writes: a.writes,
+    });
+    let r;
+    try {
+      r = await s.run(command, Math.min(400, Math.max(40, Math.round(Number(opts?.width) || 160))));
+    } catch (e) {
+      if (e instanceof ConsoleError) consoles.delete(k);
+      throw e;
+    } finally {
+      consoleUsed.set(k, Date.now());
+    }
+    if (a.writes.length) {
+      editUntil.set(editKey(ctx, c), Date.now() + EDIT_MS); // la modalità modifica dura dall'ultima modifica
+      ctx.log(r.ok ? 'console: modifica' : 'console: modifica non riuscita', `${c.name} · ${command.slice(0, 200)}`);
+    }
+    data.finishCommand(
+      logId,
+      r.ok,
+      firstLines(
+        r.errors.length
+          ? r.errors.join('\n')
+          : r.table
+            ? [`${r.table.total} ${r.table.total === 1 ? 'oggetto' : 'oggetti'}`, r.table.columns.join(' · '), ...r.table.rows.slice(0, 5).map((x) => x.join(' · '))].join('\n')
+            : r.output,
+      ),
+    );
+    return { kind: 'done', ...r, writes: a.writes };
   }
 
   // ---------- caselle ----------
@@ -265,8 +394,48 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log(custom ? 'soglie modificate' : 'soglie predefinite', c.name);
         return toPublic(r);
       },
-      inviteAdmin: notYet(NOT_YET.writes),
-      createAdmin: notYet(NOT_YET.writes),
+      // Un Amministratore globale nel tenant del cliente, come nell'app Mac. Con GDAP non si può: i 10 ruoli del modello
+      // non comprendono Amministratore ruoli con privilegi (scelta voluta, PIANO.md), e un invito a metà lascerebbe un
+      // ospite senza ruolo. Si rifiuta prima di scrivere.
+      inviteAdmin: async (ctx: Ctx, id: string, input: InviteAdminInput) => {
+        const c = adminTarget(id);
+        const email = String(input?.email ?? '').trim();
+        if (!validEmail(email)) throw new Error('Indirizzo email non valido');
+        const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
+        const token = await writeToken(ctx, c, 'invite');
+        const r = await loggedWrite(
+          data,
+          c.id,
+          `Graph: invita ${email} come ospite e assegna il ruolo Amministratore globale${clean.sendMail ? ' (con email d’invito)' : ''} · ${ctx.user.upn}`,
+          ['POST /invitations', 'POST /roleManagement/directory/roleAssignments'],
+          () => inviteGlobalAdmin(token, c.tenantId!, clean, exoUpn(ctx, c)),
+          (x) => `${x.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${x.upn ?? x.userId} · invito ${x.status}`,
+        );
+        ctx.log('amministratore globale invitato', `${c.name} · ${email}`);
+        return r;
+      },
+      createAdmin: async (ctx: Ctx, id: string, input: CreateAdminInput) => {
+        const c = adminTarget(id);
+        const alias = String(input?.alias ?? '').trim();
+        const domain = String(input?.domain ?? '').trim().toLowerCase();
+        const displayName = String(input?.displayName ?? '').trim();
+        if (!validAlias(alias)) throw new Error('Nome utente non valido: lettere, cifre, punto, trattino e trattino basso');
+        if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Error('Dominio non valido');
+        if (!displayName) throw new Error('Manca il nome visualizzato');
+        const token = await writeToken(ctx, c, 'createAdmin');
+        const country = await tenantCountry(token);
+        // la password torna solo a chi l'ha chiesta: non entra nei registri
+        const r = await loggedWrite(
+          data,
+          c.id,
+          `Graph: crea l’account ${alias}@${domain} e assegna il ruolo Amministratore globale · ${ctx.user.upn}`,
+          ['POST /users', 'POST /roleManagement/directory/roleAssignments'],
+          () => createInternalAdmin(token, { alias, domain, displayName }, country, exoUpn(ctx, c)),
+          (x) => `${x.alreadyAdmin ? 'Era già Amministratore globale' : 'Account creato, ruolo assegnato'} · ${x.upn}`,
+        );
+        ctx.log('amministratore globale creato', `${c.name} · ${alias}@${domain}`);
+        return r;
+      },
     },
     issues: {
       accept: (ctx: Ctx, clientId: string, key: string, fp: string, note: string) => {
@@ -333,7 +502,15 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         }
         return out;
       },
-      exportPdf: notYet(NOT_YET.pdf),
+      exportPdf: async (ctx: Ctx, id: string) => {
+        const c = client(id, true);
+        const r = latestReport(c.id);
+        if (!r) throw new Error('Nessun dato da esportare: aggiorna prima le caselle');
+        const when = new Date(r.takenAt).toLocaleDateString('it-IT');
+        const pdf = await opts.pdf.print((fontCss) => mailboxReportHtml({ client: c, report: r, fontCss, thresholds: r.thresholds }), `${c.name} · Report caselle e archiviazione · dati del ${when}`);
+        ctx.log('PDF caselle', c.name);
+        return { name: `${safeName(c.name)} — report caselle ${r.takenAt.slice(0, 10)}.pdf`, pdf: pdf.toString('base64') };
+      },
     },
     tenant: {
       get: (_ctx: Ctx, id: string) => tenantData(client(id).id),
@@ -463,7 +640,18 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log(r.mode === 'cancella' ? 'utente cancellato' : 'casella resa condivisa', `${c.name} · ${input.upn}`);
         return r;
       },
-      exportPdf: notYet(NOT_YET.pdf),
+      exportPdf: async (ctx: Ctx, id: string, report: TenantReportKind) => {
+        if (report !== 'licenze' && report !== 'tenant') throw new Error('Report non valido');
+        const c = client(id, true);
+        const d = tenantData(c.id);
+        if (!d) throw new Error('Nessun dato da esportare: aggiorna prima licenze e tenant');
+        const when = new Date(d.takenAt).toLocaleDateString('it-IT');
+        const label = report === 'licenze' ? 'Report licenze' : 'Report sicurezza e configurazione';
+        const build = report === 'licenze' ? licensesReportHtml : tenantReportHtml;
+        const pdf = await opts.pdf.print((fontCss) => build({ client: c, data: d, fontCss }), `${c.name} · ${label} · dati del ${when}`);
+        ctx.log(`PDF ${report === 'licenze' ? 'licenze' : 'tenant'}`, c.name);
+        return { name: `${safeName(c.name)} — ${label.toLowerCase()} ${d.takenAt.slice(0, 10)}.pdf`, pdf: pdf.toString('base64') };
+      },
     },
     partner: {
       status: (): PartnerStatus => partnerStatus(),
@@ -511,13 +699,31 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       // Collega una relazione attiva: ruoli al gruppo se mancano, cliente nel portale, accesso con l'account di servizio.
       link: (ctx: Ctx, relationshipId: string): Promise<Client> => linkGdap(ctx, relationshipId),
     },
+    // Console Exchange, come nell'app Mac (src/main/ipc.ts): una sessione PowerShell per cliente e per account, condivisa
+    // da chi lavora sullo stesso cliente; la modalità modifica è di ciascun utente. Nel registro del cliente ogni comando,
+    // in quello del portale le modifiche con chi le ha fatte.
     console: {
-      status: notYet(NOT_YET.console),
-      start: notYet(NOT_YET.console),
-      run: notYet(NOT_YET.console),
-      setMode: notYet(NOT_YET.console),
-      stop: notYet(NOT_YET.console),
-      log: () => [],
+      status: (ctx: Ctx, id: string) => consoleStatus(ctx, client(id)),
+      start: async (ctx: Ctx, id: string) => {
+        const c = client(id);
+        await openConsole(ctx, c);
+        return consoleStatus(ctx, c);
+      },
+      setMode: (ctx: Ctx, id: string, mode: ConsoleMode) => {
+        const c = client(id);
+        if (mode === 'edit') editUntil.set(editKey(ctx, c), Date.now() + EDIT_MS);
+        else editUntil.delete(editKey(ctx, c));
+        return consoleStatus(ctx, c);
+      },
+      stop: (ctx: Ctx, id: string) => {
+        const c = client(id);
+        const k = consoleKey(ctx, c);
+        consoles.get(k)?.close();
+        consoles.delete(k);
+        return consoleStatus(ctx, c);
+      },
+      log: (_ctx: Ctx, id: string) => data.consoleLog(client(id).id),
+      run: (ctx: Ctx, id: string, text: string, opts?: { confirmed?: boolean; action?: string; width?: number }) => runConsole(ctx, client(id), text, opts),
     },
   } satisfies Record<string, Record<string, Handler>>;
 

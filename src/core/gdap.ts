@@ -276,3 +276,10 @@ export function relationGroups<T extends GroupRow>(rows: readonly T[]): Relation
     return { main, old: rest.filter((r) => r.phase !== 'chiusa'), closed: rest.filter((r) => r.phase === 'chiusa') };
   });
 }
+
+/**
+ * Con GDAP non si aggiunge un Amministratore globale: i 10 ruoli del modello non comprendono Amministratore ruoli con
+ * privilegi, escluso apposta (si darebbe da solo Amministratore globale). Lo dicono l'app, il portale e il server.
+ */
+export const GDAP_NO_GLOBAL_ADMIN =
+  'Con l’accesso partner (GDAP) non si aggiunge un Amministratore globale: i ruoli della relazione non lo permettono, per scelta. Se serve davvero, lo fa un Amministratore globale del cliente da Entra.';

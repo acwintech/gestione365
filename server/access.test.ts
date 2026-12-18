@@ -85,6 +85,12 @@ describe('ruoli del portale', () => {
     assert.equal(rpcNeeds('partner', 'setMyAccount'), 'reader');
     assert.equal(rpcNeeds('tenant', 'createUser'), 'operator');
     assert.equal(rpcNeeds('tenant', 'removeUser'), 'admin'); // collegare un cliente GDAP può dare il consenso nel suo tenant
+    // Console: chiunque vede stato e registro, i comandi sono degli operatori; amministratori globali solo agli amministratori
+    assert.equal(rpcNeeds('console', 'status'), 'reader');
+    assert.equal(rpcNeeds('console', 'log'), 'reader');
+    assert.equal(rpcNeeds('console', 'run'), 'operator');
+    assert.equal(rpcNeeds('clients', 'createAdmin'), 'admin');
+    assert.equal(rpcNeeds('tenant', 'exportPdf'), 'reader');
     assert.equal(rpcNeeds('constructor', 'x'), 'reader');
     assert.ok(allowed('admin', 'operator'));
     assert.ok(allowed('operator', 'operator'));

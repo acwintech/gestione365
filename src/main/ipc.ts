@@ -13,7 +13,7 @@ import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
-import { GDAP_GROUP } from '@core/gdap';
+import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
 import { findGdapGroup, groupMembers, PARTNER_SCOPES } from './graph-partner';
 import { gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
 import { mailboxesCsv } from '@core/csv';
@@ -379,6 +379,7 @@ export function registerIpc(store: Store, dataDir: string) {
   // Un account esterno (es. il nostro) come ospite con il ruolo di Amministratore globale.
   handle('clients:inviteAdmin', async (id: string, input: InviteAdminInput) => {
     const c = linked(id);
+    if (c.gdapId) throw new Error(GDAP_NO_GLOBAL_ADMIN);
     const email = String(input?.email ?? '').trim();
     if (!validEmail(email)) throw new Error('Indirizzo email non valido');
     const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
@@ -395,6 +396,7 @@ export function registerIpc(store: Store, dataDir: string) {
   // Un account interno dedicato con il ruolo di Amministratore globale: entra anche nell'Admin Center di 365.
   handle('clients:createAdmin', async (id: string, input: CreateAdminInput) => {
     const c = linked(id);
+    if (c.gdapId) throw new Error(GDAP_NO_GLOBAL_ADMIN);
     const alias = String(input?.alias ?? '').trim();
     const domain = String(input?.domain ?? '').trim().toLowerCase();
     const displayName = String(input?.displayName ?? '').trim();

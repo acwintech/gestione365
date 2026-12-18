@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { ArrowUpRight, CircleCheck, LoaderCircle, TriangleAlert, UserPlus } from 'lucide-react';
+import { ArrowUpRight, CircleCheck, Info, LoaderCircle, TriangleAlert, UserPlus } from 'lucide-react';
 import type { Client, CreateAdminResult, InviteAdminResult, RawAdmin } from '@shared/types';
 import { isAccount, validAlias, validEmail } from '@core/admins';
+import { GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
+import { useCan } from '@/lib/portal';
 import { api } from '@/lib/api';
 import { relative } from '@/lib/format';
 import { syncTenant, useTenant } from '@/lib/tenant';
@@ -18,6 +20,8 @@ export function AdminsPanel({ client }: { client: Client }) {
   const { data, syncing } = useTenant();
   const d = data[client.id];
   const [open, setOpen] = useState(false);
+  // un Amministratore globale nel tenant del cliente: nel portale solo gli amministratori
+  const canAdd = useCan('admin');
   const me = localStorage.getItem(EMAIL_KEY) ?? '';
   const admins = d?.admins ?? null;
   const active = admins?.filter((a) => a.enabled) ?? [];
@@ -71,11 +75,19 @@ export function AdminsPanel({ client }: { client: Client }) {
         </p>
       )}
 
-      <div className="panel__actions">
-        <button className="btn btn--sm" disabled={client.status !== 'collegato'} title={client.status !== 'collegato' ? 'Prima ricollega il cliente' : undefined} onClick={() => setOpen(true)}>
-          <UserPlus size={13} /> Aggiungi amministratore…
-        </button>
-      </div>
+      {client.gdapId ? (
+        <p className="muted admins__gdap">
+          <Info size={13} /> {GDAP_NO_GLOBAL_ADMIN}
+        </p>
+      ) : (
+        canAdd && (
+          <div className="panel__actions">
+            <button className="btn btn--sm" disabled={client.status !== 'collegato'} title={client.status !== 'collegato' ? 'Prima ricollega il cliente' : undefined} onClick={() => setOpen(true)}>
+              <UserPlus size={13} /> Aggiungi amministratore…
+            </button>
+          </div>
+        )
+      )}
       {open && <InviteAdminDialog client={client} onClose={() => setOpen(false)} />}
     </section>
   );

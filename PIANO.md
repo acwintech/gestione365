@@ -534,8 +534,8 @@ partner lo dice a tutti (agli amministratori con «Ricollega»), il pannello lo 
   commit e40fa99, da mettere online con il deploy).
 - **Consenso in blocco** via API di Partner Center (`applicationconsents`): non serve per ora, il consenso via GDAP
   è un clic per cliente ed è automatico in «Collega».
-- Sui clienti GDAP *Aggiungi amministratore globale* va nascosto o spiegato (il modello non ha Privileged Role
-  Administrator).
+- ~~Sui clienti GDAP *Aggiungi amministratore globale* va nascosto o spiegato~~: fatto il 18/12/2026, l'interfaccia
+  lo spiega al posto del bottone e il server rifiuta.
 - Chiudere `wintechadmin` su notaioluini dopo `notaioluini-wintech`; togliere l'ospite su Steca (decide Andrea).
 - Con GDAP l'account interno «supporto.it» e l'invito ospite diventano superflui per i clienti collegati.
 
@@ -620,7 +620,8 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    (solo amministratori del portale, endpoint `adminconsent`, ritorno su `/auth/callback`: niente da aggiungere in
    Entra). Clienti: solo WinTech, creato all'avvio; nuovo/rinomina/rimuovi nascosti. Con GDAP: elenco da Partner
    Center e `tenantId` del cliente nella richiesta del token, il resto è già pronto.
-   Non ancora nel portale (messaggio chiaro): scritture sui tenant, PDF, Console Exchange.
+   ~~Non ancora nel portale: scritture sui tenant, PDF, Console Exchange.~~ Tutto portato entro il 18/12/2026: licenze e
+   caselle (scritture), poi PDF, Console e amministratori globali (vedi «Nel portale tutto quello dell'app Mac» sotto).
    Attenzione: le letture usano i **ruoli dell'operatore nel tenant** (delegato): chi non è amministratore vede
    sezioni vuote o errori di permesso. Con GDAP i ruoli verranno dai gruppi di sicurezza della relazione.
    **Accesso ai clienti dal portale: account di servizio partner** (deciso il 18/12/2026).
@@ -702,6 +703,25 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    **Backup (11/12/2026)**: `server/backup.ts` copia `portale.db` e `gestione365.db` con `VACUUM INTO` in
    `/data/backup/AAAA-MM-GG/` e tiene 14 giorni; timer systemd `gestione365-backup` alle 03:15 (`deploy/`).
    Restano sulla VM: una copia fuori dalla VM è ancora da fare.
+
+### Nel portale tutto quello dell'app Mac (18/12/2026, richiesta di Andrea: «porta tutto nel portale web»)
+- **PDF dei report** (caselle, licenze, sicurezza e configurazione): lo stesso HTML di `src/core`, stampato da
+  **Chromium headless nel container** (`server/pdf.ts`, `puppeteer-core`; Chromium e `font-dejavu` da apk nel
+  Dockerfile, i font dell'app copiati in `/app/fonts` e messi nella pagina come data URL). Un PDF alla volta, un
+  browser per PDF chiuso subito dopo, ogni richiesta di rete della pagina bloccata. Il server manda il PDF in base64,
+  il browser lo scarica col suo nome. Font, margini e piè di pagina sono in comune con l'app (`src/main/pdf-common.ts`).
+  Provato in locale con i dati finti: due report in 3,5 s, tutti i font incorporati.
+- **Console Exchange**: `src/main/console.ts` riusato tale e quale (`ConsoleSession`). Una sessione per cliente e per
+  account (l'account di servizio per i clienti GDAP: la condividono gli operatori), la modalità modifica è di ciascun
+  utente. Al massimo **2 sessioni** aperte (~150 MB l'una): per aprirne una terza si chiude quella ferma da più tempo;
+  chiusura dopo 10 minuti senza comandi. Nel registro del cliente ogni comando con chi l'ha lanciato, in quello del
+  portale le modifiche. Ruoli: comandi agli operatori, stato e registro a tutti.
+- **Amministratori globali** (invito ospite, account interno): portati nel server, solo per gli amministratori del
+  portale. **Con GDAP non si può** (i 10 ruoli non comprendono Amministratore ruoli con privilegi, scelta voluta): il
+  server rifiuta prima di scrivere e l'interfaccia, nel portale e nell'app Mac, al posto del bottone lo spiega
+  (`GDAP_NO_GLOBAL_ADMIN` in `src/core/gdap.ts`). Resta utile solo per un cliente collegato senza GDAP.
+- **Memoria del container** (1 GB): fino a 2 PowerShell per gli aggiornamenti, 2 Console, 1 Chromium. Da misurare in
+  uso reale; se stretto, alzare `mem_limit` in `deploy/docker-compose.yml` (sulla VM il 18/12 erano liberi ~5,9 GB).
 
 ### Più avanti (non in v1)
 - aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)

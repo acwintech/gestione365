@@ -5,6 +5,7 @@ import { BookOpenText, PanelRightClose, PanelRightOpen, CirclePlay, Eraser, Hist
 import type { Client, ConsoleLogEntry, ConsoleTable } from '@shared/types';
 import { ACTION_GROUPS, ACTIONS, actionById, buildCommand, initialParams, missingParams, type ActionDef } from '@core/actions';
 import { api } from '@/lib/api';
+import { isPortal, useCan } from '@/lib/portal';
 import { cancelPending, clearPendingAction, clearScreen, confirmPending, printInfo, refreshStatus, runCommand, setConsoleMode, setTermWidth, startConsole, stopConsole, useConsole, type Line } from '@/lib/console';
 import { loadReport, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
 import { loadTenant, syncTenant, useTenant } from '@/lib/tenant';
@@ -60,6 +61,8 @@ const EXAMPLES = [
 export function Console({ client }: { client: Client }) {
   const id = client.id;
   const con = useConsole(id);
+  // nel portale la Console la usano gli operatori; chi è in sola lettura vede schermo e registro
+  const canRun = useCan('operator');
   const { reports } = useMailboxes();
   const { data } = useTenant();
   const toast = useToast();
@@ -230,7 +233,9 @@ export function Console({ client }: { client: Client }) {
             <div className="con__intro">
               <TerminalSquare size={22} />
               <p>
-                PowerShell collegato a <b>Exchange Online</b> di {client.name}, con il tuo accesso da amministratore. Si apre in <b>sola lettura</b>: passano solo i comandi che leggono (Get-…). Per modificare attiva <b>Modifica</b>: ogni modifica chiede conferma e finisce nel registro.
+                PowerShell collegato a <b>Exchange Online</b> di {client.name},{' '}
+                {isPortal ? (client.gdapId ? 'sul server del portale, con l’accesso partner (GDAP)' : 'sul server del portale, con il tuo accesso') : 'con il tuo accesso da amministratore'}. Si apre in{' '}
+                <b>sola lettura</b>: passano solo i comandi che leggono (Get-…). Per modificare attiva <b>Modifica</b>: ogni modifica chiede conferma e finisce nel registro.
               </p>
               <ul>
                 {EXAMPLES.map((x) => (
@@ -271,19 +276,26 @@ export function Console({ client }: { client: Client }) {
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
-            placeholder={con.status.state === 'off' ? 'Scrivi un comando: la sessione si apre al primo invio' : 'Comando PowerShell · Tab completa · ↑↓ cronologia'}
+            disabled={!canRun}
+            placeholder={
+              !canRun
+                ? 'Sola lettura: i comandi li lanciano gli operatori del portale'
+                : con.status.state === 'off'
+                  ? 'Scrivi un comando: la sessione si apre al primo invio'
+                  : 'Comando PowerShell · Tab completa · ↑↓ cronologia'
+            }
             onChange={(e) => (setInput(e.target.value), setHint([]))}
             onKeyDown={onKey}
             aria-label="Comando PowerShell"
           />
-          <button className="btn btn--primary btn--sm" disabled={busy || !input.trim()} onClick={() => void submit()}>
+          <button className="btn btn--primary btn--sm" disabled={!canRun || busy || !input.trim()} onClick={() => void submit()}>
             <Play size={13} /> Esegui
           </button>
         </div>
 
         <footer className="con__foot">
           {con.status.state === 'off' ? (
-            <button className="btn btn--sm" onClick={() => void startConsole(id, client.name)}>
+            <button className="btn btn--sm" disabled={!canRun} onClick={() => void startConsole(id, client.name)}>
               <Power size={13} /> Connetti
             </button>
           ) : (
