@@ -11,7 +11,7 @@ Evoluzione di `Report-M365Mailbox.ps1`, che resta la fonte di verità delle rego
 | Tema | Decisione | Perché |
 |---|---|---|
 | Tipo di app | **Desktop, Electron + TypeScript + React (Vite)** | browser integrato con sessioni separate per cliente; i token dei clienti restano sul Mac, non su un server |
-| Accesso ai tenant | **Un login per cliente** con un admin del cliente; GDAP in arrivo (partnership attiva dal 18/12/2026, vedi «Prossimi sviluppi: accesso partner») | — |
+| Accesso ai tenant | **GDAP** con l'account partner (app Mac) o di servizio (portale) dal 18/12/2026, vedi «Prossimi sviluppi: accesso partner»; per i clienti senza relazione resta **un login per cliente** con un loro admin | — |
 | App Entra | **Una** app multi-tenant registrata nel nostro tenant; ogni cliente la approva una volta (admin consent) al primo login | un solo client ID da gestire; permessi uguali per tutti |
 | Permessi | **Graph in sola lettura; Exchange anche in scrittura dalla Console** (Fase 6) | i dati si leggono soltanto; le modifiche passano dalla Console, con modalità modifica, conferma e registro, nei limiti del ruolo dell'admin del cliente. Licenze e utenti si cambiano dai portali |
 | Exchange | **PowerShell portatile dentro l'app** (`PwshProvider`) dietro un'interfaccia `ExchangeProvider` | strada supportata da Microsoft; riusa lo script; il REST diretto si aggiunge dopo solo se conviene |
@@ -487,9 +487,11 @@ collegamento non deve rompere nulla); una richiesta nuova su un cliente scelto d
   sbagliato non toglie più l'account partner dalla cache.
 
 **Ancora da fare**
-- **WinTech nel portale** (tenant aziendale `wintechsrl.it`): manca il consenso dell'app, lo può dare solo un
-  Amministratore globale di quel tenant (Andrea non lo è). Non c'è una via GDAP: «WINTECH SRL (SAAS)» in Partner
-  Center è un altro tenant.
+- **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
+  il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come
+  gli altri. Con `gdapId` il portale lo apre con l'account di servizio (resta non removibile); la richiesta si fa dal
+  menu ⋯ della scheda e il link lo accetta il collega che è Amministratore globale di `wintechsrl.it` (codice nel
+  commit e40fa99, da mettere online con il deploy).
 - **Consenso in blocco** via API di Partner Center (`applicationconsents`): non serve per ora, il consenso via GDAP
   è un clic per cliente ed è automatico in «Collega».
 - Sui clienti GDAP *Aggiungi amministratore globale* va nascosto o spiegato (il modello non ha Privileged Role
@@ -605,7 +607,8 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    - **Logica comune**: `src/main/gdap-flow.ts` (abbinamento relazioni ↔ clienti, nuova richiesta, preparazione del
      collegamento con i ruoli al gruppo), usato tale e quale da `ipc.ts` e da `server/handlers.ts`. Cambia solo chi dà
      il token: l'account partner nell'app, l'account di servizio nel portale.
-   - **Scritto il 18/12/2026** (non ancora in produzione): `server/partner.ts` (cache MSAL dell'account di servizio
+   - **In produzione dal 18/12/2026** (account di servizio collegato, consenso partner dato, Steca collegata dal
+     portale): `server/partner.ts` (cache MSAL dell'account di servizio
      nella tabella `account_servizio`, cifrata con una chiave derivata da `PARTNER_KEY`); rotte, tutte solo per gli
      amministratori del portale e con ritorno su `/auth/callback` (la sessione del portale non cambia):
      - `/partner/collega`: login Microsoft con l'account di servizio (MFA sul dispositivo aziendale).
@@ -643,9 +646,8 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
      resta operatore); un valore sconosciuto vale sola lettura. Gli amministratori del file restano fissi. Le
      scritture sui tenant, quando arriveranno nel portale, avranno probabilmente un ruolo loro.
    - **Online**: `PARTNER_TENANT_ID` e `PARTNER_KEY` (64 caratteri, generata sulla VM, mai stampata) aggiunte in
-     `/srv/stack/env/gestione365.env` il 18/12/2026, copia `gestione365.env.bak-2026-12-18`. Valgono dal prossimo
-     deploy (ricrea il container). Poi dal pannello amministrativo: *Collega l'account di servizio*, *Consenso
-     partner*; dalla pagina Accesso partner i clienti.
+     `/srv/stack/env/gestione365.env` il 18/12/2026, copia `gestione365.env.bak-2026-12-18`. Attive dal deploy del
+     18/12; account di servizio collegato e consenso partner dato dal pannello amministrativo lo stesso giorno.
 3. Exchange e Console con pwsh nel container.
    **Exchange provato sulla VM (11/12/2026)**: PowerShell 7.7.1 per Alpine (musl) + ExchangeOnlineManagement 3.11.1
    in un container usa e getta con 512 MB: il modulo si carica in 0,4 s, `Connect-ExchangeOnline` con token finto
