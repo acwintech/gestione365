@@ -282,6 +282,7 @@ function createMockApi(): Api {
         await wait(1200);
         return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Prova-7xK#mQ2vR9tLp4Wz', licenseError: null });
       },
+      createShared: async (_id, input) => (await wait(1500), ok({ address: `${input.alias}@${input.domain}`, granted: input.members, failed: [], signInBlocked: true })),
       removeUser: async (_id, input) => (await wait(1500), ok({ mode: input.mode, licensesRemoved: input.mode === 'condivisa' ? 1 : 0, keptBecause: null })),
     },
     partner: {

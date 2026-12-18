@@ -233,3 +233,20 @@ export async function disableAndUnlicense(token: string, userId: string, removeL
   }
   return { removed: direct, byGroup };
 }
+
+/**
+ * Blocca l'accesso diretto all'account di una casella condivisa appena creata da Exchange. L'utente arriva in Entra
+ * qualche secondo dopo: si riprova per un po'. false = non ancora riuscito (si blocca a mano, non è grave).
+ */
+export async function blockSignIn(token: string, userId: string, tries = 6, waitMs = 5000): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    try {
+      await graphFetch(token, `/users/${userId}`, { method: 'PATCH', body: { accountEnabled: false } });
+      return true;
+    } catch (e) {
+      if (!(e instanceof GraphError) || i === tries - 1) return false;
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+  return false;
+}

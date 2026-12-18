@@ -4,8 +4,8 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, PartnerStatus, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
-import { missingScopes, tokenScopes, validAlias, validEmail, type CreateAdminInput, type CreateUserInput, type InviteAdminInput, type LicenseChange, type RemoveUserInput, type WriteKind } from '@core/admins';
-import { userCreate, userRemove, type SharedMailboxRaw } from './user-flow';
+import { missingScopes, tokenScopes, validAlias, validEmail, type CreateAdminInput, type CreateSharedInput, type CreateUserInput, type InviteAdminInput, type LicenseChange, type RemoveUserInput, type WriteKind } from '@core/admins';
+import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from './user-flow';
 import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from './graph-admin';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
@@ -439,6 +439,14 @@ export function registerIpc(store: Store, dataDir: string) {
     const c = linked(id);
     const token = await writeToken(c, 'createUser');
     return userCreate(store, id, token, input, c.upn ?? '');
+  });
+  handle('tenant:createShared', async (id: string, input: CreateSharedInput) => {
+    const c = linked(id);
+    const token = await writeToken(c, 'createShared');
+    return sharedCreate(store, id, token, input, async (env) => {
+      const exo = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
+      return runScript<NewSharedRaw>(paths, 'new-shared-mailbox.ps1', exo, c.upn!, () => {}, new AbortController().signal, env);
+    });
   });
   handle('tenant:removeUser', async (id: string, input: RemoveUserInput) => {
     const c = linked(id);

@@ -2,10 +2,10 @@
 // utente che se ne va (casella condivisa o cancellazione). Controlli, registro e passaggi stanno qui; chi chiama dà
 // il token Graph con i permessi di scrittura e, per la casella condivisa, il modo di lanciare lo script Exchange.
 // Niente Electron: lo usa anche il portale.
-import { SHARED_FREE_LIMIT_BYTES, validAlias, type CreateUserInput, type CreateUserResult, type RemoveUserInput, type RemoveUserResult } from '@core/admins';
+import { SHARED_FREE_LIMIT_BYTES, validAlias, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type RemoveUserInput, type RemoveUserResult } from '@core/admins';
 import type { Store } from './db';
 import { loggedWrite } from './gdap-flow';
-import { adminRolesOf, createUser, deleteUser, disableAndUnlicense, tenantCountry } from './graph-admin';
+import { adminRolesOf, blockSignIn, createUser, deleteUser, disableAndUnlicense, tenantCountry } from './graph-admin';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,6 +27,62 @@ export function cleanCreateUser(input: CreateUserInput): CreateUserInput {
   const skuIds = [...new Set((Array.isArray(input?.skuIds) ? input.skuIds : []).filter((x) => typeof x === 'string' && GUID.test(x)))];
   const names = input?.names && typeof input.names === 'object' ? input.names : {};
   return { alias, domain, displayName, skuIds, names };
+}
+
+/** Quello che restituisce pwsh/new-shared-mailbox.ps1. */
+export interface NewSharedRaw {
+  upn: string;
+  address: string;
+  userId: string;
+  granted: string[];
+  failed: string[];
+}
+
+/** Variabili d'ambiente per lo script della casella condivisa (i dati già ripuliti). */
+export function sharedEnv(input: CreateSharedInput): Record<string, string> {
+  return {
+    SHARED_NAME: input.displayName,
+    SHARED_ALIAS: input.alias,
+    SHARED_ADDRESS: `${input.alias}@${input.domain}`,
+    SHARED_MEMBERS: input.members.join(','),
+  };
+}
+
+export function cleanCreateShared(raw: CreateSharedInput): CreateSharedInput {
+  const { displayName, alias, domain } = cleanCreateUser({ ...raw, skuIds: [] });
+  const members = [...new Set((Array.isArray(raw?.members) ? raw.members : []).map((m) => String(m).trim().toLowerCase()).filter((m) => /^[^@\s,]+@[^@\s,]+$/.test(m)))].slice(0, 50);
+  return { displayName, alias, domain, members };
+}
+
+/**
+ * Casella condivisa nuova, nel registro del cliente: Exchange la crea e dà l'accesso a chi la usa (`run` lancia lo
+ * script con le variabili di sharedEnv), poi Graph blocca l'accesso diretto al suo account.
+ */
+export async function sharedCreate(
+  store: Store,
+  clientId: string,
+  token: string,
+  raw: CreateSharedInput,
+  run: (env: Record<string, string>) => Promise<NewSharedRaw>,
+  by?: string,
+): Promise<CreateSharedResult> {
+  const input = cleanCreateShared(raw);
+  const address = `${input.alias}@${input.domain}`;
+  return loggedWrite(
+    store,
+    clientId,
+    `Exchange: crea la casella condivisa ${address} (${input.displayName})${input.members.length ? `, accesso a ${input.members.join(', ')}` : ''}${by ? ` · ${by}` : ''}`,
+    ['New-Mailbox -Shared', ...(input.members.length ? ['Add-MailboxPermission FullAccess', 'Add-RecipientPermission SendAs'] : []), 'PATCH /users/{id} accountEnabled=false'],
+    async () => {
+      const r = await run(sharedEnv(input));
+      const signInBlocked = GUID.test(r.userId) ? await blockSignIn(token, r.userId) : false;
+      return { address: r.address || address, granted: r.granted ?? [], failed: r.failed ?? [], signInBlocked };
+    },
+    (r) =>
+      [`Casella condivisa ${r.address} creata`, r.granted.length ? `accesso a ${r.granted.join(', ')}` : null, r.failed.length ? `accesso NON dato: ${r.failed.join('; ')}` : null, r.signInBlocked ? null : 'accesso diretto non ancora bloccato']
+        .filter(Boolean)
+        .join(', '),
+  );
 }
 
 /** Casella nuova, nel registro del cliente. La password torna a chi chiama e basta: mai nel registro. */

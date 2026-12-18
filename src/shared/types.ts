@@ -6,8 +6,8 @@ export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionV
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
 export type { Check, CheckGroup, DomainRow, Person, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 export type { Trend } from '@core/trend';
-export type { CreateAdminInput, CreateAdminResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
-import type { CreateAdminInput, CreateAdminResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
+export type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
+import type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
 export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
@@ -248,6 +248,8 @@ export interface Api {
     setLicenses(id: string, change: LicenseChange): Promise<Result<true>>;
     /** Casella nuova: utente con password generata (restituita una volta) e le licenze scelte. */
     createUser(id: string, input: CreateUserInput): Promise<Result<CreateUserResult>>;
+    /** Casella condivisa nuova (Exchange), con l'accesso a chi la usa. */
+    createShared(id: string, input: CreateSharedInput): Promise<Result<CreateSharedResult>>;
     /** Utente che se ne va: casella condivisa (accesso bloccato, licenze tolte) o cancellazione. */
     removeUser(id: string, input: RemoveUserInput): Promise<Result<RemoveUserResult>>;
     /** Report PDF della scheda Licenze o Tenant; restituisce il percorso salvato, null se annullato. */

@@ -54,12 +54,15 @@ export function MyPartnerNotice() {
 
 function MyPartnerDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
-  const { mine } = usePartner();
+  const { mine, status } = usePartner();
   const [upn, setUpn] = useState(mine?.upn ?? '');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const save = async (value: string | null) => {
+    // gli errori di battitura e l'account di servizio si fermano qui, prima del server
+    if (value && !/^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(value)) return setError('Scrivi l’account per intero, es. nome@wintechonlineit.onmicrosoft.com');
+    if (value && status?.upn && value.toLowerCase() === status.upn.toLowerCase()) return setError('Questo è l’account di servizio del portale: serve il tuo account personale');
     setWorking(true);
     setError(null);
     const r = await saveMyAccount(value);

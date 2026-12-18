@@ -497,6 +497,9 @@ nel portale (logica comune in `src/main/user-flow.ts`), da Licenze › *Utenti c
     licenze dirette tolte. Con l'archivio attivo o oltre 50 GB la licenza resta (da condivisa le serve ancora).
   - *Cancella*: utente e casella nel cestino di Microsoft per 30 giorni.
   - Un amministratore (con ruoli in Entra) non si toglie da qui. Conferma scrivendo l'indirizzo.
+- **Casella condivisa nuova** (18/12/2026, richiesta di Andrea): nella stessa finestra, «Casella condivisa»: nome,
+  indirizzo e chi la usa. Exchange la crea (`pwsh/new-shared-mailbox.ps1`, `New-Mailbox -Shared`) e dà accesso completo e
+  «invia come»; Graph blocca l'accesso diretto al suo account. Niente licenza fino a 50 GB.
 - **Ruoli nel portale** (deciso da Andrea): casella nuova e licenze all'operatore, rimozione solo all'amministratore.
 - Permessi: `User.ReadWrite.All` e `LicenseAssignment.ReadWrite.All`, già nella registrazione: nessun consenso da
   rifare. Ruoli GDAP: Amministratore utenti, licenze ed Exchange, già nel modello.

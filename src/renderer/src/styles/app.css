@@ -3965,3 +3965,22 @@ a.btn--icon {
   margin: 4px 0 10px;
   font-size: 13px;
 }
+
+/* riquadro utente del portale: chiave, scudo ed esci in un gruppo compatto, tutti della stessa misura */
+.portal-user__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.portal-user__actions .btn--icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 7px;
+}
+.portal-user__actions .btn--icon svg {
+  display: block;
+}

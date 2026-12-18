@@ -19,15 +19,17 @@ export function PortalUser() {
         </span>
         <span className="portal-user__sub">{ROLE_LABEL[user.role]}</span>
       </span>
-      <MyPartnerButton />
-      {user.role === 'admin' && (
-        <button className="btn btn--ghost btn--icon" onClick={() => setOpen(true)} title="Pannello amministrativo" aria-label="Pannello amministrativo">
-          <ShieldCheck size={16} />
-        </button>
-      )}
-      <a className="btn btn--ghost btn--icon" href="/logout" title={`Esci (${user.upn})`} aria-label="Esci">
-        <LogOut size={16} />
-      </a>
+      <div className="portal-user__actions">
+        <MyPartnerButton />
+        {user.role === 'admin' && (
+          <button className="btn btn--ghost btn--icon" onClick={() => setOpen(true)} title="Pannello amministrativo" aria-label="Pannello amministrativo">
+            <ShieldCheck size={16} />
+          </button>
+        )}
+        <a className="btn btn--ghost btn--icon" href="/logout" title={`Esci (${user.upn})`} aria-label="Esci">
+          <LogOut size={16} />
+        </a>
+      </div>
       {open && <PortalUsersDialog me={user.upn} onClose={() => setOpen(false)} />}
     </div>
   );

@@ -58,6 +58,7 @@ const api: Api = {
     setPrice: call('tenant:setPrice') as Api['tenant']['setPrice'],
     setLicenses: call('tenant:setLicenses') as Api['tenant']['setLicenses'],
     createUser: call('tenant:createUser') as Api['tenant']['createUser'],
+    createShared: call('tenant:createShared') as Api['tenant']['createShared'],
     removeUser: call('tenant:removeUser') as Api['tenant']['removeUser'],
     exportPdf: call('tenant:exportPdf') as Api['tenant']['exportPdf'],
   },

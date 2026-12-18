@@ -17,6 +17,8 @@ export const WRITE_SCOPES = {
   createUser: [['User.ReadWrite.All', 'Directory.ReadWrite.All']],
   // utente che se ne va: cancellato, o bloccato e senza licenze dopo la casella condivisa (Exchange a parte)
   removeUser: [['User.ReadWrite.All', 'Directory.ReadWrite.All']],
+  // casella condivisa: la crea Exchange; Graph serve a bloccare l'accesso diretto al suo account
+  createShared: [['User.ReadWrite.All', 'Directory.ReadWrite.All']],
 } as const;
 export type WriteKind = keyof typeof WRITE_SCOPES;
 
@@ -62,6 +64,24 @@ export interface CreateUserInput {
   skuIds: string[];
   /** nomi delle licenze, solo per il registro */
   names?: Record<string, string>;
+}
+
+/** Casella condivisa nuova: niente licenza (fino a 50 GB) né password; `members` la aprono dalla loro casella. */
+export interface CreateSharedInput {
+  displayName: string;
+  alias: string;
+  domain: string;
+  /** UPN di chi la usa: accesso completo e «invia come». */
+  members: string[];
+}
+
+export interface CreateSharedResult {
+  address: string;
+  /** A chi è stato dato l'accesso, e a chi no (con il motivo). */
+  granted: string[];
+  failed: string[];
+  /** Accesso diretto all'account della casella bloccato (come raccomanda Microsoft). */
+  signInBlocked: boolean;
 }
 
 export interface CreateUserResult {

@@ -162,6 +162,7 @@ export function createPortalApi(): Api {
       setPrice: call('tenant', 'setPrice'),
       setLicenses: call('tenant', 'setLicenses'),
       createUser: call('tenant', 'createUser'),
+      createShared: call('tenant', 'createShared'),
       removeUser: call('tenant', 'removeUser'),
       exportPdf: call('tenant', 'exportPdf'),
     },
@@ -169,7 +170,8 @@ export function createPortalApi(): Api {
       status: call('console', 'status'),
       start: call('console', 'start'),
       run: call('console', 'run'),
-      setMode: call('console', 'setMode'),
+      // la Console nel portale non c'è ancora: niente chiamata al server (App la usa a ogni cambio di cliente)
+      setMode: async () => fail('La Console Exchange nel portale arriva in una tappa successiva'),
       stop: call('console', 'stop'),
       log: call('console', 'log'),
     },

@@ -25,9 +25,9 @@ import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
 import { runScript, type PwshPaths } from '../src/main/exchange';
-import { missingScopes, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
+import { missingScopes, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
 import { setUserLicenses, tenantCountry } from '../src/main/graph-admin';
-import { userCreate, userRemove, type SharedMailboxRaw } from '../src/main/user-flow';
+import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from '../src/main/user-flow';
 import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, type Tokens } from './tokens.ts';
 import type { SessionUser } from './session.ts';
 
@@ -429,6 +429,24 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const token = await writeToken(ctx, c, 'createUser');
         const r = await userCreate(data, c.id, token, input, exoUpn(ctx, c), ctx.user.upn);
         ctx.log('casella creata', `${c.name} · ${r.upn}${r.licenseError ? ' · licenze non assegnate' : ''}`);
+        return r;
+      },
+      createShared: async (ctx: Ctx, id: string, input: CreateSharedInput): Promise<CreateSharedResult> => {
+        const c = client(id);
+        const token = await writeToken(ctx, c, 'createShared');
+        const r = await sharedCreate(
+          data,
+          c.id,
+          token,
+          input,
+          async (env) => {
+            if (!existsSync(pwsh.pwsh)) throw new Error('PowerShell non è installato nel server');
+            const exo = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
+            return withPwsh(() => runScript<NewSharedRaw>(pwsh, 'new-shared-mailbox.ps1', exo, exoUpn(ctx, c), () => {}, new AbortController().signal, env));
+          },
+          ctx.user.upn,
+        );
+        ctx.log('casella condivisa creata', `${c.name} · ${r.address}${r.granted.length ? ` · accesso a ${r.granted.join(', ')}` : ''}`);
         return r;
       },
       // Utente che se ne va: casella condivisa (Exchange, poi Graph) o cancellazione. Solo amministratori del portale.
