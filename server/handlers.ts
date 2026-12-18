@@ -399,7 +399,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         return gdapOverview(token, data.listClients());
       },
       // Nuova relazione e link per il cliente: l'account di servizio è Agente amministratore in Partner Center.
-      request: async (ctx: Ctx, input: { name?: string; clientId?: string }): Promise<GdapRequestResult> => {
+      request: async (ctx: Ctx, input: { name?: string; clientId?: string; tenantId?: string }): Promise<GdapRequestResult> => {
         const r = await gdapRequest(await partnerGraph(), data, input ?? {}, ctx.user.upn);
         ctx.log('richiesta GDAP', `${r.client.name} · ${r.relationship.name}`);
         return { ...r, client: toPublic(r.client) };

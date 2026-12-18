@@ -309,7 +309,7 @@ export function registerIpc(store: Store, dataDir: string) {
 
   handle('partner:relationships', async (): Promise<GdapOverview> => gdapOverview(await partnerGraph(), store.listClients()));
 
-  handle('partner:request', async (input: { name: string; clientId?: string }): Promise<GdapRequestResult> => {
+  handle('partner:request', async (input: { name: string; clientId?: string; tenantId?: string }): Promise<GdapRequestResult> => {
     const r = await gdapRequest(await partnerGraph(), store, input);
     return { ...r, client: toPublic(r.client) };
   });

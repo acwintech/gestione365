@@ -270,7 +270,8 @@ export interface Api {
      * Nuova relazione con il modello di ruoli, pronta per il cliente. `clientId`: un cliente già nell'app (la relazione
      * vale solo per il suo tenant); senza, si crea il cliente `name` in attesa.
      */
-    request(input: { name: string; clientId?: string }): Promise<Result<GdapRequestResult>>;
+    /** Nuova relazione: per un cliente nuovo (nome), uno dell'app (clientId) o il tenant di una relazione da rifare (tenantId). */
+    request(input: { name: string; clientId?: string; tenantId?: string }): Promise<Result<GdapRequestResult>>;
     /**
      * Collega il cliente di una relazione attiva: ruoli al gruppo, cliente nell'app (creato se manca), consenso
      * dell'app se serve, accesso con l'account partner. Se il gruppo non è ancora attivo lo dice e si riprova dopo.

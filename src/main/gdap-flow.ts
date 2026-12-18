@@ -7,6 +7,8 @@ import { GDAP_GROUP, inviteText, inviteUrl, PHASE_LABEL, relationshipProblem, ty
 import type { ClientRecord, Store } from './db';
 import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, lockRelationship, requestRelationship, type PartnerGroup } from './graph-partner';
 
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** Una scrittura registrata nella console del cliente, come le altre: prima «interrotta», poi con l'esito. */
 export async function loggedWrite<T>(store: Store, clientId: string, command: string, writes: string[], fn: () => Promise<T>, summary: (r: T) => string): Promise<T> {
   const logId = store.logCommand(clientId, { at: new Date().toISOString(), mode: 'edit', command, ok: false, summary: 'interrotto', action: null, writes });
@@ -46,9 +48,12 @@ export async function gdapOverview(token: string, clients: ClientRecord[]): Prom
  * Nuova relazione per un cliente (nuovo: si crea; già nell'app: solo il suo tenant la potrà accettare). Il cliente
  * resta in attesa con l'id della relazione. Restituisce anche il testo della mail con il link.
  */
-export async function gdapRequest(token: string, store: Store, input: { name?: string; clientId?: string }, by?: string) {
+export async function gdapRequest(token: string, store: Store, input: { name?: string; clientId?: string; tenantId?: string }, by?: string) {
   const name = String(input?.name ?? '').trim();
-  let c = input?.clientId ? store.getClient(input.clientId) : null;
+  // tenant di una relazione da rifare (ruoli che mancano, chiusa): solo quel tenant potrà accettare la nuova
+  const tenantId = input?.tenantId === undefined ? undefined : String(input.tenantId).toLowerCase();
+  if (tenantId !== undefined && !GUID.test(tenantId)) throw new Error('Tenant non valido');
+  let c = input?.clientId ? store.getClient(input.clientId) : tenantId ? (store.listClients().find((x) => x.tenantId?.toLowerCase() === tenantId) ?? null) : null;
   if (!c && !name) throw new Error('Il nome del cliente è obbligatorio');
   const all = await listRelationships(token);
   const current = c?.gdapId ? all.find((r) => r.id === c!.gdapId) : undefined;
@@ -60,12 +65,13 @@ export async function gdapRequest(token: string, store: Store, input: { name?: s
       const rel = { ...current, phase: 'in-attesa' as const, inviteUrl: inviteUrl(current.id) };
       return { relationship: rel, client: target, text: inviteText(rel, rel.inviteUrl!) };
     }
-    // una nuova solo se quella di prima è chiusa (o non c'è più)
-    if (current.phase !== 'chiusa') throw new Error(`«${c.name}» ha già la relazione GDAP «${current.name}» (${PHASE_LABEL[current.phase]}): la trovi in «Accesso partner»`);
+    // una nuova solo se quella di prima è chiusa (o non c'è più) o non ha i ruoli dell'app
+    if (current.phase !== 'chiusa' && !current.missingAppRoles.length) throw new Error(`«${c.name}» ha già la relazione GDAP «${current.name}» (${PHASE_LABEL[current.phase]}): la trovi in «Accesso partner»`);
   }
   const existing = all.map((r) => r.name);
   const created = !c;
   if (!c) c = store.addClient(name);
+  if (tenantId && !c.tenantId) c = store.updateClient(c.id, { tenantId });
   const target = c;
   try {
     const rel = await loggedWrite(

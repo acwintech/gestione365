@@ -293,11 +293,11 @@ function createMockApi(): Api {
         const fresh = new Set(rows.filter((r) => r.phase === 'attiva' && !r.clientId && r.customerTenantId && !r.missingAppRoles.length).map((r) => r.customerTenantId));
         return ok({ rows, newClients: fresh.size, readAt: new Date().toISOString() });
       },
-      request: async ({ name, clientId: cid }) => {
+      request: async ({ name, clientId: cid, tenantId }) => {
         await wait(900);
-        let c = cid ? clients.find((x) => x.id === cid) : undefined;
+        let c = cid ? clients.find((x) => x.id === cid) : tenantId ? clients.find((x) => x.tenantId === tenantId) : undefined;
         if (!c) {
-          c = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString() };
+          c = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString(), ...(tenantId ? { tenantId } : {}) };
           clients = [...clients, c];
         }
         const raw: RawRelationship = { id: relId(rels.length + 1), displayName: relationshipName(c.name, rels.map((r) => r.displayName)), status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: new Date().toISOString(), customer: null, accessDetails: { unifiedRoles: allRoles } };

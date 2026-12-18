@@ -69,7 +69,7 @@ export async function disconnectPartner(): Promise<Result<PartnerStatus>> {
   return r;
 }
 
-export async function requestRelationship(input: { name: string; clientId?: string }): Promise<Result<GdapRequestResult>> {
+export async function requestRelationship(input: { name: string; clientId?: string; tenantId?: string }): Promise<Result<GdapRequestResult>> {
   const r = await api.partner.request(input);
   clientsChanged();
   if (r.ok) void loadRelationships();

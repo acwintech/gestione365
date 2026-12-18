@@ -25,12 +25,23 @@ function isLinked(r: GdapRow, clients: Client[], partner: PartnerStatus | undefi
 
 const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
 
+/**
+ * Relazione da rifare: attiva senza i ruoli dell'app, o chiusa ma ancora quella di un cliente. Non se per lo stesso
+ * tenant ce n'è già una buona (in attesa o attiva): allora si aspetta quella, e la vecchia si chiude in Partner Center.
+ */
+function needsRenewal(r: GdapRow, rows: GdapRow[]): boolean {
+  if (!r.customerTenantId) return false;
+  if (!((active(r) && r.missingAppRoles.length) || (r.phase === 'chiusa' && r.clientId))) return false;
+  return !rows.some((x) => x.id !== r.id && x.customerTenantId === r.customerTenantId && !x.missingAppRoles.length && x.phase !== 'chiusa');
+}
+
 export function Gdap({ clients, onOpen }: Props) {
   const p = usePartner();
   const toast = useToast();
   const canWork = useCan('operator');
   const isAdmin = useCan('admin');
-  const [request, setRequest] = useState(false);
+  // true: nuova richiesta; una riga: relazione da rifare per quel tenant (ruoli che mancano, chiusa)
+  const [request, setRequest] = useState<boolean | GdapRow>(false);
   const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
 
   useEffect(() => {
@@ -185,19 +196,44 @@ export function Gdap({ clients, onOpen }: Props) {
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <RelationRow key={r.id} i={i} r={r} linked={isLinked(r, clients, p.status)} linking={!!p.linking[r.id]} onLink={canWork ? () => void link(r) : undefined} onOpen={onOpen} />
+                <RelationRow
+                  key={r.id}
+                  i={i}
+                  r={r}
+                  linked={isLinked(r, clients, p.status)}
+                  linking={!!p.linking[r.id]}
+                  onLink={canWork ? () => void link(r) : undefined}
+                  onRenew={canWork && needsRenewal(r, rows) ? () => setRequest(r) : undefined}
+                  onOpen={onOpen}
+                />
               ))}
             </tbody>
           </table>
         </div>
       )}
 
-      {request && <RequestDialog onClose={() => setRequest(false)} />}
+      {request && <RequestDialog replaces={request === true ? undefined : request} onClose={() => setRequest(false)} />}
     </div>
   );
 }
 
-function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i: number; linked: boolean; linking: boolean; onLink?: () => void; onOpen: (id: string) => void }) {
+function RelationRow({
+  r,
+  i,
+  linked,
+  linking,
+  onLink,
+  onRenew,
+  onOpen,
+}: {
+  r: GdapRow;
+  i: number;
+  linked: boolean;
+  linking: boolean;
+  onLink?: () => void;
+  onRenew?: () => void;
+  onOpen: (id: string) => void;
+}) {
   const who = r.clientName ?? r.customerName ?? (r.phase === 'in-attesa' ? 'cliente non ancora noto' : r.name);
   const tone = r.problem && r.phase !== 'chiusa' ? 'crit' : r.phase === 'chiusa' ? 'muted' : r.phase === 'attiva' || r.phase === 'in-scadenza' ? (linked ? 'ok' : 'warn') : 'idle';
   return (
@@ -228,13 +264,21 @@ function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i:
       <td className="cell-small">
         {r.autoExtend ? <span title={r.endAt ? `Fine attuale ${day(r.endAt)}, poi +6 mesi` : undefined}>si rinnova</span> : r.endAt ? <span className={r.phase !== 'chiusa' && r.daysLeft !== null && r.daysLeft <= 30 ? 'txt-warn mono' : 'mono'}>{day(r.endAt)}</span> : <span className="placeholder-dash">—</span>}
       </td>
-      <td className="gdap__actions">
-        {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}
-        {onLink && (r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
-          <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
-            {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
-          </button>
-        )}
+      <td>
+        {/* il flex sta dentro la cella: su un <td> lo toglierebbe dalla tabella (bordi e altezza sfasati) */}
+        <div className="gdap__actions">
+          {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}
+          {onLink && (r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
+            <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
+              {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
+            </button>
+          )}
+          {onRenew && (
+            <button className="btn btn--sm" onClick={onRenew} title="Una relazione nuova con i ruoli dell’app, che potrà accettare solo questo cliente">
+              <Plus size={13} /> Nuova relazione
+            </button>
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -344,8 +388,8 @@ function ConnectPartner({ connecting, error, canConnect }: { connecting: boolean
 }
 
 /** Nuova richiesta di relazione: per un cliente nuovo (nome) o per uno già nell'app (clientId). */
-export function RequestDialog({ client, onClose }: { client?: Client; onClose: () => void }) {
-  const [name, setName] = useState(client?.name ?? '');
+export function RequestDialog({ client, replaces, onClose }: { client?: Client; replaces?: GdapRow; onClose: () => void }) {
+  const [name, setName] = useState(client?.name ?? replaces?.clientName ?? replaces?.customerName ?? '');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; text: string; name: string } | null>(null);
@@ -353,7 +397,9 @@ export function RequestDialog({ client, onClose }: { client?: Client; onClose: (
     if ((!client && !name.trim()) || working) return;
     setWorking(true);
     setError(null);
-    const r = await requestRelationship(client ? { name: client.name, clientId: client.id } : { name: name.trim() });
+    const r = await requestRelationship(
+      client ? { name: client.name, clientId: client.id } : replaces?.customerTenantId ? { name: name.trim(), tenantId: replaces.customerTenantId } : { name: name.trim() },
+    );
     setWorking(false);
     if (r.ok) setDone({ url: r.data.relationship.inviteUrl ?? '', text: r.data.text, name: r.data.relationship.name });
     else setError(r.error);
@@ -363,8 +409,15 @@ export function RequestDialog({ client, onClose }: { client?: Client; onClose: (
       <Modal onClose={onClose} footer={<button className="btn btn--primary" onClick={onClose}>Fatto</button>}>
         <h2 className="modal__title">Richiesta pronta</h2>
         <p className="modal__text">
-          La relazione <span className="mono">{done.name}</span> aspetta il cliente: manda il link a un suo Amministratore globale. Il link vale una volta sola e lo può accettare
-          qualsiasi tenant, quindi va solo a lui. Quando l’ha accettata, «Collega» nella pagina GDAP fa il resto.
+          La relazione <span className="mono">{done.name}</span> aspetta il cliente: manda il link a un suo Amministratore globale.{' '}
+          {replaces ? 'La può accettare solo il suo tenant.' : 'Il link vale una volta sola e lo può accettare qualsiasi tenant, quindi va solo a lui.'} Quando l’ha accettata,
+          «Collega» nella pagina GDAP fa il resto.
+          {replaces && (
+            <>
+              {' '}
+              Poi chiudi la vecchia <span className="mono">{replaces.name}</span> in Partner Center (Clienti › il cliente › Relazioni amministrative).
+            </>
+          )}
         </p>
         <div className="field">
           <span className="field__label">Link per il cliente</span>
@@ -390,10 +443,11 @@ export function RequestDialog({ client, onClose }: { client?: Client; onClose: (
         </>
       }
     >
-      <h2 className="modal__title">Richiesta GDAP{client ? ` per ${client.name}` : ''}</h2>
+      <h2 className="modal__title">{replaces ? `Nuova relazione al posto di «${replaces.name}»` : `Richiesta GDAP${client ? ` per ${client.name}` : ''}`}</h2>
       <p className="modal__text">
         Crea in Partner Center una relazione con il modello WinTech: 10 ruoli (niente Amministratore globale), due anni, rinnovo automatico di 6 mesi. Ti dà il link da mandare al
-        cliente.{client?.tenantId ? ' La potrà accettare solo il tenant di questo cliente.' : ''}
+        cliente.{client?.tenantId || replaces ? ' La potrà accettare solo il tenant di questo cliente.' : ''}
+        {replaces && ' Quella vecchia resta com’è finché non la chiudi tu: Microsoft non permette di cambiare i ruoli di una relazione.'}
       </p>
       {!client && (
         <label className="field">
