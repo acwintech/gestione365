@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Handshake, Monitor, Moon, Plus, Search, Settings, Sun } from 'lucide-react';
+import { Handshake, Monitor, Moon, Plus, Search, Settings, ShieldCheck, Sun } from 'lucide-react';
 import { attentionCount, usePartner } from '@/lib/partner';
 import type { Client, Theme } from '@shared/types';
 import { useClientLights } from '@/lib/lights';
@@ -15,15 +15,18 @@ interface Props {
   selected: string | null;
   onSelect: (id: string | null) => void;
   /** La pagina GDAP è aperta. */
-  gdap: boolean;
+  /** la pagina aperta al posto di un cliente (null: c'è un cliente aperto) */
+  page: 'tutti' | 'gdap' | 'admin' | null;
   onGdap: () => void;
+  /** solo nel portale, solo per gli amministratori */
+  onAdmin?: () => void;
   onNew: () => void;
   onSettings: () => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
 }
 
-export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSettings, theme, onTheme }: Props) {
+export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, onNew, onSettings, theme, onTheme }: Props) {
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const lights = useClientLights(clients);
@@ -81,7 +84,7 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
       </div>
 
       <nav className="nav" aria-label="Clienti">
-        <button className="nav-item nav-item--all" aria-current={selected === null && !gdap} onClick={() => onSelect(null)}>
+        <button className="nav-item nav-item--all" aria-current={page === 'tutti'} onClick={() => onSelect(null)}>
           <Monogram name="" all />
           <span>
             <div className="nav-item__name">Tutti i clienti</div>
@@ -91,7 +94,7 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
           </span>
           <span className="nav-item__count">{clients.length}</span>
         </button>
-        <button className="nav-item nav-item--all" aria-current={gdap} onClick={onGdap}>
+        <button className="nav-item nav-item--all" aria-current={page === 'gdap'} onClick={onGdap}>
           <span className="mono-tile mono-tile--all" aria-hidden>
             <Handshake size={15} />
           </span>
@@ -109,6 +112,17 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
           </span>
           {attention > 0 && <span className="nav-item__count nav-gdap__count">{attention}</span>}
         </button>
+        {onAdmin && (
+          <button className="nav-item nav-item--all" aria-current={page === 'admin'} onClick={onAdmin}>
+            <span className="mono-tile mono-tile--all" aria-hidden>
+              <ShieldCheck size={15} />
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <div className="nav-item__name">Amministrazione</div>
+              <div className="nav-item__sub ellipsis">utenti, partner, registro</div>
+            </span>
+          </button>
+        )}
 
         <div className="nav__label">
           <span className="eyebrow">Registro</span>

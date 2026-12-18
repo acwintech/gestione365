@@ -36,6 +36,13 @@ describe('ruoli e operatori', () => {
     s.log('capo@w.it', 'operatore rimosso', 'a@w.it');
     assert.deepEqual(s.recentLog(5).map((l) => l.action), ['operatore rimosso', 'operatore aggiunto']);
   });
+  it('registro a pagine: la seconda pagina riparte dove finisce la prima', () => {
+    const s = new Store(':memory:');
+    for (let i = 1; i <= 5; i++) s.log('capo@w.it', `azione ${i}`);
+    assert.deepEqual(s.recentLog(2).map((l) => l.action), ['azione 5', 'azione 4']);
+    assert.deepEqual(s.recentLog(2, 2).map((l) => l.action), ['azione 3', 'azione 2']);
+    assert.deepEqual(s.recentLog(2, 4).map((l) => l.action), ['azione 1']);
+  });
 });
 
 describe('token dei moduli', () => {

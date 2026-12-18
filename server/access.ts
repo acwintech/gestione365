@@ -1,8 +1,8 @@
 // Chi può entrare e cosa può fare.
-// - Amministratori fissi: ADMIN_USERS nel file di configurazione. Non si tolgono né si declassano dal pannello:
+// - Amministratori fissi: ADMIN_USERS nel file di configurazione. Non si tolgono né si declassano dalla pagina Amministrazione:
 //   nessuno può chiudersi fuori.
 // - Gli altri utenti: nel database, ciascuno con il suo ruolo (sola lettura, operatore, amministratore), dati da un
-//   amministratore nel pannello amministrativo.
+//   amministratore nella pagina Amministrazione.
 // In più, in Entra, l'app ha l'assegnazione obbligatoria: chi non è assegnato non arriva nemmeno qui.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';

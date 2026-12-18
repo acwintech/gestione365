@@ -199,11 +199,20 @@ api.get('/me', (req, res) => {
   res.json({ upn: a.user.upn, name: a.user.name, role: a.role, expiresAt: a.expiresAt.toISOString(), csrf: csrfToken(cfg.sessionSecret, a.user.oid) });
 });
 
-const usersView = () => ({ admins: [...cfg.adminUsers].sort(), operators: store.operators(), log: store.recentLog(300) });
+/** Voci del registro per pagina: lo stesso numero è in src/renderer/src/lib/portal.ts. */
+const LOG_PAGE = 200;
+const usersView = () => ({ admins: [...cfg.adminUsers].sort(), operators: store.operators(), log: store.recentLog(LOG_PAGE) });
 const roleOfBody = (v: unknown): UserRole | null => (USER_ROLES as readonly unknown[]).includes(v) ? (v as UserRole) : null;
 
 api.get('/utenti', (req, res) => {
   if (apiAuth(req, res, true)) res.json(usersView());
+});
+
+// voci più vecchie del registro, per «Carica voci più vecchie»
+api.get('/registro', (req, res) => {
+  if (!apiAuth(req, res, true)) return;
+  const from = Math.max(0, Math.min(1_000_000, Number.parseInt(String(req.query.da ?? '0'), 10) || 0));
+  res.json(store.recentLog(LOG_PAGE, from));
 });
 
 api.post('/utenti', (req, res) => {

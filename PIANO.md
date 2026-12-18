@@ -669,10 +669,12 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
      Microsoft rifiuta, resta il consenso dalla pagina Microsoft e il motivo va nel registro. La documentazione letta
      non dice quali ruoli GDAP servano né cosa succede se l'app c'è già: lo dirà la prova, su un cliente vero senza
      consenso scelto da Andrea. Il permesso `user_impersonation` di Partner Center sta nel *Consenso partner*.
-   - **Ruoli e pannello amministrativo** (flusso di Andrea, 18/12/2026). L'amministratore del portale
-     (`acorsi@wintechsrl.it`, dal file di configurazione) ha il **pannello amministrativo** (icona con lo scudo in
-     fondo alla barra laterale): *Utenti e ruoli*, *Account partner* (collega l'account di servizio, consenso partner,
-     scollega), *Registro* (le ultime 300 operazioni, con filtro). Gli utenti, lui compreso, aggiungono e collegano
+   - **Ruoli e pagina Amministrazione** (flusso di Andrea, 18/12/2026). L'amministratore del portale
+     (`acorsi@wintechsrl.it`, dal file di configurazione) ha la pagina **Amministrazione** (voce nella barra laterale
+     e scudo in basso; era una finestra, diventata pagina il 18/12 perché cresciuta troppo): *Utenti e ruoli* (tabella
+     con filtro per ruolo e ricerca), *Account partner* (account di servizio: collega, consenso partner, scollega;
+     accanto i membri del gruppo GDAP), *Registro* (tabella con periodo, utente e ricerca; 200 voci alla volta,
+     «Carica voci più vecchie» via `GET /api/registro?da=N`). Gli utenti, lui compreso, aggiungono e collegano
      clienti e fanno il resto secondo il ruolo:
 
      | Ruolo | Cosa può fare |

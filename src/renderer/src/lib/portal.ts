@@ -15,7 +15,7 @@ export const ROLE_LABEL: Record<PortalRole, string> = { reader: 'sola lettura', 
 export const ROLE_HINT: Record<PortalRole, string> = {
   reader: 'vede tutto e lancia gli aggiornamenti',
   operator: 'in più aggiunge e collega clienti (GDAP), dà i consensi, accetta segnalazioni, cambia soglie e prezzi',
-  admin: 'in più il pannello amministrativo: utenti e ruoli, account partner, registro; rimuove clienti',
+  admin: 'in più la pagina Amministrazione (utenti e ruoli, account partner, registro); rimuove clienti e utenti',
 };
 /** `role` basta per `need`? Solo per mostrare o nascondere: il controllo vero lo fa il server. */
 export const canDo = (role: PortalRole | undefined, need: PortalRole) => !!role && PORTAL_ROLES.indexOf(role) >= PORTAL_ROLES.indexOf(need);
@@ -37,11 +37,25 @@ export interface Operator {
   lastLogin: string | null;
 }
 
+export interface PortalLogEntry {
+  at: string;
+  who: string;
+  action: string;
+  detail: string;
+}
+
 export interface UsersView {
   admins: string[];
   operators: Operator[];
-  log: { at: string; who: string; action: string; detail: string }[];
+  /** le ultime LOG_PAGE voci del registro; le altre con portalUsers.log */
+  log: PortalLogEntry[];
 }
+
+/** Voci del registro per pagina: lo stesso numero è in server/index.ts. */
+export const LOG_PAGE = 200;
+
+/** La pagina Amministrazione del portale: la aprono la voce nella barra laterale e lo scudo in basso. */
+export const OPEN_ADMIN = 'g365:open-admin';
 
 let me: Promise<PortalUser | null> | null = null;
 
@@ -95,6 +109,8 @@ export const portalUsers = {
   add: (upn: string, role: PortalRole) => call<UsersView>('POST', '/api/utenti', { upn, role }),
   setRole: (upn: string, role: PortalRole) => call<UsersView>('POST', `/api/utenti/${encodeURIComponent(upn)}/ruolo`, { role }),
   remove: (upn: string) => call<UsersView>('DELETE', `/api/utenti/${encodeURIComponent(upn)}`),
+  /** voci più vecchie del registro, dalla `from`-esima */
+  log: (from: number) => call<PortalLogEntry[]>('GET', `/api/registro?da=${from}`),
 };
 
 export function usePortalUser(): PortalUser | null {

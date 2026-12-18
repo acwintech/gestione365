@@ -185,10 +185,11 @@ export class Store {
       .run(now.toISOString(), who.toLowerCase(), action, detail);
   }
 
-  recentLog(limit = 20): LogEntry[] {
+  /** Le voci più recenti, dalla `offset`-esima (la pagina Amministrazione le carica a blocchi). */
+  recentLog(limit = 20, offset = 0): LogEntry[] {
     return this.db
-      .prepare('SELECT quando, chi, azione, dettaglio FROM registro ORDER BY id DESC LIMIT ?')
-      .all(limit)
+      .prepare('SELECT quando, chi, azione, dettaglio FROM registro ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(limit, offset)
       .map((r) => ({ at: String(r.quando), who: String(r.chi), action: String(r.azione), detail: String(r.dettaglio) }));
   }
 }

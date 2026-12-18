@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { useAppState, useThemeAttr } from '@/lib/store';
 import { api, isMock } from '@/lib/api';
-import { isPortal } from '@/lib/portal';
+import { isPortal, OPEN_ADMIN, usePortalUser } from '@/lib/portal';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
 import { Gdap, RequestDialog } from '@/views/Gdap';
+import { AdminPage } from '@/views/PortalUsers';
 import { loadPartner } from '@/lib/partner';
 import { ClientView, type TabKey } from '@/views/ClientView';
 import { NameDialog, RemoveDialog, SettingsDialog, ThresholdsDialog } from '@/views/Dialogs';
@@ -21,9 +22,10 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>('panoramica');
   const [dialog, setDialog] = useState<Dialog>(null);
-  /** La pagina dell'accesso partner (GDAP) al posto del registro; un cliente selezionato ha la precedenza. */
+  /** La pagina al posto di «Tutti i clienti»: accesso partner (GDAP) o, nel portale, Amministrazione. Un cliente selezionato ha la precedenza. */
   // nel portale, al ritorno dalle pagine Microsoft dell'accesso partner (?partner=…) si riapre la pagina GDAP
-  const [gdap, setGdap] = useState(() => isPortal && new URLSearchParams(window.location.search).has('partner'));
+  const [page, setPage] = useState<'tutti' | 'gdap' | 'admin'>(() => (isPortal && new URLSearchParams(window.location.search).has('partner') ? 'gdap' : 'tutti'));
+  const me = usePortalUser();
   useThemeAttr(state.theme);
   useEffect(() => {
     void refreshSummaries();
@@ -54,6 +56,16 @@ export function App() {
     return () => window.removeEventListener(OPEN_TAB, onOpen);
   }, []);
 
+  // lo scudo in basso nel portale: pagina Amministrazione
+  useEffect(() => {
+    const onAdmin = () => {
+      setSelected(null);
+      setPage('admin');
+    };
+    window.addEventListener(OPEN_ADMIN, onAdmin);
+    return () => window.removeEventListener(OPEN_ADMIN, onAdmin);
+  }, []);
+
   if (!state.info || !state.clients) return null; // caricamento: pochi ms, niente spinner
   if (!state.info.clientId) return <Setup onSave={state.setClientId} />;
 
@@ -65,7 +77,7 @@ export function App() {
     if (selected && selected !== id) void api.console.setMode(selected, 'read');
     setSelected(id);
     setTab('panoramica');
-    setGdap(false);
+    setPage('tutti');
   };
 
   return (
@@ -74,8 +86,9 @@ export function App() {
         clients={clients}
         selected={client?.id ?? null}
         onSelect={open}
-        gdap={gdap && !client}
-        onGdap={() => (open(null), setGdap(true))}
+        page={client ? null : page}
+        onGdap={() => (open(null), setPage('gdap'))}
+        onAdmin={isPortal && me?.role === 'admin' ? () => (open(null), setPage('admin')) : undefined}
         onNew={() => setDialog({ kind: 'new' })}
         onSettings={() => setDialog({ kind: 'settings' })}
         theme={state.theme}
@@ -99,8 +112,10 @@ export function App() {
               onThresholds={() => setDialog({ kind: 'thresholds', id: client.id })}
               onGdapRequest={() => setDialog({ kind: 'gdap', id: client.id })}
             />
-          ) : gdap ? (
+          ) : page === 'gdap' ? (
             <Gdap clients={clients} onOpen={open} />
+          ) : page === 'admin' && me?.role === 'admin' ? (
+            <AdminPage me={me.upn} />
           ) : (
             <Overview clients={clients} onOpen={open} onNew={() => setDialog({ kind: 'new' })} />
           )}

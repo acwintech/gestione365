@@ -1,13 +1,13 @@
 // Pagina «Accesso partner · GDAP»: l'account partner, le relazioni con i clienti lette dal tenant CSP, i clienti da
 // collegare (anche in blocco), le richieste in attesa con il link da mandare, le relazioni con un problema.
 import { useEffect, useState } from 'react';
-import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send } from 'lucide-react';
+import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send, ShieldCheck } from 'lucide-react';
 import type { Client, GdapRow, PartnerStatus } from '@shared/types';
 import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, type RelationGroup } from '@core/gdap';
 import { CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
-import { isPortal, useCan } from '@/lib/portal';
+import { isPortal, useCan, OPEN_ADMIN } from '@/lib/portal';
 import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
 import { Stat } from './Mailboxes';
 
@@ -178,7 +178,7 @@ export function Gdap({ clients, onOpen }: Props) {
         </div>
       )}
 
-      {/* account e gruppo: nel portale solo per gli amministratori, che li gestiscono dal pannello */}
+      {/* account e gruppo: nel portale solo per gli amministratori, che li gestiscono dalla pagina Amministrazione */}
       {(!isPortal || isAdmin) && <PartnerStrip status={p.status} />}
 
       {p.error && (
@@ -419,9 +419,9 @@ function PartnerStrip({ status }: { status: PartnerStatus }) {
           {status.renewedAt && <span className="muted"> · accesso rinnovato {relative(status.renewedAt)}</span>}
         </span>
         {isPortal ? (
-          <span className="muted" style={{ fontSize: 12 }}>
-            account di servizio · si gestisce dal pannello amministrativo
-          </span>
+          <button className="btn btn--sm btn--ghost" onClick={() => window.dispatchEvent(new Event(OPEN_ADMIN))} title="Account di servizio e membri del gruppo: pagina Amministrazione">
+            <ShieldCheck size={13} /> Amministrazione
+          </button>
         ) : (
         <span className="panel__actions" style={{ margin: 0 }}>
           <button className="btn btn--sm" onClick={() => void connectPartner()} title="Rifà l’accesso, anche con un altro account">
@@ -467,7 +467,7 @@ function ConnectPartner({ connecting, error, canConnect }: { connecting: boolean
               <b>Account partner</b>
               <p>
                 {isPortal
-                  ? 'Un amministratore del portale collega l’account di servizio del tenant CSP dal pannello amministrativo (icona con lo scudo in basso a sinistra): da lì il portale lavora su tutti i clienti con la relazione GDAP.'
+                  ? 'Un amministratore del portale collega l’account di servizio del tenant CSP dalla pagina Amministrazione (nella barra laterale): da lì il portale lavora su tutti i clienti con la relazione GDAP.'
                   : 'Entra con il tuo account del tenant CSP (Agente amministratore in Partner Center): da lì l’app apre tutti i clienti con la relazione GDAP, senza un login per cliente.'}
               </p>
             </li>
