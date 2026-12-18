@@ -77,7 +77,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
               <RefreshCw size={14} className={busy === 'verify' ? 'spin' : undefined} /> Verifica
             </button>
           )}
-          {!linked && <ConnectButton client={client} busy={busy} state={state} />}
+          {/* cliente GDAP in attesa: il collegamento sta nella guida, che sa se la relazione è già accettata */}
+          {!linked && !(client.gdapId && client.status === 'nuovo') && <ConnectButton client={client} busy={busy} state={state} />}
           <Menu
             trigger={(toggle) => (
               <button className="btn btn--icon" onClick={toggle} aria-label="Altre azioni" title="Altre azioni">
@@ -478,13 +479,14 @@ function GdapGuide({ client, busy, state }: { client: Client; busy?: Busy; state
           <li>
             <b>Collega</b>
             <p>
-              L’app assegna i ruoli della relazione al gruppo degli operatori e dà il consenso dell’app con l’account partner: al massimo una finestra Microsoft con
-              «Accetto».
+              {isPortal
+                ? 'Il portale assegna i ruoli della relazione al gruppo degli operatori e dà il consenso dell’app con l’account di servizio, senza finestre.'
+                : 'L’app assegna i ruoli della relazione al gruppo degli operatori e dà il consenso dell’app con l’account partner: al massimo una finestra Microsoft con «Accetto».'}
             </p>
           </li>
           <li>
             <b>Pronto</b>
-            <p>Da lì il cliente si apre con l’account partner, senza account nel suo tenant.</p>
+            <p>Da lì il cliente si apre con {isPortal ? 'l’account di servizio' : 'l’account partner'}, senza account nel suo tenant.</p>
           </li>
         </ol>
         <div className="panel__actions">
