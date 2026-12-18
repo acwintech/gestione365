@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generatePassword, isAccount, missingScopes, tokenForTenant, tokenScopes, validAlias, validEmail } from './admins';
+import { aliasFrom, generatePassword, isAccount, missingScopes, tokenForTenant, tokenScopes, validAlias, validEmail } from './admins';
 
 const jwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 
@@ -30,6 +30,9 @@ describe('scope del token', () => {
     expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'invite')).toEqual(['User.Invite.All', 'RoleManagement.ReadWrite.Directory']);
     expect(missingScopes(jwt({ scp: 'user.invite.all RoleManagement.ReadWrite.Directory' }), 'invite')).toEqual([]);
     expect(missingScopes(jwt({ scp: 'Directory.ReadWrite.All' }), 'invite')).toEqual(['RoleManagement.ReadWrite.Directory']);
+    // casella nuova e utente che se ne va: basta User.ReadWrite.All, già nella registrazione dell'app
+    expect(missingScopes(jwt({ scp: 'User.ReadWrite.All' }), 'createUser')).toEqual([]);
+    expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'removeUser')).toEqual(['User.ReadWrite.All']);
     expect(missingScopes(jwt({ scp: 'User.Invite.All RoleManagement.ReadWrite.Directory' }), 'createAdmin')).toEqual(['User.ReadWrite.All']);
     expect(missingScopes(jwt({ scp: 'LicenseAssignment.ReadWrite.All' }), 'licenses')).toEqual([]);
     expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'licenses')).toEqual(['LicenseAssignment.ReadWrite.All']);
@@ -72,5 +75,14 @@ describe('generatePassword', () => {
       seen.add(p);
     }
     expect(seen.size).toBe(200);
+  });
+});
+
+describe('aliasFrom', () => {
+  it('nome e cognome → nome.cognome, senza accenti né simboli', () => {
+    expect(aliasFrom('Mario Rossi')).toBe('mario.rossi');
+    expect(aliasFrom("  Niccolò D'Amico ")).toBe('niccolo.d.amico');
+    expect(aliasFrom('Segreteria')).toBe('segreteria');
+    expect(aliasFrom('---')).toBe('');
   });
 });

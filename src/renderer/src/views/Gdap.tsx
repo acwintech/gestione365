@@ -162,6 +162,22 @@ export function Gdap({ clients, onOpen }: Props) {
         </div>
       </header>
 
+      {p.status.relink && (
+        <div className="alert" role="alert">
+          <CircleAlert size={18} />
+          <div>
+            <b>Account di servizio da ricollegare</b>
+            {p.status.relink}
+            {!isAdmin && ' Avvisa un amministratore del portale.'}
+          </div>
+          {isAdmin && (
+            <a className="btn btn--primary" href="/partner/collega">
+              Ricollega
+            </a>
+          )}
+        </div>
+      )}
+
       {/* account e gruppo: nel portale solo per gli amministratori, che li gestiscono dal pannello */}
       {(!isPortal || isAdmin) && <PartnerStrip status={p.status} />}
 
@@ -400,6 +416,7 @@ function PartnerStrip({ status }: { status: PartnerStatus }) {
           ) : (
             <span className="txt-warn"> · gruppo «{GDAP_GROUP}» non trovato nel tenant CSP</span>
           )}
+          {status.renewedAt && <span className="muted"> · accesso rinnovato {relative(status.renewedAt)}</span>}
         </span>
         {isPortal ? (
           <span className="muted" style={{ fontSize: 12 }}>

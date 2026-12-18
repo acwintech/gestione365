@@ -224,6 +224,12 @@ function PartnerTab() {
                   <>
                     <span className="mono">{status.upn}</span>
                     {status.linkedAt && ` · collegato ${relative(status.linkedAt)}${status.linkedBy ? ` da ${status.linkedBy}` : ''}`}
+                    {status.renewedAt && ` · accesso rinnovato ${relative(status.renewedAt)}`}
+                    {status.relink && (
+                      <span className="txt-crit" style={{ display: 'block', marginTop: 6 }}>
+                        <TriangleAlert size={13} style={{ verticalAlign: -2 }} /> {status.relink}: «Ricollega» qui sotto.
+                      </span>
+                    )}
                   </>
                 ) : (
                   'Non collegato. Si entra con l’account di servizio (password e verifica in due passaggi sul dispositivo aziendale): i suoi token restano cifrati sul server, la tua sessione non cambia.'

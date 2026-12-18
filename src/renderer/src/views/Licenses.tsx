@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, Info, KeyRound, LoaderCircle, PencilLine, RefreshCw, Search, Square } from 'lucide-react';
+import { FileText, Info, KeyRound, LoaderCircle, PencilLine, RefreshCw, Search, Square, UserPlus } from 'lucide-react';
 import type { Client, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
 import { api } from '@/lib/api';
 import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
@@ -10,6 +10,8 @@ import { Meter, SEV_LABEL, SevIcon, Stat } from './Mailboxes';
 import { FixButtons } from '@/components/Fix';
 import { fixForLicenseIssue } from '@core/fixes';
 import { LicenseDialog } from './LicenseDialog';
+import { NewUserDialog } from './UserDialogs';
+import { useCan } from '@/lib/portal';
 import { LIST_PRICES_NOTE } from '@core/list-prices';
 
 /** Pulsante «Aggiorna» di Licenze e Tenant: è un solo aggiornamento per le due sezioni. */
@@ -407,6 +409,9 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
   const report = data.licenses;
   // null = si sceglie l'utente nel dialogo; stringa = l'utente della riga
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  const [creating, setCreating] = useState(false);
+  // nel portale licenze e caselle nuove sono degli operatori; chi è in sola lettura non vede i tasti
+  const canWork = useCan('operator');
   const canEdit = client.status === 'collegato' && !!data.people;
   const editTitle = !data.people ? 'Aggiorna il tenant per avere l’elenco degli utenti' : client.status !== 'collegato' ? 'Prima ricollega il cliente' : undefined;
   const flagged = useMemo(() => report.users.filter((u) => u.status !== 'ok'), [report]);
@@ -424,11 +429,19 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
     <section style={{ marginTop: 40 }}>
       <div className="section-head">
         <h2 className="section-title">Utenti con licenza</h2>
-        <button className="btn btn--sm" disabled={!canEdit} title={editTitle} onClick={() => setEditing(null)}>
-          <KeyRound size={13} /> Assegna licenze…
-        </button>
+        {canWork && (
+          <div className="panel__actions" style={{ margin: 0 }}>
+            <button className="btn btn--sm" disabled={!canEdit} title={editTitle ?? 'Un utente nuovo con la sua casella e le licenze'} onClick={() => setCreating(true)}>
+              <UserPlus size={13} /> Nuova casella…
+            </button>
+            <button className="btn btn--sm" disabled={!canEdit} title={editTitle} onClick={() => setEditing(null)}>
+              <KeyRound size={13} /> Assegna licenze…
+            </button>
+          </div>
+        )}
       </div>
       {editing !== undefined && <LicenseDialog client={client} data={data} userId={editing} onClose={() => setEditing(undefined)} />}
+      {creating && <NewUserDialog client={client} data={data} onClose={() => setCreating(false)} />}
       <div className="filters">
         <div className="segmented" role="group" aria-label="Filtra gli utenti">
           <button aria-pressed={showFlagged} onClick={() => setOnlyFlagged(true)} disabled={!flagged.length}>
@@ -512,9 +525,11 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
                   <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} userId={u.id} /> : <span className="muted">—</span>}</td>
                   <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>
                   <td className="row-edit">
-                    <button className="btn btn--ghost btn--sm btn--icon" disabled={!canEdit} title={editTitle ?? `Licenze di ${u.name}`} aria-label={`Licenze di ${u.name}`} onClick={() => setEditing(u.id)}>
-                      <PencilLine size={14} />
-                    </button>
+                    {canWork && (
+                      <button className="btn btn--ghost btn--sm btn--icon" disabled={!canEdit} title={editTitle ?? `Licenze di ${u.name}`} aria-label={`Licenze di ${u.name}`} onClick={() => setEditing(u.id)}>
+                        <PencilLine size={14} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               );

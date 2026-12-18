@@ -38,7 +38,7 @@ il login lo fa sempre una persona.
 | `IdentityRiskyUser.Read.All` | utenti a rischio (Entra ID P2) — **controllo futuro**, non ancora usato |
 | `User.Invite.All` | **scrittura** — Panoramica › Amministratori globali › *Aggiungi amministratore*: invita un nostro account come ospite (B2B) |
 | `RoleManagement.ReadWrite.Directory` | **scrittura** — stessa azione: assegna il ruolo di Amministratore globale (all'ospite o all'account interno) |
-| `User.ReadWrite.All` | **scrittura** — *Aggiungi amministratore › Account interno*: crea l'utente; e il paese d'uso, obbligatorio per assegnare una licenza |
+| `User.ReadWrite.All` | **scrittura** — *Aggiungi amministratore › Account interno* e Licenze › *Nuova casella*: crea l'utente; il paese d'uso, obbligatorio per assegnare una licenza; *Rimuovi utente*: blocca l'accesso (casella condivisa) o cancella l'utente |
 | `LicenseAssignment.ReadWrite.All` | **scrittura** — Licenze › *Assegna licenze* e matita sulla riga: aggiunge e toglie licenze a un utente |
 
 > Le ultime quattro sono scritture: l'app le usa **solo** da quei pulsanti, dopo una conferma, e lo scrive nel registro della console. Se non le aggiungi, l'azione dice

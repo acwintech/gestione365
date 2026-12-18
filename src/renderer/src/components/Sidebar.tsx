@@ -29,7 +29,7 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
   const lights = useClientLights(clients);
   const partner = usePartner();
   const canAdd = useCan('operator');
-  const attention = attentionCount(partner.overview);
+  const attention = attentionCount(partner.overview) + (partner.status?.relink ? 1 : 0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

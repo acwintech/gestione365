@@ -37,6 +37,8 @@ export function runScript<T>(
   upn: string,
   onProgress: (p: ScriptProgress) => void,
   signal: AbortSignal,
+  /** variabili in più per lo script (mai segreti: il token passa solo da stdin) */
+  extraEnv: Record<string, string> = {},
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!existsSync(paths.pwsh)) return reject(new Error('PowerShell portatile non trovato: esegui npm run fetch-pwsh'));
@@ -44,6 +46,7 @@ export function runScript<T>(
     const child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, script)], {
       env: {
         ...process.env,
+        ...extraEnv,
         EXO_UPN: upn,
         // solo i moduli del progetto + quelli di base del pwsh portatile
         PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),

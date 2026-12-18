@@ -13,6 +13,10 @@ export const WRITE_SCOPES = {
   invite: [['User.Invite.All', 'User.ReadWrite.All', 'Directory.ReadWrite.All'], ['RoleManagement.ReadWrite.Directory']],
   createAdmin: [['User.ReadWrite.All', 'Directory.ReadWrite.All'], ['RoleManagement.ReadWrite.Directory']],
   licenses: [['LicenseAssignment.ReadWrite.All', 'User.ReadWrite.All', 'Directory.ReadWrite.All']],
+  // casella nuova: l'utente e, se scelte, le licenze (User.ReadWrite.All basta per tutte e due)
+  createUser: [['User.ReadWrite.All', 'Directory.ReadWrite.All']],
+  // utente che se ne va: cancellato, o bloccato e senza licenze dopo la casella condivisa (Exchange a parte)
+  removeUser: [['User.ReadWrite.All', 'Directory.ReadWrite.All']],
 } as const;
 export type WriteKind = keyof typeof WRITE_SCOPES;
 
@@ -49,6 +53,46 @@ export interface CreateAdminResult {
   password: string;
   alreadyAdmin: boolean;
 }
+
+/** Casella nuova per un cliente: l'utente con la password generata e le licenze scelte (skuId). */
+export interface CreateUserInput {
+  displayName: string;
+  alias: string;
+  domain: string;
+  skuIds: string[];
+  /** nomi delle licenze, solo per il registro */
+  names?: Record<string, string>;
+}
+
+export interface CreateUserResult {
+  userId: string;
+  upn: string;
+  /** Mostrata una volta sola: l'app non la conserva. Al primo accesso Microsoft chiede di cambiarla. */
+  password: string;
+  /** Utente creato ma licenze non assegnate: il motivo (si riprova da «Assegna licenze»). */
+  licenseError: string | null;
+}
+
+/**
+ * Utente che se ne va. `condivisa`: la casella diventa condivisa (posta conservata, nessun accesso), l'utente resta
+ * bloccato e senza licenze. `cancella`: utente e casella nel cestino di Microsoft per 30 giorni.
+ */
+export interface RemoveUserInput {
+  userId: string;
+  upn: string;
+  mode: 'condivisa' | 'cancella';
+}
+
+export interface RemoveUserResult {
+  mode: 'condivisa' | 'cancella';
+  /** licenze tolte (casella condivisa) */
+  licensesRemoved: number;
+  /** licenze lasciate apposta: archivio attivo o casella oltre 50 GB, che da condivisa la licenza la vogliono ancora */
+  keptBecause: string | null;
+}
+
+/** Oltre questa dimensione una casella condivisa vuole ancora una licenza (Exchange Online Piano 2). */
+export const SHARED_FREE_LIMIT_BYTES = 50 * 1024 ** 3;
 
 /** Licenze da aggiungere e togliere a un utente (skuId). `names` e `upn` servono solo al registro. */
 export interface LicenseChange {
@@ -142,4 +186,15 @@ export function generatePassword(length = 20): string {
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');
+}
+
+/** «Mario Rossi» → «mario.rossi»: senza accenti né spazi, quello che Microsoft accetta come nome utente. */
+export function aliasFrom(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '');
 }

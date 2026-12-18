@@ -143,6 +143,8 @@ export function createPortalApi(): Api {
       summaries: call('tenant', 'summaries'),
       setPrice: call('tenant', 'setPrice'),
       setLicenses: call('tenant', 'setLicenses'),
+      createUser: call('tenant', 'createUser'),
+      removeUser: call('tenant', 'removeUser'),
       exportPdf: call('tenant', 'exportPdf'),
     },
     console: {

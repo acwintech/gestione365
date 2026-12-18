@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, LoaderCircle } from 'lucide-react';
+import { KeyRound, LoaderCircle, UserMinus } from 'lucide-react';
 import type { Client, Person, TenantData } from '@shared/types';
 import { api } from '@/lib/api';
 import { syncTenant } from '@/lib/tenant';
 import { Modal } from '@/components/ui';
 import { useToast } from '@/components/toasts';
+import { useCan } from '@/lib/portal';
+import { RemoveUserDialog } from './UserDialogs';
 
 /**
  * Licenze di un utente: si spuntano quelle da avere, l'app calcola cosa aggiungere e cosa togliere.
@@ -24,6 +26,9 @@ export function LicenseDialog({ client, data, userId, onClose }: { client: Clien
   const remove = [...has].filter((x) => !ids.has(x));
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // utente che se ne va: dall'utente della riga; nel portale solo gli amministratori
+  const [removing, setRemoving] = useState(false);
+  const canRemove = useCan('admin') && !!userId && !!person && !person.guest;
 
   const toggle = (skuId: string) => {
     if (!person) return;
@@ -47,11 +52,18 @@ export function LicenseDialog({ client, data, userId, onClose }: { client: Clien
     onClose();
   };
 
+  if (removing && person) return <RemoveUserDialog client={client} person={person} onClose={onClose} />;
+
   return (
     <Modal
       onClose={onClose}
       footer={
         <>
+          {canRemove && (
+            <button className="btn btn--ghost txt-crit" style={{ marginRight: 'auto' }} onClick={() => setRemoving(true)} title="Casella condivisa o cancellazione dell’utente">
+              <UserMinus size={14} /> Rimuovi utente…
+            </button>
+          )}
           <button className="btn btn--ghost" autoFocus onClick={onClose}>
             Annulla
           </button>

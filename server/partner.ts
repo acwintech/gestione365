@@ -10,7 +10,7 @@ import { ConfidentialClientApplication, InteractionRequiredAuthError, type ICach
 import { hkdfSync } from 'node:crypto';
 import type { Config, PartnerConfig } from './config.ts';
 import type { Store } from './db.ts';
-import { AuthError, decrypt, encrypt, tokenTenant } from './tokens.ts';
+import { AuthError, decrypt, encrypt, GRAPH_SCOPES, tokenTenant } from './tokens.ts';
 
 /** Al collegamento: Graph con i permessi già concessi nel tenant CSP, più il refresh token. */
 export const SERVICE_LOGIN_SCOPES = ['https://graph.microsoft.com/.default', 'offline_access'];
@@ -32,6 +32,29 @@ export interface ServiceStatus {
   tenantId: string;
   linkedBy: string;
   linkedAt: string;
+  /** Ultimo rinnovo dell'accesso (refresh token): Microsoft lo fa scadere dopo 90 giorni senza uso. */
+  renewedAt: string;
+}
+
+/** Ogni quanto il server rinnova da solo l'accesso dell'account di servizio. */
+export const RENEW_EVERY_MS = 12 * 3_600_000;
+const DAY = 86_400_000;
+
+/**
+ * Se l'account di servizio va ricollegato, il messaggio da mostrare; null se è a posto. Il server rinnova l'accesso
+ * da solo due volte al giorno: se il rinnovo fallisce (password o MFA cambiate, account bloccato) va ricollegato
+ * subito; se da 60 giorni non si rinnova (server fermo, rinnovi saltati) lo si dice prima dei 90 di Microsoft.
+ */
+export function relinkNotice(renewedAt: string | null, failure: { at: string; message: string } | null, now = Date.now()): string | null {
+  if (failure) return `L’account di servizio non riesce più a rinnovare l’accesso e va ricollegato (${failure.message})`;
+  const t = renewedAt ? Date.parse(renewedAt) : NaN;
+  if (!Number.isFinite(t)) return null;
+  const days = Math.floor((now - t) / DAY);
+  if (days < 60) return null;
+  const left = 90 - days;
+  return left > 0
+    ? `L’accesso dell’account di servizio non si rinnova da ${days} giorni: Microsoft lo fa scadere tra ${left}. Ricollegalo.`
+    : `L’accesso dell’account di servizio non si rinnova da ${days} giorni ed è probabilmente scaduto: ricollegalo.`;
 }
 
 export class ServiceAccount {
@@ -39,6 +62,8 @@ export class ServiceAccount {
   private readonly partner: PartnerConfig;
   private readonly store: Store;
   private readonly key: Buffer;
+  /** Ultimo rinnovo non riuscito (in memoria: dopo un riavvio il primo rinnovo lo ritrova). */
+  private failure: { at: string; message: string } | null = null;
 
   constructor(cfg: Config, partner: PartnerConfig, store: Store) {
     this.cfg = cfg;
@@ -53,7 +78,31 @@ export class ServiceAccount {
 
   status(): ServiceStatus | null {
     const a = this.store.serviceAccount();
-    return a && { upn: a.upn, tenantId: a.tenantId, linkedBy: a.linkedBy, linkedAt: a.linkedAt };
+    return a && { upn: a.upn, tenantId: a.tenantId, linkedBy: a.linkedBy, linkedAt: a.linkedAt, renewedAt: a.renewedAt };
+  }
+
+  /** Il messaggio per ricollegarlo, se serve (vedi relinkNotice). */
+  relink(now = Date.now()): string | null {
+    const a = this.store.serviceAccount();
+    return a ? relinkNotice(a.renewedAt, this.failure, now) : null;
+  }
+
+  /**
+   * Rinnova l'accesso nel tenant CSP con un refresh: MSAL riceve un refresh token nuovo e lo salva, così i 90 giorni
+   * di Microsoft ripartono. Lo chiama il server a intervalli; l'esito va nel log, un fallimento nella pagina.
+   */
+  async renew(log: (event: string, data?: Record<string, unknown>) => void): Promise<void> {
+    if (!this.store.serviceAccount()) return;
+    try {
+      await this.token(this.partner.tenantId, GRAPH_SCOPES, true);
+      this.failure = null;
+      log('service_renewed');
+    } catch (e) {
+      const message = (e as Error).message.slice(0, 200);
+      // solo i problemi di accesso chiedono un nuovo collegamento; la rete che cade no
+      if (e instanceof AuthError) this.failure = { at: new Date().toISOString(), message };
+      log('service_renew_failed', { error: message });
+    }
   }
 
   private plugin(): ICachePlugin {
@@ -92,6 +141,7 @@ export class ServiceAccount {
       data: encrypt(this.key, app.getTokenCache().serialize()),
       linkedBy: by,
     });
+    this.failure = null;
   }
 
   unlink(): void {

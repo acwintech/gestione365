@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds, ROLE_LABEL, type Role } from './access.ts';
 import { loadConfig, loadPartnerConfig } from './config.ts';
-import { PARTNER_CONSENT_SCOPES, SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
+import { PARTNER_CONSENT_SCOPES, RENEW_EVERY_MS, SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
 import { Store, USER_ROLES, type UserRole } from './db.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
@@ -102,6 +102,13 @@ app.get('/healthz', (_req, res) => {
 
 function log(event: string, data: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ t: new Date().toISOString(), event, ...data }));
+}
+
+// L'accesso dell'account di servizio scade dopo 90 giorni senza uso: il server lo rinnova da solo, un minuto dopo
+// l'avvio e poi due volte al giorno. Se il rinnovo fallisce la pagina «Accesso partner» chiede di ricollegarlo.
+if (service) {
+  setTimeout(() => void service.renew(log), 60_000).unref();
+  setInterval(() => void service.renew(log), RENEW_EVERY_MS).unref();
 }
 
 const login = (notice?: Notice): string => loginPage(web.loginCss, notice);

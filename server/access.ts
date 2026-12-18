@@ -35,6 +35,9 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'issues.unaccept': 'operator',
   'tenant.setPrice': 'operator',
   'tenant.setLicenses': 'operator',
+  'tenant.createUser': 'operator',
+  // togliere un utente (cancellarlo o renderne condivisa la casella): solo gli amministratori del portale
+  'tenant.removeUser': 'admin',
   'partner.request': 'operator',
   'partner.link': 'operator',
   'partner.disconnect': 'admin',

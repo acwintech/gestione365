@@ -38,6 +38,8 @@ export interface ServiceAccountRow {
   data: string;
   linkedBy: string;
   linkedAt: string;
+  /** Ultimo cambio della cache: collegamento o refresh token rinnovato da MSAL. */
+  renewedAt: string;
 }
 
 export class Store {
@@ -152,11 +154,12 @@ export class Store {
       data: String(r.dati),
       linkedBy: String(r.collegato_da),
       linkedAt: String(r.collegato_il),
+      renewedAt: String(r.aggiornato_il),
     };
   }
 
   /** Nuovo collegamento dell'account di servizio (sostituisce quello di prima). */
-  linkServiceAccount(a: Omit<ServiceAccountRow, 'linkedAt'>, now = new Date()): void {
+  linkServiceAccount(a: Omit<ServiceAccountRow, 'linkedAt' | 'renewedAt'>, now = new Date()): void {
     this.db.prepare('DELETE FROM account_servizio').run();
     this.db
       .prepare('INSERT INTO account_servizio (id, upn, home_account_id, tenant_id, dati, collegato_da, collegato_il, aggiornato_il) VALUES (1, ?, ?, ?, ?, ?, ?, ?)')

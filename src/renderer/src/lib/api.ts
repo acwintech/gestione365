@@ -276,6 +276,11 @@ function createMockApi(): Api {
         return ok(true as const);
       },
       setLicenses: async () => (await wait(700), ok(true as const)),
+      createUser: async (_id, input) => {
+        await wait(1200);
+        return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Prova-7xK#mQ2vR9tLp4Wz', licenseError: null });
+      },
+      removeUser: async (_id, input) => (await wait(1500), ok({ mode: input.mode, licensesRemoved: input.mode === 'condivisa' ? 1 : 0, keptBecause: null })),
     },
     partner: {
       status: async () => (await wait(), ok({ ...partner })),

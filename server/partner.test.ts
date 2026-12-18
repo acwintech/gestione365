@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadPartnerConfig } from './config.ts';
 import { Store } from './db.ts';
-import { partnerKey } from './partner.ts';
+import { partnerKey, relinkNotice } from './partner.ts';
 import { cacheKey, decrypt, encrypt } from './tokens.ts';
 
 const T = '0b7e1f00-0000-4000-8000-00000000c5b0';
@@ -32,4 +32,16 @@ test('una sola riga per l’account di servizio', () => {
   assert.equal(s.serviceAccount()?.data, 'z');
   s.unlinkServiceAccount();
   assert.equal(s.serviceAccount(), null);
+});
+
+test('account di servizio: quando va ricollegato', () => {
+  const now = Date.parse('2027-03-01T00:00:00Z');
+  const ago = (d: number) => new Date(now - d * 86_400_000).toISOString();
+  assert.equal(relinkNotice(ago(1), null, now), null); // rinnovato ieri: a posto
+  assert.equal(relinkNotice(ago(59), null, now), null);
+  assert.match(relinkNotice(ago(70), null, now)!, /da 70 giorni.*tra 20/);
+  assert.match(relinkNotice(ago(95), null, now)!, /probabilmente scaduto/);
+  // un rinnovo fallito vale subito, anche se il rinnovo precedente è recente
+  assert.match(relinkNotice(ago(1), { at: ago(0), message: 'AADSTS50173' }, now)!, /va ricollegato.*AADSTS50173/);
+  assert.equal(relinkNotice(null, null, now), null);
 });

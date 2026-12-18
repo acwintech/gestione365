@@ -6,8 +6,8 @@ export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionV
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
 export type { Check, CheckGroup, DomainRow, Person, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 export type { Trend } from '@core/trend';
-export type { CreateAdminInput, CreateAdminResult, InviteAdminInput, InviteAdminResult, LicenseChange } from '@core/admins';
-import type { CreateAdminInput, CreateAdminResult, InviteAdminInput, InviteAdminResult, LicenseChange } from '@core/admins';
+export type { CreateAdminInput, CreateAdminResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
+import type { CreateAdminInput, CreateAdminResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
 export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
@@ -53,6 +53,10 @@ export interface PartnerStatus {
   /** Solo nel portale: chi ha collegato l'account di servizio e quando. */
   linkedBy?: string | null;
   linkedAt?: string | null;
+  /** Solo nel portale: ultimo rinnovo dell'accesso dell'account di servizio (scade dopo 90 giorni senza uso). */
+  renewedAt?: string | null;
+  /** Solo nel portale: l'account di servizio va ricollegato, e perché. */
+  relink?: string | null;
 }
 
 /** Una relazione GDAP con il cliente dell'app che le corrisponde (per tenant o per relazione). */
@@ -242,6 +246,10 @@ export interface Api {
     setPrice(part: string, price: number | null): Promise<Result<true>>;
     /** Aggiunge e toglie licenze a un utente (scrittura su Graph). */
     setLicenses(id: string, change: LicenseChange): Promise<Result<true>>;
+    /** Casella nuova: utente con password generata (restituita una volta) e le licenze scelte. */
+    createUser(id: string, input: CreateUserInput): Promise<Result<CreateUserResult>>;
+    /** Utente che se ne va: casella condivisa (accesso bloccato, licenze tolte) o cancellazione. */
+    removeUser(id: string, input: RemoveUserInput): Promise<Result<RemoveUserResult>>;
     /** Report PDF della scheda Licenze o Tenant; restituisce il percorso salvato, null se annullato. */
     exportPdf(id: string, report: TenantReportKind): Promise<Result<string | null>>;
   };

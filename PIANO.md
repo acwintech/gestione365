@@ -486,6 +486,28 @@ collegamento non deve rompere nulla); una richiesta nuova su un cliente scelto d
 - App Mac: cambiando account partner i clienti GDAP si ricollegano in silenzio col nuovo; un login finito sul tenant
   sbagliato non toglie più l'account partner dalla cache.
 
+**Caselle degli utenti (18/12/2026)** — richiesta dei colleghi: la licenza si compra da V-Valley, poi l'operatore
+crea la casella e la assegna; quando un utente se ne va, la licenza si toglie e l'utente si rimuove. Nell'app Mac e
+nel portale (logica comune in `src/main/user-flow.ts`), da Licenze › *Utenti con licenza*:
+- **Nuova casella…**: nome, indirizzo proposto (`aliasFrom`, «Mario Rossi» → `mario.rossi`) sul dominio predefinito
+  del cliente, licenze libere da spuntare. Password generata, mostrata una volta, cambio obbligato al primo accesso;
+  mai nei registri. La casella la crea Exchange qualche minuto dopo la licenza. Utente creato e licenza no: lo si dice.
+- **Rimuovi utente…** (nella finestra delle licenze di un utente), scelta al momento:
+  - *Casella condivisa*: Exchange (`pwsh/shared-mailbox.ps1`, `Set-Mailbox -Type Shared`), poi accesso bloccato e
+    licenze dirette tolte. Con l'archivio attivo o oltre 50 GB la licenza resta (da condivisa le serve ancora).
+  - *Cancella*: utente e casella nel cestino di Microsoft per 30 giorni.
+  - Un amministratore (con ruoli in Entra) non si toglie da qui. Conferma scrivendo l'indirizzo.
+- **Ruoli nel portale** (deciso da Andrea): casella nuova e licenze all'operatore, rimozione solo all'amministratore.
+- Permessi: `User.ReadWrite.All` e `LicenseAssignment.ReadWrite.All`, già nella registrazione: nessun consenso da
+  rifare. Ruoli GDAP: Amministratore utenti, licenze ed Exchange, già nel modello.
+- **Da provare su un tenant reale**, sul cliente che indica Andrea: casella nuova con licenza, casella condivisa,
+  cancellazione.
+
+**Account di servizio, rinnovo (18/12/2026)**: Microsoft fa scadere l'accesso dopo 90 giorni senza uso. Il server lo
+rinnova da solo (un minuto dopo l'avvio, poi ogni 12 ore: refresh che salva un refresh token nuovo; log
+`service_renewed` / `service_renew_failed`). Se il rinnovo fallisce, o non riesce da 60 giorni, la pagina Accesso
+partner lo dice a tutti (agli amministratori con «Ricollega»), il pannello lo mostra e la barra laterale lo conta.
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come

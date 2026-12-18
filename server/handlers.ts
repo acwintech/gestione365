@@ -25,6 +25,9 @@ import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
 import { runScript, type PwshPaths } from '../src/main/exchange';
+import { missingScopes, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
+import { setUserLicenses, tenantCountry } from '../src/main/graph-admin';
+import { userCreate, userRemove, type SharedMailboxRaw } from '../src/main/user-flow';
 import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, type Tokens } from './tokens.ts';
 import type { SessionUser } from './session.ts';
 
@@ -41,6 +44,8 @@ export interface Ctx {
 export type Emit = (event: 'sync' | 'tenant', data: SyncProgress | TenantProgress) => void;
 
 type Handler = (ctx: Ctx, ...args: never[]) => unknown;
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const NOT_YET = {
   clients: 'Nel portale i clienti si aggiungono con l’accesso partner (GDAP): un amministratore collega prima l’account di servizio dalla pagina «Accesso partner»',
@@ -163,6 +168,22 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       accepted: data.accepted(clientId),
       previous: data.baselineSnapshot<TenantSnapshot>(clientId, 'tenant', { id: snap.id, takenAt: snap.data.takenAt }),
       ownAppId: data.getSetting('clientId'),
+    });
+  }
+
+  /**
+   * Token Graph per una scrittura, con i permessi che servono: dopo un consenso nuovo quello in cache ha i vecchi, e se
+   * ne chiede uno fresco. Il cliente dev'essere collegato.
+   */
+  async function writeToken(ctx: Ctx, c: ClientRecord, kind: WriteKind): Promise<string> {
+    if (c.status !== 'collegato') throw new Error('Prima collega il cliente');
+    return withAuth(c, async () => {
+      let token = await graphToken(ctx, c);
+      if (missingScopes(token, kind).length) token = await graphToken(ctx, c, true);
+      const missing = missingScopes(token, kind);
+      if (missing.length)
+        throw new Error(`Il consenso di questo cliente non comprende ancora ${missing.join(' e ')}: un amministratore del portale lo ricollega (⋯ → Accedi di nuovo) perché il consenso si aggiorni.`);
+      return token;
     });
   }
 
@@ -378,7 +399,52 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log(price === null ? 'prezzo tolto' : 'prezzo impostato', `${part}${price === null ? '' : ` · ${price} €`}`);
         return true as const;
       },
-      setLicenses: notYet(NOT_YET.writes),
+      // Aggiunge e toglie licenze a un utente: nel registro del cliente e in quello del portale.
+      setLicenses: async (ctx: Ctx, id: string, change: LicenseChange) => {
+        const c = client(id);
+        const isGuid = (s: unknown) => typeof s === 'string' && GUID.test(s);
+        const add = (change?.add ?? []).filter(isGuid);
+        const remove = (change?.remove ?? []).filter(isGuid);
+        if (!isGuid(change?.userId)) throw new Error('Utente non valido');
+        if (!add.length && !remove.length) throw new Error('Nessuna modifica');
+        const token = await writeToken(ctx, c, 'licenses');
+        const country = add.length ? await tenantCountry(token) : null;
+        const names = (ids: string[]) => ids.map((x) => change.names?.[x] ?? x).join(', ');
+        const what = [add.length ? `aggiunge ${names(add)}` : '', remove.length ? `toglie ${names(remove)}` : ''].filter(Boolean).join(', ');
+        const who = change.upn ?? change.userId;
+        await loggedWrite(
+          data,
+          c.id,
+          `Graph: licenze di ${who}: ${what} · ${ctx.user.upn}`,
+          [`POST /users/${change.userId}/assignLicense`],
+          async () => (await setUserLicenses(token, change.userId, add, remove, country), true as const),
+          () => 'Licenze aggiornate',
+        );
+        ctx.log('licenze modificate', `${c.name} · ${who}: ${what}`);
+        return true as const;
+      },
+      // Casella nuova: la password torna solo a chi l'ha chiesta, mai nei registri.
+      createUser: async (ctx: Ctx, id: string, input: CreateUserInput): Promise<CreateUserResult> => {
+        const c = client(id);
+        const token = await writeToken(ctx, c, 'createUser');
+        const r = await userCreate(data, c.id, token, input, exoUpn(ctx, c), ctx.user.upn);
+        ctx.log('casella creata', `${c.name} · ${r.upn}${r.licenseError ? ' · licenze non assegnate' : ''}`);
+        return r;
+      },
+      // Utente che se ne va: casella condivisa (Exchange, poi Graph) o cancellazione. Solo amministratori del portale.
+      removeUser: async (ctx: Ctx, id: string, input: RemoveUserInput): Promise<RemoveUserResult> => {
+        admin(ctx);
+        const c = client(id);
+        const token = await writeToken(ctx, c, 'removeUser');
+        const toShared = async (upn: string) => {
+          if (!existsSync(pwsh.pwsh)) throw new Error('PowerShell non è installato nel server');
+          const exo = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
+          return withPwsh(() => runScript<SharedMailboxRaw>(pwsh, 'shared-mailbox.ps1', exo, exoUpn(ctx, c), () => {}, new AbortController().signal, { TARGET_UPN: upn }));
+        };
+        const r = await userRemove(data, c.id, token, input, exoUpn(ctx, c), toShared, ctx.user.upn);
+        ctx.log(r.mode === 'cancella' ? 'utente cancellato' : 'casella resa condivisa', `${c.name} · ${input.upn}`);
+        return r;
+      },
       exportPdf: notYet(NOT_YET.pdf),
     },
     partner: {
@@ -506,7 +572,16 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   function partnerStatus(): PartnerStatus {
     if (!service) return { upn: null, tenantId: null, group: null, error: 'Accesso partner non configurato sul server (PARTNER_TENANT_ID, PARTNER_KEY)' };
     const s = service.status();
-    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group: savedGroup(), error: null, linkedBy: s?.linkedBy ?? null, linkedAt: s?.linkedAt ?? null };
+    return {
+      upn: s?.upn ?? null,
+      tenantId: s?.tenantId ?? service.tenantId,
+      group: savedGroup(),
+      error: null,
+      linkedBy: s?.linkedBy ?? null,
+      linkedAt: s?.linkedAt ?? null,
+      renewedAt: s?.renewedAt ?? null,
+      relink: service.relink(),
+    };
   }
 
   async function tenantOf(input: string): Promise<string> {

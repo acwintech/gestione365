@@ -20,7 +20,7 @@ interface FetchOptions {
   signal?: AbortSignal;
   /** Corpo JSON: la richiesta diventa POST (o il metodo indicato). */
   body?: unknown;
-  method?: 'POST' | 'PATCH';
+  method?: 'POST' | 'PATCH' | 'DELETE';
 }
 
 /** `path` relativo a /v1.0, oppure un URL completo (@odata.nextLink). Lancia GraphError se la risposta non è 2xx. */
@@ -28,7 +28,8 @@ export async function graphFetch(token: string, path: string, { signal, body, me
   const url = path.startsWith('https://') ? path : ROOT + path;
   for (let attempt = 1; ; attempt++) {
     const r = await fetch(url, {
-      method: body === undefined ? 'GET' : (method ?? 'POST'),
+      // il metodo indicato vale sempre (DELETE non ha corpo); se no GET senza corpo, POST con
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,

@@ -1,9 +1,11 @@
 // Scritture su Graph dell'app, tutte avviate da un clic e scritte nel registro della console:
 // - un nostro account come ospite (B2B) con il ruolo di Amministratore globale;
 // - un account interno dedicato con lo stesso ruolo (l'Admin Center di Microsoft 365 non accetta gli ospiti);
-// - assegnazione e rimozione delle licenze di un utente.
+// - assegnazione e rimozione delle licenze di un utente;
+// - casella nuova (utente con password generata e licenze) e utente che se ne va (cancellato, o bloccato e senza
+//   licenze dopo che Exchange ha reso la sua casella condivisa).
 import { setTimeout as sleep } from 'node:timers/promises';
-import { GLOBAL_ADMIN_ROLE, generatePassword, type CreateAdminInput, type CreateAdminResult, type InviteAdminInput, type InviteAdminResult } from '@core/admins';
+import { GLOBAL_ADMIN_ROLE, generatePassword, type CreateAdminInput, type CreateAdminResult, type CreateUserInput, type CreateUserResult, type InviteAdminInput, type InviteAdminResult } from '@core/admins';
 import { GraphError, graphFetch, graphGet } from './graph';
 
 /** Errore di un passo: il messaggio dice già cosa è andato storto e cosa fare. */
@@ -136,4 +138,98 @@ export async function setUserLicenses(token: string, userId: string, add: string
 export async function tenantCountry(token: string): Promise<string | null> {
   const r = await graphGet<{ value: { countryLetterCode?: string | null }[] }>(token, '/organization?$select=countryLetterCode').catch(() => null);
   return r?.value[0]?.countryLetterCode ?? null;
+}
+
+/**
+ * Casella nuova: utente con password generata (restituita una volta, mai salvata; Microsoft chiede di cambiarla al
+ * primo accesso) e le licenze scelte. La casella la crea Exchange da solo, qualche minuto dopo la licenza.
+ * Se l'utente nasce ma le licenze no, non si annulla nulla: si dice perché, e si riprova da «Assegna licenze».
+ */
+export async function createUser(token: string, input: CreateUserInput, usageLocation: string | null, signedInAs: string): Promise<CreateUserResult> {
+  const upn = `${input.alias}@${input.domain}`;
+  const password = generatePassword();
+  let user: { id: string; userPrincipalName: string };
+  try {
+    user = (await (
+      await graphFetch(token, '/users', {
+        body: {
+          accountEnabled: true,
+          displayName: input.displayName,
+          mailNickname: input.alias.replace(/[^A-Za-z0-9._-]/g, ''),
+          userPrincipalName: upn,
+          // senza paese d'uso Microsoft non assegna licenze
+          ...(usageLocation ? { usageLocation } : {}),
+          passwordProfile: { password, forceChangePasswordNextSignIn: true },
+        },
+      })
+    ).json()) as { id: string; userPrincipalName: string };
+  } catch (e) {
+    if (e instanceof GraphError && /already exists/i.test(e.message)) throw new WriteError(`Esiste già un account ${upn} in questo tenant: scegli un altro nome utente.`);
+    if (e instanceof GraphError && e.status === 403) throw new WriteError(`Creazione dell’utente rifiutata: l’account collegato (${signedInAs}) deve essere Amministratore utenti o Amministratore globale.`);
+    if (e instanceof GraphError) throw new WriteError(`Creazione dell’utente non riuscita: ${e.message}`);
+    throw e;
+  }
+  let licenseError: string | null = null;
+  if (input.skuIds.length) {
+    // l'utente appena creato può non essere ancora visibile all'assegnazione: si riprova per qualche secondo
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await setUserLicenses(token, user.id, input.skuIds, [], usageLocation);
+        break;
+      } catch (e) {
+        if (attempt < 5 && /not found|does not exist|non esiste/i.test((e as Error).message)) {
+          await sleep(3000);
+          continue;
+        }
+        licenseError = (e as Error).message;
+        break;
+      }
+    }
+  }
+  return { userId: user.id, upn: user.userPrincipalName, password, licenseError };
+}
+
+/** Ruoli di amministratore dell'utente (nomi): un amministratore non si toglie da qui. */
+export async function adminRolesOf(token: string, userId: string): Promise<string[]> {
+  const filter = encodeURIComponent(`principalId eq '${userId}'`);
+  const r = await graphGet<{ value: { roleDefinition?: { displayName?: string } }[] }>(token, `/roleManagement/directory/roleAssignments?$filter=${filter}&$expand=roleDefinition`);
+  return r.value.map((x) => x.roleDefinition?.displayName ?? 'ruolo di amministratore');
+}
+
+/** Cancella l'utente: lui e la sua casella restano nel cestino di Microsoft per 30 giorni (Entra › Utenti eliminati). */
+export async function deleteUser(token: string, userId: string, signedInAs: string): Promise<void> {
+  try {
+    await graphFetch(token, `/users/${userId}`, { method: 'DELETE' });
+  } catch (e) {
+    if (e instanceof GraphError && e.status === 403) throw new WriteError(`Cancellazione rifiutata: l’account collegato (${signedInAs}) deve essere Amministratore utenti o Amministratore globale.`);
+    if (e instanceof GraphError && e.status === 404) throw new WriteError('L’utente non c’è più: forse è già stato cancellato. Aggiorna il tenant.');
+    if (e instanceof GraphError) throw new WriteError(`Cancellazione non riuscita: ${e.message}`);
+    throw e;
+  }
+}
+
+/**
+ * Dopo la casella condivisa: accesso bloccato e tutte le licenze tolte (quelle dirette; quelle di un gruppo restano e
+ * si dicono). Restituisce i nomi tecnici delle licenze tolte e quelle rimaste per un gruppo.
+ */
+export async function disableAndUnlicense(token: string, userId: string, removeLicenses = true): Promise<{ removed: string[]; byGroup: string[] }> {
+  try {
+    await graphFetch(token, `/users/${userId}`, { method: 'PATCH', body: { accountEnabled: false } });
+  } catch (e) {
+    if (e instanceof GraphError) throw new WriteError(`Casella condivisa, ma il blocco dell’accesso non è riuscito: ${e.message}. Bloccalo a mano dall’interfaccia di Microsoft.`);
+    throw e;
+  }
+  if (!removeLicenses) return { removed: [], byGroup: [] };
+  const u = await graphGet<{ licenseAssignmentStates?: { skuId: string; assignedByGroup: string | null }[] }>(token, `/users/${userId}?$select=licenseAssignmentStates`);
+  const states = u.licenseAssignmentStates ?? [];
+  const direct = [...new Set(states.filter((s) => !s.assignedByGroup).map((s) => s.skuId))];
+  const byGroup = [...new Set(states.filter((s) => s.assignedByGroup).map((s) => s.skuId))];
+  if (direct.length) {
+    try {
+      await setUserLicenses(token, userId, [], direct, null);
+    } catch (e) {
+      throw new WriteError(`Casella condivisa e accesso bloccato, ma le licenze non sono state tolte: ${(e as Error).message}`);
+    }
+  }
+  return { removed: direct, byGroup };
 }
