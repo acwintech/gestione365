@@ -171,14 +171,14 @@ export function registerIpc(store: Store, dataDir: string) {
   handle('clients:consent', async (id: string) => {
     const c = store.getClient(id);
     // relazione richiesta e non ancora collegata: prima i ruoli al gruppo, poi l'accesso (gdapLink fa tutto)
-    if (c.gdapId && (!c.tenantId || c.status === 'nuovo') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    if (c.gdapId && (!c.tenantId || c.status !== 'collegato') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
     if (viaGdap(c)) return gdapConnect(c, true);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().consentAndLogin(c), true));
   });
   handle('clients:login', async (id: string) => {
     const c = store.getClient(id);
     // relazione richiesta e non ancora collegata: prima i ruoli al gruppo, poi l'accesso (gdapLink fa tutto)
-    if (c.gdapId && (!c.tenantId || c.status === 'nuovo') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    if (c.gdapId && (!c.tenantId || c.status !== 'collegato') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
     if (viaGdap(c)) return gdapConnect(c, false);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().login(c), false));
   });

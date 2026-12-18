@@ -71,7 +71,9 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   }
 
   /** Il tenant WinTech si legge con l'operatore entrato; ogni altro cliente con l'account di servizio (GDAP). */
-  const viaService = (c: ClientRecord) => c.tenantId?.toLowerCase() !== opts.tenantId.toLowerCase();
+  // il tenant WinTech si apre con l'account di chi è entrato; con una relazione GDAP anche lui con l'account di servizio
+  const homeTenant = (c: ClientRecord) => c.tenantId?.toLowerCase() === opts.tenantId.toLowerCase();
+  const viaService = (c: ClientRecord) => !homeTenant(c) || !!c.gdapId;
 
   function needService(): ServiceAccount {
     if (!service) throw new Error('Accesso partner non configurato sul server: mancano PARTNER_TENANT_ID e PARTNER_KEY');
@@ -211,7 +213,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       remove: (ctx: Ctx, id: string) => {
         admin(ctx);
         const c = client(id, true);
-        if (c.tenantId && !viaService(c)) throw new Error('Il tenant WinTech resta sempre nel portale');
+        if (homeTenant(c)) throw new Error('Il tenant WinTech resta sempre nel portale');
         data.removeClient(c.id);
         reports.delete(c.id);
         ctx.log('cliente rimosso', c.name);
@@ -220,7 +222,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       login: async (ctx: Ctx, id: string) => {
         const c = client(id, true);
         // relazione richiesta e non ancora collegata: ruoli al gruppo, poi l'accesso (come «Collega» in Accesso partner)
-        if (c.gdapId && (!c.tenantId || c.status === 'nuovo')) return linkGdap(ctx, c.gdapId);
+        if (c.gdapId && (!c.tenantId || c.status !== 'collegato')) return linkGdap(ctx, c.gdapId);
         if (!c.tenantId) throw new Error('Cliente senza tenant');
         if (!viaService(c)) throw Object.assign(new Error('Serve un nuovo accesso al portale'), { code: 'relogin' });
         return connectGdap(ctx, c);

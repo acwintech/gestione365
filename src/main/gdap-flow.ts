@@ -82,7 +82,9 @@ export async function gdapRequest(token: string, store: Store, input: { name?: s
       () => requestRelationship(token, target.name, existing, target.tenantId),
       (r) => `Relazione «${r.name}» in attesa del cliente`,
     );
-    c = store.updateClient(target.id, { gdapId: rel.id });
+    // un cliente mai collegato aspetta la relazione come uno nuovo: nella scheda la guida GDAP (link, Collega)
+    const never = target.status !== 'collegato' && !target.loggedAt && !target.consentAt;
+    c = store.updateClient(target.id, { gdapId: rel.id, ...(never ? { status: 'nuovo' as const, lastError: undefined } : {}) });
     return { relationship: rel, client: c, text: inviteText(rel, rel.inviteUrl!) };
   } catch (e) {
     const id = (e as { relationshipId?: string }).relationshipId;
