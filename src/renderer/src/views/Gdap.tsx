@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Send } from 'lucide-react';
 import type { Client, GdapRow, PartnerStatus } from '@shared/types';
-import { PHASE_LABEL, GDAP_GROUP } from '@core/gdap';
-import { CopyButton, CopyTextButton, Modal, Monogram } from '@/components/ui';
+import { PHASE_LABEL, GDAP_GROUP, inviteText } from '@core/gdap';
+import { CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
 import { isPortal, useCan } from '@/lib/portal';
@@ -25,6 +25,12 @@ function isLinked(r: GdapRow, clients: Client[], partner: PartnerStatus | undefi
 
 const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
 
+/** La relazione vecchia (attiva senza i ruoli dell'app) che una nuova dello stesso tenant sostituirà. */
+function replacedBy(r: GdapRow, rows: GdapRow[]): GdapRow | undefined {
+  if (!r.customerTenantId) return undefined;
+  return rows.find((x) => x.id !== r.id && x.customerTenantId === r.customerTenantId && active(x) && x.missingAppRoles.length > 0);
+}
+
 /**
  * Relazione da rifare: attiva senza i ruoli dell'app, o chiusa ma ancora quella di un cliente. Non se per lo stesso
  * tenant ce n'è già una buona (in attesa o attiva): allora si aspetta quella, e la vecchia si chiude in Partner Center.
@@ -42,6 +48,7 @@ export function Gdap({ clients, onOpen }: Props) {
   const isAdmin = useCan('admin');
   // true: nuova richiesta; una riga: relazione da rifare per quel tenant (ruoli che mancano, chiusa)
   const [request, setRequest] = useState<boolean | GdapRow>(false);
+  const [invite, setInvite] = useState<GdapRow | null>(null); // relazione in attesa: di nuovo link e testo della mail
   const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
 
   useEffect(() => {
@@ -204,6 +211,7 @@ export function Gdap({ clients, onOpen }: Props) {
                   linking={!!p.linking[r.id]}
                   onLink={canWork ? () => void link(r) : undefined}
                   onRenew={canWork && needsRenewal(r, rows) ? () => setRequest(r) : undefined}
+                  onInvite={() => setInvite(r)}
                   onOpen={onOpen}
                 />
               ))}
@@ -213,6 +221,9 @@ export function Gdap({ clients, onOpen }: Props) {
       )}
 
       {request && <RequestDialog replaces={request === true ? undefined : request} onClose={() => setRequest(false)} />}
+      {invite?.inviteUrl && (
+        <InviteDialog name={invite.name} url={invite.inviteUrl} text={inviteText(invite, invite.inviteUrl)} replaces={replacedBy(invite, rows)} onClose={() => setInvite(null)} />
+      )}
     </div>
   );
 }
@@ -224,6 +235,7 @@ function RelationRow({
   linking,
   onLink,
   onRenew,
+  onInvite,
   onOpen,
 }: {
   r: GdapRow;
@@ -232,6 +244,7 @@ function RelationRow({
   linking: boolean;
   onLink?: () => void;
   onRenew?: () => void;
+  onInvite: () => void;
   onOpen: (id: string) => void;
 }) {
   const who = r.clientName ?? r.customerName ?? (r.phase === 'in-attesa' ? 'cliente non ancora noto' : r.name);
@@ -267,7 +280,11 @@ function RelationRow({
       <td>
         {/* il flex sta dentro la cella: su un <td> lo toglierebbe dalla tabella (bordi e altezza sfasati) */}
         <div className="gdap__actions">
-          {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}
+          {r.inviteUrl && (
+            <button className="btn btn--sm" onClick={onInvite} title="Il link e il testo della mail da mandare al cliente">
+              <Send size={13} /> Invito
+            </button>
+          )}
           {onLink && (r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
             <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
               {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
@@ -404,31 +421,7 @@ export function RequestDialog({ client, replaces, onClose }: { client?: Client; 
     if (r.ok) setDone({ url: r.data.relationship.inviteUrl ?? '', text: r.data.text, name: r.data.relationship.name });
     else setError(r.error);
   };
-  if (done)
-    return (
-      <Modal onClose={onClose} footer={<button className="btn btn--primary" onClick={onClose}>Fatto</button>}>
-        <h2 className="modal__title">Richiesta pronta</h2>
-        <p className="modal__text">
-          La relazione <span className="mono">{done.name}</span> aspetta il cliente: manda il link a un suo Amministratore globale.{' '}
-          {replaces ? 'La può accettare solo il suo tenant.' : 'Il link vale una volta sola e lo può accettare qualsiasi tenant, quindi va solo a lui.'} Quando l’ha accettata,
-          «Collega» nella pagina GDAP fa il resto.
-          {replaces && (
-            <>
-              {' '}
-              Poi chiudi la vecchia <span className="mono">{replaces.name}</span> in Partner Center (Clienti › il cliente › Relazioni amministrative).
-            </>
-          )}
-        </p>
-        <div className="field">
-          <span className="field__label">Link per il cliente</span>
-          <div className="mono selectable gdap__link">{done.url}</div>
-          <div className="panel__actions">
-            <CopyTextButton value={done.url} label="Copia link" />
-            <CopyTextButton value={done.text} label="Copia testo della mail" />
-          </div>
-        </div>
-      </Modal>
-    );
+  if (done) return <InviteDialog {...done} title="Richiesta pronta" replaces={replaces} onClose={onClose} />;
   return (
     <Modal
       onClose={onClose}
@@ -457,6 +450,40 @@ export function RequestDialog({ client, replaces, onClose }: { client?: Client; 
         </label>
       )}
       {error && <p className="txt-crit">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Link e testo della mail di una relazione in attesa: subito dopo la richiesta, o di nuovo dalla tabella. */
+function InviteDialog({ name, url, text, title, replaces, onClose }: { name: string; url: string; text: string; title?: string; replaces?: GdapRow; onClose: () => void }) {
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <button className="btn btn--primary" onClick={onClose}>
+          Fatto
+        </button>
+      }
+    >
+      <h2 className="modal__title">{title ?? `Invito per «${name}»`}</h2>
+      <p className="modal__text">
+        La relazione <span className="mono">{name}</span> aspetta il cliente: manda il link a un suo Amministratore globale. Il link vale una volta sola, quindi va solo a lui.
+        Quando l’ha accettata, «Collega» nella pagina GDAP fa il resto.
+        {replaces && (
+          <>
+            {' '}
+            Poi chiudi la vecchia <span className="mono">{replaces.name}</span> in Partner Center (Clienti › il cliente › Relazioni amministrative).
+          </>
+        )}
+      </p>
+      <div className="field">
+        <span className="field__label">Link per il cliente</span>
+        <div className="mono selectable gdap__link">{url}</div>
+        <div className="panel__actions">
+          <CopyTextButton value={url} label="Copia link" />
+          <CopyTextButton value={text} label="Copia testo della mail" />
+        </div>
+      </div>
     </Modal>
   );
 }
