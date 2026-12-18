@@ -11,14 +11,14 @@ import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
-import { tenantConflict } from '@core/clients';
+import { parseTenantInput, tenantConflict } from '@core/clients';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
 import { htmlToPdf } from './pdf';
 import { Store, toPublic, type ClientRecord } from './db';
 import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './auth';
-import { collectGraph, getOrganization } from './graph';
+import { collectGraph, getOrganization, resolveTenantId } from './graph';
 import { collectTenantGraph } from './graph-tenant';
 import { checkDomains } from './dns';
 import { runScript } from './exchange';
@@ -133,10 +133,19 @@ export function registerIpc(store: Store, dataDir: string) {
 
   // ---------- Clienti ----------
   handle('clients:list', () => store.listClients().map(toPublic));
-  handle('clients:add', (name: string) => {
+  handle('clients:add', async (name: string, tenant?: string) => {
     const n = name.trim();
     if (!n) throw new Error('Il nome del cliente è obbligatorio');
-    return toPublic(store.addClient(n));
+    if (!tenant?.trim()) return toPublic(store.addClient(n));
+    // Tenant indicato (accesso GDAP): il login passerà dall'endpoint di quel tenant, così l'account partner
+    // entra nel cliente e non nel tenant CSP. Un tenant già collegato non si aggiunge due volte.
+    const parsed = parseTenantInput(tenant);
+    if ('error' in parsed) throw new Error(parsed.error);
+    const tenantId = 'tenantId' in parsed ? parsed.tenantId : await resolveTenantId(parsed.domain);
+    const other = store.listClients().find((c) => c.tenantId?.toLowerCase() === tenantId);
+    if (other) throw new Error(`Il tenant ${tenantId} è già del cliente «${other.name}»`);
+    const c = store.addClient(n);
+    return toPublic(store.updateClient(c.id, { tenantId }));
   });
   handle('clients:rename', (id: string, name: string) => {
     const n = name.trim();

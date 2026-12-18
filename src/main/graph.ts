@@ -104,6 +104,18 @@ export async function graphBatch<T>(token: string, paths: string[], signal?: Abo
   return out;
 }
 
+/**
+ * ID del tenant che possiede un dominio, dalla configurazione OpenID pubblica di Entra (nessun token).
+ * Lancia un errore leggibile se il dominio non è di un tenant Microsoft 365.
+ */
+export async function resolveTenantId(domain: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(domain)}/v2.0/.well-known/openid-configuration`, { signal });
+  const body = (await res.json().catch(() => ({}))) as { issuer?: string };
+  const id = body.issuer?.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+  if (!res.ok || !id) throw new Error(`«${domain}» non risulta il dominio di un tenant Microsoft 365`);
+  return id.toLowerCase();
+}
+
 export interface OrgInfo {
   name: string;
   initialDomain?: string;

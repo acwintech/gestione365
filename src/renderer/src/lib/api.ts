@@ -135,8 +135,9 @@ function createMockApi(): Api {
     },
     clients: {
       list: async () => (await wait(120), ok(clients.map((c) => ({ ...c })))),
-      add: async (name) => {
-        const c: Client = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString() };
+      add: async (name, tenant) => {
+        const id = tenant?.trim().toLowerCase();
+        const c: Client = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString(), ...(id ? { tenantId: id } : {}) };
         clients = [...clients, c];
         return ok(c);
       },

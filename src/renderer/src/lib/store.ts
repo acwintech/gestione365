@@ -97,8 +97,8 @@ export function useAppState() {
       }
       return r.error;
     },
-    async add(name: string) {
-      const c = unwrap(await api.clients.add(name));
+    async add(name: string, tenant?: string) {
+      const c = unwrap(await api.clients.add(name, tenant));
       if (c) setClients((cs) => [...(cs ?? []), c].sort((a, b) => a.name.localeCompare(b.name, 'it')));
       return c;
     },

@@ -137,7 +137,11 @@ export interface Api {
   };
   clients: {
     list(): Promise<Result<Client[]>>;
-    add(name: string): Promise<Result<Client>>;
+    /**
+     * `tenant` (facoltativo): ID o dominio del tenant del cliente. Serve per entrare con l'account partner
+     * (GDAP): il login passa dall'endpoint di quel tenant invece che da quello dell'account.
+     */
+    add(name: string, tenant?: string): Promise<Result<Client>>;
     rename(id: string, name: string): Promise<Result<Client>>;
     remove(id: string): Promise<Result<true>>;
     /** Consenso amministratore (primo collegamento) e poi login. */

@@ -5,13 +5,31 @@ import { isPortal, PORTAL_TEXT_SIZES } from '@/lib/portal';
 import { DEFAULT_THRESHOLDS } from '@core/mailboxes';
 import { Modal } from '@/components/ui';
 
-export function NameDialog({ title, text, initial = '', cta, onSubmit, onClose }: { title: string; text: string; initial?: string; cta: string; onSubmit: (name: string) => Promise<void>; onClose: () => void }) {
+export function NameDialog({
+  title,
+  text,
+  initial = '',
+  cta,
+  withTenant = false,
+  onSubmit,
+  onClose,
+}: {
+  title: string;
+  text: string;
+  initial?: string;
+  cta: string;
+  /** Campo facoltativo per il tenant del cliente (accesso con l'account partner, GDAP). */
+  withTenant?: boolean;
+  onSubmit: (name: string, tenant?: string) => Promise<void>;
+  onClose: () => void;
+}) {
   const [name, setName] = useState(initial);
+  const [tenant, setTenant] = useState('');
   const [saving, setSaving] = useState(false);
   const submit = async () => {
     if (!name.trim() || saving) return;
     setSaving(true);
-    await onSubmit(name.trim());
+    await onSubmit(name.trim(), tenant.trim() || undefined);
     setSaving(false);
   };
   return (
@@ -35,6 +53,13 @@ export function NameDialog({ title, text, initial = '', cta, onSubmit, onClose }
         <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="es. Studio Rossi" maxLength={80} />
         <span className="field__hint">È solo un’etichetta per te: il nome ufficiale del tenant arriva da Microsoft al collegamento.</span>
       </label>
+      {withTenant && (
+        <label className="field">
+          <span className="field__label">Tenant del cliente · facoltativo</span>
+          <input className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="es. studiorossi.onmicrosoft.com" maxLength={260} spellCheck={false} />
+          <span className="field__hint">Solo per entrare con l’account partner (GDAP): un dominio del cliente o l’ID del suo tenant. Vuoto, si collega con l’account di un suo amministratore.</span>
+        </label>
+      )}
     </Modal>
   );
 }

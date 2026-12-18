@@ -97,11 +97,12 @@ export function App() {
       {dialog?.kind === 'new' && (
         <NameDialog
           title="Nuovo cliente"
-          text="Dagli un nome, poi collegalo con l’account di un suo amministratore."
+          text="Dagli un nome, poi collegalo con l’account di un suo amministratore o, se c’è la relazione GDAP, con l’account partner."
           cta="Aggiungi"
+          withTenant
           onClose={() => setDialog(null)}
-          onSubmit={async (name) => {
-            const c = await state.add(name);
+          onSubmit={async (name, tenant) => {
+            const c = await state.add(name, tenant);
             if (c) {
               setDialog(null);
               open(c.id);

@@ -11,7 +11,7 @@ Evoluzione di `Report-M365Mailbox.ps1`, che resta la fonte di verità delle rego
 | Tema | Decisione | Perché |
 |---|---|---|
 | Tipo di app | **Desktop, Electron + TypeScript + React (Vite)** | browser integrato con sessioni separate per cliente; i token dei clienti restano sul Mac, non su un server |
-| Accesso ai tenant | **Un login per cliente** con un admin del cliente (niente GDAP: non siamo partner) | — |
+| Accesso ai tenant | **Un login per cliente** con un admin del cliente; GDAP in arrivo (partnership attiva dal 18/12/2026, vedi «Prossimi sviluppi: accesso partner») | — |
 | App Entra | **Una** app multi-tenant registrata nel nostro tenant; ogni cliente la approva una volta (admin consent) al primo login | un solo client ID da gestire; permessi uguali per tutti |
 | Permessi | **Graph in sola lettura; Exchange anche in scrittura dalla Console** (Fase 6) | i dati si leggono soltanto; le modifiche passano dalla Console, con modalità modifica, conferma e registro, nei limiti del ruolo dell'admin del cliente. Licenze e utenti si cambiano dai portali |
 | Exchange | **PowerShell portatile dentro l'app** (`PwshProvider`) dietro un'interfaccia `ExchangeProvider` | strada supportata da Microsoft; riusa lo script; il REST diretto si aggiunge dopo solo se conviene |
@@ -339,20 +339,94 @@ ruolo dell'admin del cliente.
 - Release 1.2 (`npm run dist`, `dist/Gestione 365-1.2.0-arm64.dmg`).
 
 ### Prossimi sviluppi: accesso partner (GDAP)
-**Stato (11/12/2026):** la ditta ha un account Partner Center con Partner ID, ma il programma **CSP Indirect
-Reseller** non era registrato: iscrizione avviata l'11/12, mail al distributore (V-Valley) per farsi riconoscere
-come suo rivenditore indiretto. Nessun cliente collegato in Partner Center, nessuna relazione GDAP. Circa 100
-clienti in totale.
+**Stato (18/12/2026):** partnership CSP attiva: si possono chiedere le relazioni GDAP ai clienti (Partner Center →
+Customers → cliente → *Admin relationships* → *Create an admin relationship request*). Circa 100 clienti in totale.
+
+**Due tenant WinTech, da non confondere** (verificato il 18/12/2026):
+
+| Tenant | ID | Cosa contiene |
+|---|---|---|
+| `wintech1.onmicrosoft.com` | `808720de-426d-4271-81c2-0a48c6a2cd22` | tenant aziendale: domini `wintechsrl.it` e `wintechonline.it`, gli account di sempre |
+| `wintechonlineit.onmicrosoft.com` | `f7a6a8f5-d3eb-47c0-9f7b-011e730424bd` | **tenant CSP**: qui c'è l'account partner di Andrea (Amministratore globale + **Agente amministratore**) |
+
+Partner Center ha associati altri due tenant, `wintech1` ed `edrnotaio`. Però CSP e GDAP li usano solo gli utenti del
+tenant CSP: le relazioni, i gruppi di sicurezza e l'account con cui l'app lavora da partner stanno tutti lì.
+
+**Prima relazione**: `wintechadmin` su notaioluini, **attiva** dal 17/12/2026 al 17/12/2027. Ha il solo ruolo
+Amministratore globale (per questo niente estensione automatica) ed è assegnata ai gruppi AdminAgents e SalesAgents.
+Era una prova: **si rifà** con il modello (`notaioluini-wintech`) e si chiude quando la nuova è attiva.
+
+**Seconda relazione, la prova vera**: `notaiosteca-wintech` (18/12/2026), creata da Partner Center senza cliente
+indicato. Ha i 10 ruoli del modello: i 5 base più Authentication, Teams, SharePoint, Security e Service Support
+Administrator. 730 giorni, estensione automatica Sì (+6 mesi). **Accettata e attiva** il 18/12/2026 (cliente «STECA
+dott.ssa Valentina», `notaiosteca.onmicrosoft.com`, tenant `fdb877dc-bfc3-452a-b599-67b21458317c`).
+Gruppo `GDAP-Gestione365` (tenant CSP, membro l'account partner) assegnato con tutti e 10 i ruoli: «Attivo» in pochi
+minuti. **Prova dai portali riuscita**: con l'account partner, Entra e l'interfaccia di amministrazione di Exchange
+(`admin.cloud.microsoft/exchange?delegatedOrg=<dominio>`) si aprono nel tenant del cliente. Lì l'account compare come
+`user_<id>@wintechonlineit.onmicrosoft.com`. **Consenso via GDAP riuscito** (18/12/2026): `…/{tenant cliente}/adminconsent?client_id=…` aperto con l'account
+partner chiede il consenso e lo accetta (`admin_consent=True`), con tutti i permessi della registrazione, compresi
+quelli di scrittura. Basta *Cloud Application Administrator* nella relazione. Il cliente non deve fare nulla, quindi
+il passo 5 del flusso è un clic dell'operatore.
+
+**Prova dall'app Mac riuscita** (18/12/2026). Il cliente «Steca», già collegato con l'account ospite, è stato
+ricollegato con *Accedi di nuovo* → «Usa un altro account» → account partner. Il login passa dall'authority del
+tenant del cliente, che l'app conosceva già: il partner entra lì via GDAP e `tenantConflict` lo accetta (il `tid` è
+quello del cliente). Poi:
+- **Graph**: tutte le letture di Caselle, Licenze e Tenant funzionano.
+- **PowerShell Exchange**: aggiornamento delle caselle e Console funzionano. `Connect-ExchangeOnline -AccessToken …
+  -UserPrincipalName <account partner>` basta, senza `-DelegatedOrganization`.
+
+Nessuna modifica al codice di login. L'unica aggiunta è il campo facoltativo **«Tenant del cliente»** in *Nuovo
+cliente*: ID o dominio, il dominio risolto con la configurazione OpenID pubblica (`resolveTenantId` in `graph.ts`,
+`parseTenantInput` in `core/clients.ts`). Serve per un cliente che non è ancora nell'app, così il primo login
+dell'account partner va nel suo tenant e non in quello CSP.
+
+L'etichetta «tu» fra gli amministratori indica l'email di Andrea (`acorsi@wintechsrl.it`), non l'account collegato.
+Con GDAP l'account partner non compare fra gli amministratori del cliente. Su Steca resta l'ospite
+`acorsi_wintechsrl.it#EXT#` come Amministratore globale: con GDAP non serve più, toglierlo quando Andrea lo decide.
+
+**Consenso dell'app nel tenant CSP**: dato il 18/12/2026 con l'account partner. «Gestione 365» compare fra le
+applicazioni aziendali del tenant CSP. *(11/12: iscrizione CSP Indirect Reseller avviata, V-Valley come
+distributore.)*
 
 **Prima, fuori dall'app**
-1. Iscrizione CSP approvata e V-Valley come *indirect provider*.
-2. Un **modello di ruoli GDAP unico** per tutti i clienti, minimo indispensabile: *Lettore globale*,
-   *Amministratore Exchange*, *Amministratore utenti*, *Amministratore licenze*, *Amministratore applicazioni*
-   (serve al consenso da remoto). Niente Amministratore globale.
-3. Per i clienti esistenti senza relazione da rivenditore: Partner Center → *Administer* → *Request admin
-   relationship* (serve il ruolo Admin Agent). Il link lo accetta un amministratore globale del cliente: abbiamo già
-   un account admin in ogni tenant, ma il cliente va avvisato. La relazione da rivenditore serve solo per vendergli
-   le licenze tramite V-Valley.
+1. ~~Iscrizione CSP approvata e V-Valley come *indirect provider*.~~ Fatto (18/12/2026).
+2. **Modello di ruoli GDAP unico** per tutti i clienti (deciso il 18/12/2026). Nel modulo di Partner Center:
+   - **Nome** (lo vede il cliente, nel suo interfaccia di amministrazione › Partner; non è un utente):
+     **`<nomecliente>-wintech`** (deciso il 18/12/2026). Graph vuole un nome **unico fra tutte le relazioni del
+     partner**, di al massimo **50 caratteri**: il nome del cliente va quindi sempre dentro. Se una relazione si
+     rifà, si aggiunge `-2`. Probabilmente vale anche contro le relazioni scadute o chiuse, ma non è verificato.
+   - **Durata**: `730` giorni (il massimo). **Auto Extend: Yes** (+6 mesi a ogni scadenza).
+   - **Ruoli che servono all'app** (verificati sul codice il 18/12/2026: ogni chiamata Graph e ogni cmdlet Exchange
+     dell'app è coperto):
+
+     | Ruolo (nome in Partner Center) | Copre |
+     |---|---|
+     | *Global Reader* | tutte le letture Graph: utenti, `signInActivity`, metodi MFA degli altri utenti, report, Secure Score, accesso condizionale, app e segreti, stato dei servizi; Exchange in sola lettura |
+     | *Exchange Administrator* | Console Exchange: caselle, permessi, inoltri, DKIM, filtro antispam in uscita, audit, `Set-OrganizationConfig`/`Set-TransportConfig` |
+     | *License Administrator* | `assignLicense` e paese d'uso |
+     | *User Administrator* | creare e modificare utenti, reimpostare password |
+     | *Cloud Application Administrator* | consenso dell'app da remoto (permessi delegati, anche di Graph) |
+
+   - **Ruoli per il lavoro di assistenza** fuori dall'app (proposti, da confermare relazione per relazione):
+     *Authentication Administrator* (reimpostare l'MFA degli utenti), *Teams Administrator*, *SharePoint
+     Administrator*, *Security Administrator* (o il più stretto *Conditional Access Administrator*: modificare
+     accesso condizionale e Security Defaults), *Service Support Administrator* (ticket a Microsoft per il cliente),
+     *Intune Administrator* solo per chi ha dispositivi gestiti.
+   - **Esclusi**: *Global Administrator* (unico ruolo che impedisce l'Auto Extend, e contro il minimo privilegio);
+     *Privileged Role Administrator* (può darsi da solo Amministratore globale); *Privileged Authentication
+     Administrator* salvo bisogno reale di reimpostare l'MFA degli amministratori del cliente.
+   - 🛑 **Un ruolo, a quanto risulta, non si aggiunge a una relazione esistente** (la FAQ GDAP non lo dice in chiaro):
+     servirebbe una relazione nuova, da far riaccettare al cliente. Meglio scegliere bene adesso che rifare 100
+     richieste.
+   - Con questo modello **non funziona** *Aggiungi amministratore globale* (invito ospite + ruolo, vuole Privileged
+     Role Administrator): con GDAP non serve più. L'app deve dirlo sui clienti GDAP invece di tentare.
+3. **Dopo che il cliente accetta**: Partner Center → la relazione → *Security groups* → assegnare i ruoli ai
+   gruppi di sicurezza del tenant WinTech (senza questo passaggio nessuno ha accesso). Chi usa il consenso in
+   blocco deve stare anche nel gruppo *AdminAgents*.
+4. Per i clienti esistenti senza relazione da rivenditore: la richiesta GDAP si fa lo stesso (serve il ruolo Admin
+   Agent). Il link lo accetta un amministratore globale del cliente: abbiamo già un account admin in ogni tenant, ma
+   il cliente va avvisato. La relazione da rivenditore serve solo per vendergli le licenze tramite V-Valley.
 
 **Prova sul primo cliente con GDAP** (prima di scrivere codice): con l'account WinTech e un token chiesto sull'endpoint
 del tenant del cliente, verificare lettura Graph, **Exchange** (non è detto che le chiamate dell'app passino via
@@ -361,6 +435,50 @@ GDAP), assegnazione licenze.
 **Poi nell'app**
 - **Accesso unico**: login con l'account WinTech, token per ogni cliente in silenzio con l'authority del suo tenant.
   I clienti senza GDAP restano con la loro login, come oggi.
+- **Collegare un cliente con GDAP dall'app** (idea di Andrea, 18/12/2026; flusso come l'invito di un amministratore):
+  l'app crea la richiesta e dà il link, il cliente accetta, l'app collega il resto da sola. Tutte le chiamate vanno
+  a Graph **nel tenant WinTech**, con l'account WinTech:
+  1. *Nuovo cliente › Con GDAP* (o *Passa a GDAP* su un cliente già collegato). Con il conferma:
+     `POST /tenantRelationships/delegatedAdminRelationships` con
+     - `displayName`: `<nomecliente>-wintech`, senza accenti né spazi e accorciato a 50 caratteri. Se il nome
+       esiste già, `-2`.
+     - `duration`: `P730D`; `autoExtendDuration`: `P180D`.
+     - `accessDetails.unifiedRoles`: il modello qui sopra, come `roleTemplateId`, presi una volta da
+       `GET /roleManagement/directory/roleDefinitions` e scritti in `src/core`.
+     - `customer`: facoltativo. Per un cliente già collegato si passa il suo `tenantId`, così solo quel tenant può
+       accettare. Per un cliente nuovo si omette, e lo fissa chi accetta.
+
+     Poi `POST …/{id}/requests` con `{"action":"lockForApproval"}`.
+  2. **Link per il cliente**:
+     `https://admin.cloud.microsoft/AdminPortal/Home#/partners/invitation/granularAdminRelationships/{id}` (così lo
+     dà Partner Center dal 18/12/2026; la documentazione Graph dice ancora `admin.microsoft.com`). L'`{id}` finisce con il
+     tenant CSP. Il link vale una volta sola: accettato, non si riusa.
+     L'app lo mostra con «Copia» e un testo di mail pronto, come oggi il link dell'invito. Il cliente resta
+     «In attesa di accettazione», con il registro della console.
+  3. **Controllo dello stato**: `GET …/{id}` all'avvio (insieme a `renewAll`) e con un pulsante «Controlla». Gli
+     stati sono `approvalPending` → `approved` → `activating` → `active`. Su `active`, `customer.tenantId` e
+     `customer.displayName` riempiono il cliente.
+  4. **Ruoli ai gruppi**, appena la relazione è `active`: `POST …/{id}/accessAssignments` con il gruppo di
+     sicurezza WinTech scelto nelle Impostazioni (`accessContainerType: securityGroup`) e tutti i ruoli della
+     relazione. Poi l'app aspetta che l'assegnazione diventi attiva.
+  5. **Consenso dell'app** nel tenant del cliente. Si prova prima il consenso amministratore con l'account WinTech
+     via GDAP (*Cloud Application Administrator*), un clic. In alternativa l'API di Partner Center qui sotto.
+  6. **Token silenzioso** con l'authority del tenant del cliente: il cliente risulta «Collegato (GDAP)».
+
+  Nel tipo `Client` si aggiungono: modo di accesso (`login` | `gdap`), id della relazione, stato e scadenza.
+
+  **Permesso nuovo** `DelegatedAdminRelationship.ReadWrite.All` (delegato), che serve **solo nel tenant WinTech**.
+  Proposta: **non** metterlo nell'elenco della registrazione. Se ci fosse, il `.default` lo chiederebbe a ogni
+  cliente e i clienti già collegati dovrebbero ripetere il consenso. L'app lo chiede in modo esplicito (consenso
+  incrementale) solo con l'authority di WinTech: da provare. Se non funziona, una seconda registrazione a tenant
+  singolo per le sole operazioni da partner.
+
+  **Requisiti in WinTech**:
+  - l'utente che crea le relazioni ha il ruolo **Admin Agent** in Partner Center;
+  - esiste un gruppo di sicurezza Entra degli operatori, per esempio `GDAP-Gestione365`, che l'app legge con
+    `Directory.Read.All`, già presente.
+
+  Il portale fa lo stesso (`server/handlers.ts`).
 - **Importa da Partner Center**: Graph `GET /tenantRelationships/delegatedAdminRelationships` (permesso delegato
   `DelegatedAdminRelationship.Read.All`, nel nostro tenant) dà tenant, nome, stato, ruoli e scadenza. Aggiunge i
   clienti nuovi in blocco; quelli già presenti si riconoscono dal tenant ID (niente doppioni) e passano a GDAP.
@@ -459,6 +577,23 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    Non ancora nel portale (messaggio chiaro): scritture sui tenant, PDF, Console Exchange.
    Attenzione: le letture usano i **ruoli dell'operatore nel tenant** (delegato): chi non è amministratore vede
    sezioni vuote o errori di permesso. Con GDAP i ruoli verranno dai gruppi di sicurezza della relazione.
+   **Accesso ai clienti dal portale: account di servizio partner** (deciso il 18/12/2026).
+   - **Login al portale invariato**: gli account `wintechsrl.it` del tenant aziendale, con la verifica in due passaggi e
+     la lista degli utenti ammessi. Quegli account non possono usare GDAP, che vale solo per gli utenti del tenant CSP.
+   - **L'account di servizio**: `gestione365@wintechonlineit.onmicrosoft.com`, nel tenant CSP. Creato il 18/12/2026,
+     senza licenza e senza ruoli di amministratore, membro di `GDAP-Gestione365`. La password temporanea la conserva
+     Andrea. Al primo accesso Microsoft chiede di cambiarla e di registrare l'MFA, su un dispositivo dell'azienda.
+   - **Collegamento**: un amministratore del portale lo collega una volta, con login Microsoft. Il server conserva il
+     token cifrato con una **chiave sua**, non derivata da `SESSION_SECRET`. Con quel token il server chiede, in
+     silenzio, i token per ogni cliente (authority del tenant del cliente).
+   - Ogni operazione sui clienti passa da quell'account. **Chi** ha fatto cosa lo dice solo il nostro registro (utente
+     del portale): nei log Microsoft dei clienti compare l'account di servizio.
+   - **Ricollegamento**: dopo circa 90 giorni senza uso, o se cambiano password o MFA, il portale lo segnala e un
+     amministratore lo ricollega.
+   - È lo schema che Microsoft chiama *Secure Application Model*. Il token dà i 10 ruoli su **tutti** i clienti GDAP:
+     la VM, condivisa con Wincare, va trattata di conseguenza.
+   - **Creare le relazioni dal portale** vuole il ruolo Admin Agent, che l'account di servizio non ha. Per ora le
+     relazioni le crea Andrea con il suo account partner (app Mac o Partner Center).
 3. Exchange e Console con pwsh nel container.
    **Exchange provato sulla VM (11/12/2026)**: PowerShell 7.7.1 per Alpine (musl) + ExchangeOnlineManagement 3.11.1
    in un container usa e getta con 512 MB: il modulo si carica in 0,4 s, `Connect-ExchangeOnline` con token finto

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateTenant, evaluateTenantData, summarizeTenant } from './tenant';
-import { tenantConflict } from './clients';
+import { parseTenantInput, tenantConflict } from './clients';
 import { sampleTenantSnapshot } from './sample';
 import type { TenantSnapshot } from './raw';
 
@@ -261,5 +261,21 @@ describe('Secure Score basso', () => {
     const s = sample();
     s.graph.secureScores = [{ date: '2026-12-09T00:00:00Z', current: 9, max: 56 }];
     expect(check('secure-score', s)).toMatchObject({ status: 'info', value: '16,1%' });
+  });
+});
+
+describe('tenant scritto a mano (GDAP)', () => {
+  it('riconosce l’ID del tenant, in minuscolo', () => {
+    expect(parseTenantInput(' FDB877DC-BFC3-452A-B599-67B21458317C ')).toEqual({ tenantId: 'fdb877dc-bfc3-452a-b599-67b21458317c' });
+  });
+  it('riconosce un dominio, anche dentro un indirizzo email o un URL', () => {
+    expect(parseTenantInput('studio.onmicrosoft.com')).toEqual({ domain: 'studio.onmicrosoft.com' });
+    expect(parseTenantInput('admin@Studio-Rossi.it')).toEqual({ domain: 'studio-rossi.it' });
+    expect(parseTenantInput('https://studiorossi.it/contatti')).toEqual({ domain: 'studiorossi.it' });
+  });
+  it('rifiuta il resto', () => {
+    expect(parseTenantInput('')).toHaveProperty('error');
+    expect(parseTenantInput('studio rossi')).toHaveProperty('error');
+    expect(parseTenantInput('localhost')).toHaveProperty('error');
   });
 });
