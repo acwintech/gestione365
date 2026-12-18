@@ -112,7 +112,8 @@ serve. L'app lo chiede **per nome**, solo all'accesso con l'account partner (Imp
   autenticata, basta «Accetto».
 
 **Portale web**: lavora con l'account di servizio `gestione365@wintechonlineit.onmicrosoft.com` (membro di
-`GDAP-Gestione365`, nessun ruolo nel tenant CSP). Va collegato una volta da un amministratore del portale (pagina
-Accesso partner) e il server ne tiene i token cifrati con `PARTNER_KEY`. Per vedere le relazioni anche dal portale
-servono il consenso dell'organizzazione al permesso sopra e il ruolo Agente vendite all'account di servizio;
-senza, i clienti GDAP si aggiungono a mano con il tenant.
+`GDAP-Gestione365`, **Agente amministratore** in Partner Center, nessun ruolo di Entra nel tenant CSP), ed è autonomo
+dall'app Mac. Un amministratore del portale lo collega una volta (pagina Accesso partner) e il server ne tiene i
+token cifrati con `PARTNER_KEY`. Il permesso qui sopra il portale lo chiede con **Consenso partner**
+(`/partner/consenso`, endpoint v2 `adminconsent` con lo scope esplicito): lo accetta una volta un Amministratore
+globale del tenant CSP.

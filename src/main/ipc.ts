@@ -12,8 +12,9 @@ import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
-import { GDAP_GROUP, inviteText, PHASE_LABEL, relationshipProblem } from '@core/gdap';
-import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, PARTNER_SCOPES, requestRelationship } from './graph-partner';
+import { GDAP_GROUP } from '@core/gdap';
+import { findGdapGroup, PARTNER_SCOPES } from './graph-partner';
+import { gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
@@ -300,34 +301,11 @@ export function registerIpc(store: Store, dataDir: string) {
     return partnerStatus();
   });
 
-  handle('partner:relationships', async (): Promise<GdapOverview> => {
-    const rels = await listRelationships(await partnerGraph());
-    const clients = store.listClients();
-    const rows = rels.map((r) => {
-      const c = clients.find((x) => x.gdapId === r.id) ?? (r.customerTenantId ? clients.find((x) => x.tenantId?.toLowerCase() === r.customerTenantId) : undefined);
-      return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
-    });
-    const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
-    return { rows, newClients: fresh.size, readAt: new Date().toISOString() };
-  });
+  handle('partner:relationships', async (): Promise<GdapOverview> => gdapOverview(await partnerGraph(), store.listClients()));
 
   handle('partner:request', async (input: { name: string; clientId?: string }): Promise<GdapRequestResult> => {
-    const name = String(input?.name ?? '').trim();
-    let c = input?.clientId ? store.getClient(input.clientId) : null;
-    if (!c && !name) throw new Error('Il nome del cliente è obbligatorio');
-    const token = await partnerGraph();
-    const existing = (await listRelationships(token)).map((r) => r.name);
-    if (!c) c = store.addClient(name);
-    const target = c;
-    const rel = await logged(
-      target.id,
-      `Graph (tenant CSP): nuova relazione GDAP per «${target.name}»${target.tenantId ? ` (solo tenant ${target.tenantId})` : ''}, 10 ruoli, 730 giorni, estensione automatica`,
-      ['POST /tenantRelationships/delegatedAdminRelationships', 'POST …/requests (lockForApproval)'],
-      () => requestRelationship(token, target.name, existing, target.tenantId),
-      (r) => `Relazione «${r.name}» in attesa del cliente`,
-    );
-    c = store.updateClient(target.id, { gdapId: rel.id });
-    return { relationship: rel, client: toPublic(c), text: inviteText(rel, rel.inviteUrl!) };
+    const r = await gdapRequest(await partnerGraph(), store, input);
+    return { ...r, client: toPublic(r.client) };
   });
 
   handle('partner:link', (relationshipId: string) => gdapLink(relationshipId));
@@ -337,40 +315,10 @@ export function registerIpc(store: Store, dataDir: string) {
    * nuovo): ruoli al gruppo se mancano, poi l'accesso con l'account partner.
    */
   async function gdapLink(relationshipId: string): Promise<Client> {
-    if (typeof relationshipId !== 'string' || !relationshipId) throw new Error('Relazione non valida');
-    const token = await partnerGraph();
-    const rel = await getRelationship(token, relationshipId);
-    if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza')
-      throw new Error(`La relazione «${rel.name}» è ${PHASE_LABEL[rel.phase]}: si collega quando il cliente l’ha accettata e Microsoft l’ha attivata`);
-    if (!rel.customerTenantId) throw new Error(`La relazione «${rel.name}» non indica il tenant del cliente`);
-    if (rel.missingAppRoles.length) throw new Error(relationshipProblem(rel)!);
-
-    let group = partnerStatus().group;
-    if (!group) {
-      group = await findGdapGroup(token);
-      if (!group) throw new Error(`Nel tenant CSP manca il gruppo di sicurezza «${GDAP_GROUP}»: crealo in Entra e mettici l’account partner`);
-      store.setSetting('partnerGroupId', group.id);
-      store.setSetting('partnerGroupName', group.name);
-    }
-
-    const clients = store.listClients();
-    let c = clients.find((x) => x.gdapId === rel.id) ?? clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId);
-    if (c?.tenantId && c.tenantId.toLowerCase() !== rel.customerTenantId)
-      throw new Error(`La relazione «${rel.name}» l’ha accettata il tenant ${rel.customerName ?? rel.customerTenantId}, non quello di «${c.name}»`);
-    if (!c) c = store.addClient(rel.customerName ?? rel.name);
-    c = store.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
-
-    const state = await groupAssignment(token, rel.id, group.id);
-    if (state === 'assente') {
-      const g = group;
-      await logged(c.id, `Graph (tenant CSP): ruoli della relazione «${rel.name}» al gruppo ${g.name}`, ['POST …/accessAssignments'], () => assignGroup(token, rel, g.id), () => 'Assegnazione creata');
-    }
-    if (state === 'errore') throw new Error(`L’assegnazione dei ruoli al gruppo ${group.name} su «${rel.name}» è in errore: guardala in Partner Center`);
-    if (state !== 'attiva') {
-      store.updateClient(c.id, { lastError: `Ruoli assegnati al gruppo ${group.name}: Microsoft li sta attivando` });
-      throw new Error(`Ruoli assegnati al gruppo ${group.name}: Microsoft li sta attivando, di solito in pochi minuti. Poi premi di nuovo «Collega».`);
-    }
-    return gdapConnect(c, false);
+    const { client, group } = await gdapPrepareLink(await partnerGraph(), store, relationshipId, partnerStatus().group);
+    store.setSetting('partnerGroupId', group.id);
+    store.setSetting('partnerGroupName', group.name);
+    return gdapConnect(client, false);
   }
   // ---------- Scritture su Graph (amministratori, licenze) ----------
   // Ognuna ha bisogno di permessi di scrittura: se il consenso del cliente non li comprende, lo si dice

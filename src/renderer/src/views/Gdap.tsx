@@ -32,7 +32,18 @@ export function Gdap({ clients, onOpen }: Props) {
 
   useEffect(() => {
     void loadPartner();
-  }, []);
+    // portale: ritorno dalle pagine Microsoft (collegamento dell'account di servizio, consenso partner)
+    if (!isPortal) return;
+    const q = new URLSearchParams(window.location.search).get('partner');
+    if (!q) return;
+    const text: Record<string, [ 'ok' | 'err', string ]> = {
+      collegato: ['ok', 'Account di servizio collegato'],
+      consenso: ['ok', 'Consenso partner concesso'],
+      errore: ['err', 'Microsoft non ha completato l’operazione: il motivo è nel registro del portale'],
+    };
+    if (text[q]) toast(...text[q]);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [toast]);
 
   if (p.status === undefined) return null;
   if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} />;
@@ -76,12 +87,9 @@ export function Gdap({ clients, onOpen }: Props) {
           <button className="btn" onClick={() => void loadRelationships()} disabled={p.loading}>
             {p.loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Rileggi
           </button>
-          {/* le relazioni nuove le crea l'app Mac: l'account di servizio del portale non è Agente amministratore */}
-          {!isPortal && (
-            <button className="btn btn--primary" onClick={() => setRequest(true)}>
-              <Plus size={15} /> Nuova richiesta
-            </button>
-          )}
+          <button className="btn btn--primary" onClick={() => setRequest(true)}>
+            <Plus size={15} /> Nuova richiesta
+          </button>
         </div>
       </header>
 
@@ -94,6 +102,12 @@ export function Gdap({ clients, onOpen }: Props) {
             <b>Relazioni non lette</b>
             {p.error}
           </div>
+          {/* portale: il permesso per le relazioni nel tenant CSP lo concede un Amministratore globale, una volta */}
+          {isPortal && /consenso partner/i.test(p.error) && (
+            <a className="btn btn--primary" href="/partner/consenso">
+              Consenso partner
+            </a>
+          )}
         </div>
       )}
 
@@ -143,7 +157,7 @@ export function Gdap({ clients, onOpen }: Props) {
 
       {rows.length === 0 && !p.loading ? (
         <p className="muted">
-          {p.error ? 'Relazioni non disponibili.' : isPortal ? 'Nessuna relazione GDAP.' : 'Nessuna relazione GDAP. «Nuova richiesta» ne crea una con il modello di ruoli e ti dà il link da mandare al cliente.'}
+          {p.error ? 'Relazioni non disponibili.' : 'Nessuna relazione GDAP. «Nuova richiesta» ne crea una con il modello di ruoli e ti dà il link da mandare al cliente.'}
         </p>
       ) : (
         <div className="ledger-wrap ledger-wrap--scroll">

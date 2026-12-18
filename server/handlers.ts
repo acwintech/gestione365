@@ -6,9 +6,8 @@
 // Questo file importa da src/: gira solo nella build (vite.server.config.ts), non con `node index.ts`.
 
 import { existsSync } from 'node:fs';
-import type { AppInfo, Client, ClientSummary, GdapOverview, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
 import { parseTenantInput } from '@core/clients';
-import { GDAP_GROUP, PHASE_LABEL, relationshipProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -17,7 +16,7 @@ import { NOTE_MAX } from '@core/accept';
 import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
-import { findGdapGroup, getRelationship, groupAssignment, listRelationships } from '../src/main/graph-partner';
+import { gdapOverview, gdapPrepareLink, gdapRequest } from '../src/main/gdap-flow';
 import type { ServiceAccount } from './partner.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
@@ -41,7 +40,6 @@ type Handler = (ctx: Ctx, ...args: never[]) => unknown;
 
 const NOT_YET = {
   clients: 'Nel portale i clienti si aggiungono con l’accesso partner (GDAP): un amministratore collega prima l’account di servizio dalla pagina «Accesso partner»',
-  request: 'Le nuove relazioni GDAP si creano dall’app Mac (serve un account Agente amministratore): qui si collegano quando il cliente le ha accettate',
   writes: 'Le modifiche ai tenant dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
   pdf: 'I report PDF dal portale arrivano in una tappa successiva: per ora si fanno dall’app Mac',
   console: 'La Console Exchange nel portale arriva in una tappa successiva: per ora si usa dall’app Mac',
@@ -382,43 +380,20 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log('account di servizio scollegato');
         return partnerStatus();
       },
-      relationships: async (): Promise<GdapOverview> => {
-        const rels = await listRelationships(await partnerGraph());
-        const clients = data.listClients();
-        const rows = rels.map((r) => {
-          const c = clients.find((x) => x.gdapId === r.id) ?? (r.customerTenantId ? clients.find((x) => x.tenantId?.toLowerCase() === r.customerTenantId) : undefined);
-          return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
-        });
-        const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
-        return { rows, newClients: fresh.size, readAt: new Date().toISOString() };
+      relationships: async (): Promise<GdapOverview> => gdapOverview(await partnerGraph(), data.listClients()),
+      // Nuova relazione e link per il cliente: l'account di servizio è Agente amministratore in Partner Center.
+      request: async (ctx: Ctx, input: { name?: string; clientId?: string }): Promise<GdapRequestResult> => {
+        admin(ctx);
+        const r = await gdapRequest(await partnerGraph(), data, input ?? {}, ctx.user.upn);
+        ctx.log('richiesta GDAP', `${r.client.name} · ${r.relationship.name}`);
+        return { ...r, client: toPublic(r.client) };
       },
-      request: notYet(NOT_YET.request),
-      // Collega una relazione attiva: il cliente nel portale e l'accesso con l'account di servizio. L'assegnazione dei
-      // ruoli al gruppo la fa l'app Mac (serve l'Agente amministratore): qui si controlla soltanto.
+      // Collega una relazione attiva: ruoli al gruppo se mancano, cliente nel portale, accesso con l'account di servizio.
       link: async (ctx: Ctx, relationshipId: string): Promise<Client> => {
         admin(ctx);
-        if (typeof relationshipId !== 'string' || !relationshipId) throw new Error('Relazione non valida');
-        const token = await partnerGraph();
-        const rel = await getRelationship(token, relationshipId);
-        if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza') throw new Error(`La relazione «${rel.name}» è ${PHASE_LABEL[rel.phase]}: si collega quando il cliente l’ha accettata`);
-        if (!rel.customerTenantId) throw new Error(`La relazione «${rel.name}» non indica il tenant del cliente`);
-        if (rel.missingAppRoles.length) throw new Error(relationshipProblem(rel)!);
-        const g = group ?? (group = await findGdapGroup(token));
-        if (!g) throw new Error(`Nel tenant CSP manca il gruppo di sicurezza «${GDAP_GROUP}»`);
-        const state = await groupAssignment(token, rel.id, g.id);
-        if (state !== 'attiva')
-          throw new Error(
-            state === 'assente'
-              ? `I ruoli della relazione «${rel.name}» non sono ancora assegnati al gruppo ${g.name}: «Collega» dall’app Mac li assegna`
-              : `L’assegnazione dei ruoli al gruppo ${g.name} è ${state === 'in-corso' ? 'in corso: riprova tra qualche minuto' : 'in errore: guardala in Partner Center'}`,
-          );
-        const clients = data.listClients();
-        let c = clients.find((x) => x.gdapId === rel.id) ?? clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId);
-        if (!c) {
-          c = data.addClient(rel.customerName ?? rel.name);
-          ctx.log('cliente aggiunto', `${c.name} · relazione ${rel.name}`);
-        }
-        c = data.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
+        const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, group, ctx.user.upn);
+        group = g;
+        ctx.log('relazione GDAP collegata', c.name);
         return verify(ctx, c, true);
       },
     },
@@ -439,15 +414,18 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     if (ctx.role !== 'admin') throw new Error('Solo gli amministratori del portale');
   }
 
-  /** Token Graph dell'account di servizio nel tenant CSP, per leggere le relazioni. */
+  /**
+   * Token Graph dell'account di servizio nel tenant CSP, per le relazioni. Il permesso non è nella registrazione:
+   * lo concede una volta un Amministratore globale del tenant CSP con «Consenso partner» (/partner/consenso).
+   */
   async function partnerGraph(): Promise<string> {
     const s = needService();
-    const token = await s.token(s.tenantId, GRAPH_SCOPES);
-    const scp = (tokenScopes(token) ?? []).map((x) => x.toLowerCase());
-    if (!scp.some((x) => x.startsWith('delegatedadminrelationship.')))
+    const has = (t: string) => (tokenScopes(t) ?? []).some((x) => x.toLowerCase() === 'delegatedadminrelationship.readwrite.all');
+    let token = await s.token(s.tenantId, GRAPH_SCOPES);
+    if (!has(token)) token = await s.token(s.tenantId, GRAPH_SCOPES, true); // dopo un consenso appena dato
+    if (!has(token))
       throw new Error(
-        'L’account di servizio non può leggere le relazioni GDAP: nella registrazione dell’app manca DelegatedAdminRelationship.Read.All (con il consenso nel tenant CSP), ' +
-          'e all’account serve il ruolo Agente vendite o Agente amministratore in Partner Center. I clienti si aggiungono comunque a mano, con il tenant.',
+        'Manca il consenso partner: l’app non ha ancora il permesso per le relazioni GDAP nel tenant CSP. Lo dà una volta un Amministratore globale del tenant CSP, dal pulsante «Consenso partner» di questa pagina.',
       );
     return token;
   }

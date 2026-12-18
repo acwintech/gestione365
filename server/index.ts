@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
 import { loadConfig, loadPartnerConfig } from './config.ts';
-import { SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
+import { PARTNER_CONSENT_SCOPES, SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
 import { Store } from './db.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
@@ -313,8 +313,14 @@ app.get('/auth/callback', async (req, res, next) => {
       const why = q.error ? consentError(q.error, q.error_description ?? '') : 'Microsoft non ha confermato il consenso.';
       log('consent_failed', { upn: a.user.upn, tenant, code: q.error, description: q.error_description?.slice(0, 200) });
       store.log(a.user.upn, 'consenso amministratore non concesso', `${tenant} · ${q.error ?? ''}`);
-      consentFailed(tenant, why);
-      res.redirect('/');
+      if (!flow.partnerConsent) consentFailed(tenant, why);
+      res.redirect(flow.partnerConsent ? '/?partner=errore' : '/');
+      return;
+    }
+    if (flow.partnerConsent) {
+      store.log(a.user.upn, 'consenso partner', 'relazioni GDAP nel tenant CSP');
+      log('partner_consent_ok', { upn: a.user.upn });
+      res.redirect('/?partner=consenso');
       return;
     }
     consentGiven(tenant);
@@ -419,8 +425,25 @@ app.get('/consenso', (req, res) => {
   url.searchParams.set('client_id', cfg.clientId);
   url.searchParams.set('redirect_uri', REDIRECT_URI);
   url.searchParams.set('state', flow.state);
-  if (tenant) url.searchParams.set('login_hint', service?.status()?.upn ?? '');
+  if (tenant) url.searchParams.set('prompt', 'select_account'); // si entra con un account del tenant CSP nel gruppo GDAP
   log('consent_start', { upn: a.user.upn, tenant: tenant ?? 'wintech' });
+  res.redirect(url.toString());
+});
+
+// Consenso partner (solo amministratori): il permesso per le relazioni GDAP nel tenant CSP, che non sta nella
+// registrazione dell'app (altrimenti lo chiederebbe a ogni cliente). Endpoint v2 con lo scope esplicito; lo accetta
+// un Amministratore globale del tenant CSP. Vale per tutto il tenant, quindi anche per l'account di servizio.
+app.get('/partner/consenso', (req, res) => {
+  const a = authOf(req);
+  if (!a || a.role !== 'admin' || !service) return void res.redirect('/');
+  const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true, tenant: service.tenantId, partnerConsent: true };
+  res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
+  const url = new URL(`https://login.microsoftonline.com/${service.tenantId}/v2.0/adminconsent`);
+  url.searchParams.set('client_id', cfg.clientId);
+  url.searchParams.set('scope', PARTNER_CONSENT_SCOPES.join(' '));
+  url.searchParams.set('redirect_uri', REDIRECT_URI);
+  url.searchParams.set('state', flow.state);
+  log('partner_consent_start', { upn: a.user.upn });
   res.redirect(url.toString());
 });
 

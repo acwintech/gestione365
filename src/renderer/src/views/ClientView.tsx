@@ -89,7 +89,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
                 <button onClick={() => (close(), state.consent(client.id))} disabled={!!busy}>
                   <ShieldCheck size={14} /> Ripeti consenso admin
                 </button>
-                {!isPortal && !client.gdapId && (
+                {!client.gdapId && (
                   <button onClick={() => (close(), onGdapRequest())} title="Crea la relazione GDAP e il link da mandare al cliente">
                     <Handshake size={14} /> Richiedi relazione GDAP…
                   </button>

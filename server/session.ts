@@ -12,6 +12,8 @@ export interface LoginFlow {
   consent?: boolean;
   /** Tenant del consenso, se non è quello WinTech (un cliente GDAP, consenso dato dall'account di servizio). */
   tenant?: string;
+  /** Consenso partner (/partner/consenso): il permesso per le relazioni GDAP nel tenant CSP. */
+  partnerConsent?: boolean;
   /** Collegamento dell'account di servizio (/partner/collega): il codice si riscatta per lui, non per una sessione. */
   partner?: boolean;
 }

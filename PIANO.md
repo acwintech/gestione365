@@ -576,23 +576,36 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
      amministratore lo ricollega.
    - È lo schema che Microsoft chiama *Secure Application Model*. Il token dà i 10 ruoli su **tutti** i clienti GDAP:
      la VM, condivisa con Wincare, va trattata di conseguenza.
-   - **Creare le relazioni dal portale** vuole il ruolo Admin Agent, che l'account di servizio non ha. Per ora le
-     relazioni le crea Andrea con il suo account partner (app Mac o Partner Center).
+   - **Il portale è autonomo** (deciso da Andrea il 18/12/2026): fa da solo tutto il giro GDAP, senza l'app Mac, che
+     è un'altra cosa. Per questo l'account di servizio ha il ruolo **Agente amministratore** in Partner Center (dato il
+     18/12/2026; prima controllato che non ci fossero vecchi accessi DAP: nessuno, l'unico cliente da rivenditore,
+     «WINTECH SRL (SAAS)», ha solo le relazioni GDAP `admin` e `Adminwintech`, chiusa). Il ruolo aggiunge la
+     creazione di richieste (valgono solo se il cliente le accetta) e l'assegnazione dei ruoli al gruppo sulle
+     relazioni esistenti: i 10 ruoli sui clienti l'account li aveva già.
+   - **Logica comune**: `src/main/gdap-flow.ts` (abbinamento relazioni ↔ clienti, nuova richiesta, preparazione del
+     collegamento con i ruoli al gruppo), usato tale e quale da `ipc.ts` e da `server/handlers.ts`. Cambia solo chi dà
+     il token: l'account partner nell'app, l'account di servizio nel portale.
    - **Scritto il 18/12/2026** (non ancora in produzione): `server/partner.ts` (cache MSAL dell'account di servizio
-     nella tabella `account_servizio`, cifrata con una chiave derivata da `PARTNER_KEY`), rotta `/partner/collega`
-     (solo amministratori, ritorno su `/auth/callback`, la sessione del portale non cambia), `/consenso?cliente=<id>`
-     che per un cliente GDAP apre il consenso nel suo tenant con l'account di servizio (Amministratore applicazioni
-     cloud via GDAP). In `handlers.ts` ogni cliente diverso da WinTech usa i token dell'account di servizio, anche per
-     PowerShell Exchange; un amministratore può aggiungere (nome + tenant), rinominare e rimuovere clienti; la pagina
-     Accesso partner legge le relazioni e collega quelle attive (i ruoli al gruppo li assegna solo l'app Mac).
+     nella tabella `account_servizio`, cifrata con una chiave derivata da `PARTNER_KEY`); rotte, tutte solo per gli
+     amministratori del portale e con ritorno su `/auth/callback` (la sessione del portale non cambia):
+     - `/partner/collega`: login Microsoft con l'account di servizio (MFA sul dispositivo aziendale).
+     - `/partner/consenso`: il permesso per le relazioni (`DelegatedAdminRelationship.ReadWrite.All`) nel tenant CSP,
+       con l'endpoint v2 `adminconsent` e lo scope esplicito. Lo accetta una volta un Amministratore globale del
+       tenant CSP (Andrea); vale per tutto il tenant, quindi per l'account di servizio.
+     - `/consenso?cliente=<id>`: il consenso dell'app nel tenant di un cliente GDAP. Si entra con un account del
+       tenant CSP che sta in `GDAP-Gestione365` (l'account partner di Andrea, o l'account di servizio): ha
+       Amministratore applicazioni cloud via GDAP. Una volta per cliente.
+     - In `handlers.ts` ogni cliente diverso da WinTech usa i token dell'account di servizio, anche per PowerShell
+       Exchange. Un amministratore del portale crea le richieste, collega le relazioni accettate (ruoli al gruppo
+       compresi), aggiunge clienti a mano con il tenant, li rinomina e li rimuove; ogni scrittura va nel registro del
+       portale e nella console del cliente.
+   - **Consenso senza finestre** (API di Partner Center `applicationconsents`): da valutare più avanti. La
+     documentazione letta il 18/12/2026 conferma l'endpoint ma non dice quali ruoli GDAP servono né cosa succede se
+     l'app c'è già nel tenant: non ci si costruisce sopra finché non è verificato.
    - **Per metterlo online** (VM, lo decide Andrea): due variabili nuove in `/srv/stack/env/gestione365.env`,
      `PARTNER_TENANT_ID=f7a6a8f5-d3eb-47c0-9f7b-011e730424bd` e `PARTNER_KEY` (`openssl rand -base64 48`, diversa da
-     `SESSION_SECRET`), poi deploy (ricrea il container). Senza le due variabili il portale lavora come prima. Poi
-     un amministratore collega l'account di servizio dalla pagina Accesso partner (MFA sul dispositivo aziendale).
-   - **Leggere le relazioni dal portale** vuole due cose in più: il consenso dell'organizzazione al permesso
-     `DelegatedAdminRelationship.ReadWrite.All` nel tenant CSP (lo dà Andrea al primo login partner dall'app Mac) e il
-     ruolo **Agente vendite** all'account di servizio in Partner Center (sola lettura). Senza, la pagina lo spiega e i
-     clienti si aggiungono a mano con il tenant.
+     `SESSION_SECRET`), poi push e deploy (ricrea il container). Senza le due variabili il portale lavora come prima.
+     Poi, dalla pagina Accesso partner: *Collega l'account di servizio*, *Consenso partner*, e i clienti.
 3. Exchange e Console con pwsh nel container.
    **Exchange provato sulla VM (11/12/2026)**: PowerShell 7.7.1 per Alpine (musl) + ExchangeOnlineManagement 3.11.1
    in un container usa e getta con 512 MB: il modulo si carica in 0,4 s, `Connect-ExchangeOnline` con token finto

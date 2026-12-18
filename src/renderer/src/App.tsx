@@ -22,7 +22,8 @@ export function App() {
   const [tab, setTab] = useState<TabKey>('panoramica');
   const [dialog, setDialog] = useState<Dialog>(null);
   /** La pagina dell'accesso partner (GDAP) al posto del registro; un cliente selezionato ha la precedenza. */
-  const [gdap, setGdap] = useState(false);
+  // nel portale, al ritorno dalle pagine Microsoft dell'accesso partner (?partner=…) si riapre la pagina GDAP
+  const [gdap, setGdap] = useState(() => isPortal && new URLSearchParams(window.location.search).has('partner'));
   useThemeAttr(state.theme);
   useEffect(() => {
     void refreshSummaries();
