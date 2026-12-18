@@ -3793,6 +3793,16 @@ a.btn--icon {
 .gdap__phase--crit::before { background: var(--crit); }
 .gdap__phase--muted { color: var(--ink-3); }
 .gdap__closed td { opacity: 0.55; }
+/* sotto la relazione principale: le vecchie ancora aperte e quante sono chiuse */
+.gdap__old {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.gdap__old::before {
+  content: '↳ ';
+  color: var(--ink-3);
+}
 .gdap tbody tr { cursor: default; }
 .gdap__actions {
   display: flex;

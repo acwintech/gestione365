@@ -1,9 +1,9 @@
 // Pagina «Accesso partner · GDAP»: l'account partner, le relazioni con i clienti lette dal tenant CSP, i clienti da
 // collegare (anche in blocco), le richieste in attesa con il link da mandare, le relazioni con un problema.
 import { useEffect, useState } from 'react';
-import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Send } from 'lucide-react';
+import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send } from 'lucide-react';
 import type { Client, GdapRow, PartnerStatus } from '@shared/types';
-import { PHASE_LABEL, GDAP_GROUP, inviteText } from '@core/gdap';
+import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, type RelationGroup } from '@core/gdap';
 import { CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
@@ -24,6 +24,37 @@ function isLinked(r: GdapRow, clients: Client[], partner: PartnerStatus | undefi
 }
 
 const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
+
+type Group = RelationGroup<GdapRow>;
+
+const unknown = (g: Group) => ![g.main, ...g.old, ...g.closed].some((r) => r.clientName || r.customerName);
+
+/** Il nome con cui il cliente compare: dall'app, da Partner Center, o da una sua relazione più vecchia. */
+function nameOf(g: Group): string {
+  const all = [g.main, ...g.old, ...g.closed];
+  return all.find((r) => r.clientName)?.clientName ?? all.find((r) => r.customerName)?.customerName ?? (g.main.phase === 'in-attesa' ? 'cliente non ancora noto' : g.main.name);
+}
+type Filter = 'da-fare' | 'in-attesa' | 'collegati' | 'chiusi' | 'tutti';
+const FILTERS: [Filter, string][] = [
+  ['da-fare', 'Da fare'],
+  ['in-attesa', 'In attesa'],
+  ['collegati', 'Collegati'],
+  ['chiusi', 'Chiusi'],
+  ['tutti', 'Tutti'],
+];
+const ORDER: Filter[] = ['da-fare', 'in-attesa', 'collegati', 'chiusi'];
+
+/**
+ * In che elenco sta un cliente, dalla sua relazione principale: da fare (da collegare, da sistemare, relazione vecchia
+ * da chiudere), in attesa del cliente, collegato, chiuso (relazioni chiuse e nessun cliente nell'app).
+ */
+function category(g: Group, linked: boolean): Exclude<Filter, 'tutti'> {
+  const r = g.main;
+  if (r.phase === 'chiusa') return r.clientId ? 'da-fare' : 'chiusi';
+  if (r.phase === 'in-attesa' || r.phase === 'attivazione') return 'in-attesa';
+  if (r.problem || !active(r) || !linked) return 'da-fare';
+  return g.old.some(active) ? 'da-fare' : 'collegati';
+}
 
 /** La relazione vecchia (attiva senza i ruoli dell'app) che una nuova dello stesso tenant sostituirà. */
 function replacedBy(r: GdapRow, rows: GdapRow[]): GdapRow | undefined {
@@ -50,6 +81,8 @@ export function Gdap({ clients, onOpen }: Props) {
   const [request, setRequest] = useState<boolean | GdapRow>(false);
   const [invite, setInvite] = useState<GdapRow | null>(null); // relazione in attesa: di nuovo link e testo della mail
   const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
+  const [filter, setFilter] = useState<Filter | null>(null); // null: «Da fare» se c'è qualcosa, se no «Tutti»
+  const [q, setQ] = useState('');
 
   useEffect(() => {
     void loadPartner();
@@ -70,11 +103,23 @@ export function Gdap({ clients, onOpen }: Props) {
   if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} canConnect={isAdmin} />;
 
   const rows = p.overview?.rows ?? [];
-  const toLink = rows.filter((r) => active(r) && !isLinked(r, clients, p.status) && !r.missingAppRoles.length);
-  const pending = rows.filter((r) => r.phase === 'in-attesa' || r.phase === 'bozza' || r.phase === 'attivazione');
-  // una relazione chiusa conta solo se è ancora quella di un cliente (clientId c'è solo allora)
-  const problems = rows.filter((r) => r.problem && (r.phase !== 'chiusa' || r.clientId));
-  const linked = rows.filter((r) => isLinked(r, clients, p.status)).length;
+  // una riga per cliente: la relazione principale, sotto le vecchie da chiudere e quante sono chiuse
+  const groups = relationGroups(rows).map((g) => {
+    const linked = isLinked(g.main, clients, p.status);
+    return { ...g, linked, cat: category(g, linked) };
+  });
+  const toLink = groups.filter((g) => active(g.main) && !g.linked && !g.main.missingAppRoles.length).map((g) => g.main);
+  const count = (f: Filter) => (f === 'tutti' ? groups.length : groups.filter((g) => g.cat === f).length);
+  const linkedCount = groups.filter((g) => g.cat === 'collegati' || (g.linked && active(g.main))).length;
+  const pendingCount = count('in-attesa');
+  const problemCount = count('da-fare') - toLink.length;
+  const shown = filter ?? (count('da-fare') ? 'da-fare' : 'tutti');
+  const needle = q.trim().toLowerCase();
+  const visible = groups
+    .filter((g) => shown === 'tutti' || g.cat === shown)
+    .filter((g) => !needle || [g.main, ...g.old, ...g.closed].some((r) => [r.clientName, r.customerName, r.name].some((t) => t?.toLowerCase().includes(needle))))
+    // per elenco, poi per nome; chi non ha ancora un nome (richiesta non accettata) in fondo al suo elenco
+    .sort((a, b) => ORDER.indexOf(a.cat) - ORDER.indexOf(b.cat) || Number(unknown(a)) - Number(unknown(b)) || nameOf(a).localeCompare(nameOf(b), 'it'));
 
   const link = async (r: GdapRow) => {
     const res = await linkRelationship(r.id);
@@ -137,10 +182,10 @@ export function Gdap({ clients, onOpen }: Props) {
       )}
 
       <section className="stats" style={{ '--cols': 4 } as React.CSSProperties} aria-label="Riepilogo GDAP">
-        <Stat i={0} label="Collegati" value={String(linked)} empty={!linked} tone={linked ? 'ok' : undefined} note="clienti aperti con l’account partner" />
+        <Stat i={0} label="Collegati" value={String(linkedCount)} empty={!linkedCount} tone={linkedCount ? 'ok' : undefined} note="clienti aperti con l’account partner" />
         <Stat i={1} label="Da collegare" value={String(toLink.length)} empty={!toLink.length} tone={toLink.length ? 'warn' : undefined} note="relazione attiva, cliente da collegare" />
-        <Stat i={2} label="In attesa" value={String(pending.length)} empty={!pending.length} note="il cliente non ha ancora accettato" />
-        <Stat i={3} label="Da sistemare" value={String(problems.length)} empty={!problems.length} tone={problems.length ? 'crit' : undefined} note="ruoli mancanti o in scadenza" />
+        <Stat i={2} label="In attesa" value={String(pendingCount)} empty={!pendingCount} note="il cliente non ha ancora accettato" />
+        <Stat i={3} label="Da sistemare" value={String(problemCount)} empty={!problemCount} tone={problemCount ? 'crit' : undefined} note="ruoli mancanti, relazioni da chiudere o in scadenza" />
       </section>
 
       {toLink.length > 0 && canWork && (
@@ -174,7 +219,7 @@ export function Gdap({ clients, onOpen }: Props) {
       )}
 
       <div className="section-head">
-        <h2 className="section-title">Relazioni</h2>
+        <h2 className="section-title">Clienti e relazioni</h2>
         <span className="muted" style={{ fontSize: 12.5 }}>
           {p.overview ? `Lette da Partner Center ${relative(p.overview.readAt)}` : p.loading ? 'Lettura in corso…' : ''}
         </span>
@@ -185,6 +230,23 @@ export function Gdap({ clients, onOpen }: Props) {
           {p.error ? 'Relazioni non disponibili.' : 'Nessuna relazione GDAP. «Nuova richiesta» ne crea una con il modello di ruoli e ti dà il link da mandare al cliente.'}
         </p>
       ) : (
+        <>
+        <div className="filters">
+          <div className="segmented" role="group" aria-label="Filtra i clienti">
+            {FILTERS.map(([f, label]) => (
+              <button key={f} aria-pressed={shown === f} onClick={() => setFilter(f)} disabled={f !== 'tutti' && !count(f)}>
+                {label} <span className="seg-count">{count(f)}</span>
+              </button>
+            ))}
+          </div>
+          <label className="search search--inline">
+            <Search size={14} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca cliente o relazione" aria-label="Cerca cliente o relazione" />
+          </label>
+        </div>
+        {visible.length === 0 ? (
+          <p className="muted">Nessun cliente{needle ? ` per «${q.trim()}»` : ''} in questo elenco.</p>
+        ) : (
         <div className="ledger-wrap ledger-wrap--scroll">
           <table className="ledger ledger--fixed gdap">
             <colgroup>
@@ -202,12 +264,14 @@ export function Gdap({ clients, onOpen }: Props) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
+              {visible.map(({ main: r, old, closed, linked }, i) => (
                 <RelationRow
                   key={r.id}
                   i={i}
                   r={r}
-                  linked={isLinked(r, clients, p.status)}
+                  old={old}
+                  closed={closed}
+                  linked={linked}
                   linking={!!p.linking[r.id]}
                   onLink={canWork ? () => void link(r) : undefined}
                   onRenew={canWork && needsRenewal(r, rows) ? () => setRequest(r) : undefined}
@@ -218,6 +282,8 @@ export function Gdap({ clients, onOpen }: Props) {
             </tbody>
           </table>
         </div>
+        )}
+        </>
       )}
 
       {request && <RequestDialog replaces={request === true ? undefined : request} onClose={() => setRequest(false)} />}
@@ -237,8 +303,12 @@ function RelationRow({
   onRenew,
   onInvite,
   onOpen,
+  old = [],
+  closed = [],
 }: {
   r: GdapRow;
+  old?: GdapRow[];
+  closed?: GdapRow[];
   i: number;
   linked: boolean;
   linking: boolean;
@@ -247,7 +317,10 @@ function RelationRow({
   onInvite: () => void;
   onOpen: (id: string) => void;
 }) {
-  const who = r.clientName ?? r.customerName ?? (r.phase === 'in-attesa' ? 'cliente non ancora noto' : r.name);
+  const who = nameOf({ main: r, old, closed });
+  // relazioni vecchie ancora aperte: con la nuova attiva vanno chiuse, con la nuova in attesa si aspetta
+  const oldNames = old.map((x) => `«${x.name}»`).join(', ');
+  const oldNote = !old.length ? null : active(r) ? `Da chiudere in Partner Center: ${oldNames}` : `Sostituisce ${oldNames}: chiudila in Partner Center quando questa è collegata`;
   const tone = r.problem && r.phase !== 'chiusa' ? 'crit' : r.phase === 'chiusa' ? 'muted' : r.phase === 'attiva' || r.phase === 'in-scadenza' ? (linked ? 'ok' : 'warn') : 'idle';
   return (
     <tr style={{ '--i': i } as React.CSSProperties} className={r.phase === 'chiusa' ? 'gdap__closed' : undefined}>
@@ -268,11 +341,21 @@ function RelationRow({
               <span className="mono">{r.name}</span>
               {r.problem ? ` · ${r.problem}` : r.extraRoles.length ? ` · anche ${r.extraRoles.join(', ')}` : ''}
             </div>
+            {(oldNote || closed.length > 0) && (
+              <div className="who__sub gdap__old ellipsis" title={[oldNote, closed.length ? `Chiuse: ${closed.map((x) => x.name).join(', ')}` : null].filter(Boolean).join(' · ')}>
+                {oldNote && <span className={active(r) ? 'txt-warn' : undefined}>{oldNote}</span>}
+                {oldNote && closed.length > 0 && ' · '}
+                {closed.length > 0 && (closed.length === 1 ? `1 relazione chiusa` : `${closed.length} relazioni chiuse`)}
+              </div>
+            )}
           </div>
         </div>
       </td>
       <td>
-        <span className={`gdap__phase gdap__phase--${tone}`}>{linked ? 'collegato' : PHASE_LABEL[r.phase]}</span>
+        {/* in tabella l'etichetta corta (una riga sola), quella intera al passaggio del mouse */}
+        <span className={`gdap__phase gdap__phase--${tone}`} title={linked ? 'collegato' : PHASE_LABEL[r.phase]}>
+          {linked ? 'collegato' : r.phase === 'in-attesa' ? 'in attesa' : PHASE_LABEL[r.phase]}
+        </span>
       </td>
       <td className="cell-small">
         {r.autoExtend ? <span title={r.endAt ? `Fine attuale ${day(r.endAt)}, poi +6 mesi` : undefined}>si rinnova</span> : r.endAt ? <span className={r.phase !== 'chiusa' && r.daysLeft !== null && r.daysLeft <= 30 ? 'txt-warn mono' : 'mono'}>{day(r.endAt)}</span> : <span className="placeholder-dash">—</span>}

@@ -125,6 +125,8 @@ function createMockApi(): Api {
     { id: relId(2), displayName: 'farmaciacentrale-wintech', status: 'active', autoExtendDuration: 'P180D', endDateTime: iso(-60 * 24 * 700), createdDateTime: iso(60 * 24 * 3), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: allRoles } },
     { id: relId(3), displayName: 'studiobianchi-wintech', status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: iso(60 * 5), customer: null, accessDetails: { unifiedRoles: allRoles } },
     { id: relId(4), displayName: 'wintechadmin', status: 'active', autoExtendDuration: 'PT0S', endDateTime: iso(-60 * 24 * 20), createdDateTime: iso(60 * 24 * 345), customer: { tenantId: '4a5b6c7d-0000-4000-8000-0000000000aa', displayName: 'Notaio Verdi' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
+    // la prova di prima con Farmacia Centrale, chiusa: nella pagina è una nota sotto la relazione buona
+    { id: relId(5), displayName: 'farmaciacentrale-prova', status: 'terminated', autoExtendDuration: 'PT0S', endDateTime: iso(60 * 24 * 40), createdDateTime: iso(60 * 24 * 400), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
   ];
   const gdapRows = (): GdapRow[] =>
     rels.map((raw) => {
@@ -300,7 +302,7 @@ function createMockApi(): Api {
           c = { id: crypto.randomUUID(), name, status: 'nuovo', createdAt: new Date().toISOString(), ...(tenantId ? { tenantId } : {}) };
           clients = [...clients, c];
         }
-        const raw: RawRelationship = { id: relId(rels.length + 1), displayName: relationshipName(c.name, rels.map((r) => r.displayName)), status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: new Date().toISOString(), customer: null, accessDetails: { unifiedRoles: allRoles } };
+        const raw: RawRelationship = { id: relId(rels.length + 1), displayName: relationshipName(c.name, rels.map((r) => r.displayName)), status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: new Date().toISOString(), customer: tenantId ? { tenantId, displayName: name } : null, accessDetails: { unifiedRoles: allRoles } };
         rels = [raw, ...rels];
         c.gdapId = raw.id;
         const rel = toRelationship(raw);

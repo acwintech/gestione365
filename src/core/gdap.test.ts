@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GDAP_ROLES, inviteUrl, relationshipBody, relationshipName, relationshipProblem, toRelationship, type RawRelationship } from './gdap';
+import { GDAP_ROLES, inviteUrl, relationGroups, relationshipBody, relationshipName, relationshipProblem, toRelationship, type RawRelationship } from './gdap';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const ALL = GDAP_ROLES.map((r) => ({ roleDefinitionId: r.id }));
@@ -81,5 +81,24 @@ describe('relazione letta da Graph', () => {
     const r = toRelationship(raw({ status: 'terminated' }), NOW);
     expect(r.phase).toBe('chiusa');
     expect(relationshipProblem(r)).toContain('chiusa');
+  });
+});
+
+describe('relationGroups', () => {
+  const T = 'fdb877dc-bfc3-452a-b599-67b21458317c';
+  const row = (id: string, phase: string, tenant: string | null, missing: string[] = [], endAt: string | null = null) =>
+    ({ id, phase, customerTenantId: tenant, missingAppRoles: missing, endAt, createdAt: null }) as Parameters<typeof relationGroups>[0][number];
+  it('una riga per cliente: la nuova in attesa davanti, la vecchia senza ruoli da chiudere, le chiuse a parte', () => {
+    const g = relationGroups([row('vecchia', 'attiva', T, ['Lettore globale']), row('chiusa', 'chiusa', T), row('nuova', 'in-attesa', T), row('altro', 'in-attesa', null)]);
+    expect(g).toHaveLength(2);
+    const c = g.find((x) => x.main.customerTenantId === T)!;
+    expect(c.main.id).toBe('nuova');
+    expect(c.old.map((r) => r.id)).toEqual(['vecchia']);
+    expect(c.closed.map((r) => r.id)).toEqual(['chiusa']);
+  });
+  it('attiva con i ruoli giusti batte tutto; fra due attive vince quella che scade dopo', () => {
+    const g = relationGroups([row('a', 'attiva', T, [], '2027-01-01T00:00:00Z'), row('b', 'attiva', T, [], '2028-01-01T00:00:00Z'), row('c', 'in-attesa', T)]);
+    expect(g[0].main.id).toBe('b');
+    expect(g[0].old.map((r) => r.id)).toEqual(['a', 'c']);
   });
 });

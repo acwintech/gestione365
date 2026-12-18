@@ -200,3 +200,42 @@ export function relationshipProblem(rel: GdapRelationship): string | null {
   if (rel.daysLeft !== null && rel.daysLeft <= 30) return `Scade tra ${Math.max(rel.daysLeft, 0)} giorni e non si rinnova da sola`;
   return null;
 }
+
+type GroupRow = Pick<GdapRelationship, 'id' | 'customerTenantId' | 'phase' | 'missingAppRoles' | 'endAt' | 'createdAt'>;
+
+/** Quanto è «buona» una relazione per rappresentare il cliente: prima le attive con i ruoli giusti, ultime le chiuse. */
+function groupRank(r: GroupRow): number {
+  const active = r.phase === 'attiva' || r.phase === 'in-scadenza';
+  if (active && !r.missingAppRoles.length) return 0;
+  if (r.phase === 'attivazione') return 1;
+  if (r.phase === 'in-attesa') return 2;
+  if (r.phase === 'bozza') return 3;
+  if (active) return 4;
+  return 5;
+}
+
+/** Le relazioni di un cliente: quella che lo rappresenta, le altre ancora aperte (da chiudere) e quante sono chiuse. */
+export interface RelationGroup<T> {
+  main: T;
+  /** altre relazioni non chiuse dello stesso tenant: quelle vecchie, da chiudere in Partner Center */
+  old: T[];
+  closed: T[];
+}
+
+/**
+ * Una riga per cliente: le relazioni si raggruppano per tenant (quelle in attesa senza tenant restano da sole). Con
+ * 100 e più clienti la tabella resta leggibile e la relazione vecchia non sembra un cliente in più.
+ */
+export function relationGroups<T extends GroupRow>(rows: readonly T[]): RelationGroup<T>[] {
+  const byKey = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = r.customerTenantId ?? `rel:${r.id}`;
+    byKey.set(k, [...(byKey.get(k) ?? []), r]);
+  }
+  const newer = (a: T, b: T) => Date.parse(b.endAt ?? b.createdAt ?? '') - Date.parse(a.endAt ?? a.createdAt ?? '') || 0;
+  return [...byKey.values()].map((list) => {
+    const sorted = [...list].sort((a, b) => groupRank(a) - groupRank(b) || newer(a, b));
+    const [main, ...rest] = sorted;
+    return { main, old: rest.filter((r) => r.phase !== 'chiusa'), closed: rest.filter((r) => r.phase === 'chiusa') };
+  });
+}

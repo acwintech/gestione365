@@ -1,7 +1,8 @@
 // Accesso partner (GDAP) condiviso tra le viste: l'account partner, le relazioni lette dal tenant CSP, i collegamenti
 // in corso. Fuori da React, come lib/tenant.ts: un collegamento resta in corso anche cambiando pagina.
 import { useSyncExternalStore } from 'react';
-import type { Client, GdapOverview, GdapRequestResult, PartnerStatus, Result } from '@shared/types';
+import type { Client, GdapOverview, GdapRequestResult, GdapRow, PartnerStatus, Result } from '@shared/types';
+import { relationGroups } from '@core/gdap';
 import { api } from './api';
 import { CLIENTS_CHANGED } from './mailboxes';
 
@@ -90,5 +91,10 @@ export async function linkRelationship(id: string): Promise<Result<Client>> {
 /** Quante cose chiedono attenzione nella pagina GDAP: clienti nuovi da collegare e relazioni con un problema. */
 export function attentionCount(o: GdapOverview | null): number {
   if (!o) return 0;
-  return o.newClients + o.rows.filter((r) => r.problem && (r.phase !== 'chiusa' || r.clientId)).length;
+  // per cliente, come la pagina: relazione principale con un problema, o una vecchia da chiudere accanto a quella attiva
+  const live = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
+  return (
+    o.newClients +
+    relationGroups(o.rows).filter((g) => (g.main.problem && (g.main.phase !== 'chiusa' || g.main.clientId)) || (live(g.main) && g.old.some(live))).length
+  );
 }
