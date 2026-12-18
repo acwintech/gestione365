@@ -51,7 +51,8 @@ export async function requestRelationship(token: string, clientName: string, exi
   try {
     await graphFetch(token, `${BASE}/${encodeURIComponent(created.id)}/requests`, { body: { action: 'lockForApproval' } });
   } catch (e) {
-    throw explain(e, `Relazione «${name}» creata ma non bloccata per l’approvazione (riprova da «Relazioni GDAP»)`);
+    // la relazione esiste già in Partner Center: chi chiama ne salva l'id, e la richiesta si riprova sullo stesso cliente
+    throw Object.assign(explain(e, `Relazione «${name}» creata ma non ancora pronta per il cliente: riprova con «Richiedi relazione GDAP» sullo stesso cliente`), { relationshipId: created.id });
   }
   return toRelationship({ ...created, status: 'approvalPending' });
 }

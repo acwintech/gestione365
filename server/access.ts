@@ -26,6 +26,8 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'clients.add': 'operator',
   'clients.rename': 'operator',
   'clients.remove': 'admin',
+  // collegare può voler dire dare il consenso dell'app nel tenant del cliente (via Partner Center): una scrittura
+  'clients.login': 'operator',
   'clients.setThresholds': 'operator',
   'clients.inviteAdmin': 'operator',
   'clients.createAdmin': 'operator',

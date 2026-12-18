@@ -19,7 +19,8 @@ interface Props {
 /** Il cliente della relazione è già collegato con l'account partner: niente da fare. */
 function isLinked(r: GdapRow, clients: Client[], partner: PartnerStatus | undefined): boolean {
   const c = r.clientId ? clients.find((x) => x.id === r.clientId) : undefined;
-  return !!c && c.gdapId === r.id && c.status === 'collegato' && !!partner?.upn && c.upn?.toLowerCase() === partner.upn.toLowerCase();
+  // per id, o per tenant: con due relazioni attive sullo stesso tenant (la nuova prima che scada la vecchia) sono collegate entrambe
+  return !!c && (c.gdapId === r.id || (!!r.customerTenantId && c.tenantId?.toLowerCase() === r.customerTenantId)) && c.status === 'collegato' && !!partner?.upn && c.upn?.toLowerCase() === partner.upn.toLowerCase();
 }
 
 const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza';
@@ -53,7 +54,8 @@ export function Gdap({ clients, onOpen }: Props) {
   const rows = p.overview?.rows ?? [];
   const toLink = rows.filter((r) => active(r) && !isLinked(r, clients, p.status) && !r.missingAppRoles.length);
   const pending = rows.filter((r) => r.phase === 'in-attesa' || r.phase === 'bozza' || r.phase === 'attivazione');
-  const problems = rows.filter((r) => r.problem && r.phase !== 'chiusa');
+  // una relazione chiusa conta solo se è ancora quella di un cliente (clientId c'è solo allora)
+  const problems = rows.filter((r) => r.problem && (r.phase !== 'chiusa' || r.clientId));
   const linked = rows.filter((r) => isLinked(r, clients, p.status)).length;
 
   const link = async (r: GdapRow) => {
@@ -97,7 +99,8 @@ export function Gdap({ clients, onOpen }: Props) {
         </div>
       </header>
 
-      <PartnerStrip status={p.status} />
+      {/* account e gruppo: nel portale solo per gli amministratori, che li gestiscono dal pannello */}
+      {(!isPortal || isAdmin) && <PartnerStrip status={p.status} />}
 
       {p.error && (
         <div className="alert" role="alert">
@@ -244,7 +247,7 @@ function PartnerStrip({ status }: { status: PartnerStatus }) {
     <div className="syncall">
       <div className="syncall__row">
         <span>
-          Account partner <b className="mono">{status.upn}</b>
+          {isPortal ? 'Account di servizio' : 'Account partner'} <b className="mono">{status.upn}</b>
           {status.group ? (
             <>
               {' '}

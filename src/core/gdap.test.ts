@@ -58,6 +58,12 @@ describe('relazione letta da Graph', () => {
     expect(r.inviteUrl).toBe(inviteUrl(r.id));
     expect(r.customerTenantId).toBeNull();
   });
+  it('bozza: niente link (il cliente non la può accettare), si dice come completarla', () => {
+    const r = toRelationship(raw({ status: 'created', customer: null }), NOW);
+    expect(r.phase).toBe('bozza');
+    expect(r.inviteUrl).toBeNull();
+    expect(relationshipProblem(r)).toMatch(/Richiedi relazione GDAP/);
+  });
   it('la prova di ieri: solo Amministratore globale, senza estensione, scade tra un anno', () => {
     const r = toRelationship(raw({ autoExtendDuration: 'PT0S', endDateTime: '2027-12-17T12:00:00Z', accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } }), NOW);
     expect(r.autoExtend).toBe(false);

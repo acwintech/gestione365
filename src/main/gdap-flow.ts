@@ -3,9 +3,9 @@
 // nell'app, account di servizio nel portale) e il database; l'accesso al cliente, dopo, lo fa ciascuno a modo suo.
 // Niente Electron: lo usa anche il portale.
 import type { GdapOverview } from '@shared/types';
-import { GDAP_GROUP, inviteText, PHASE_LABEL, relationshipProblem, type GdapRelationship } from '@core/gdap';
+import { GDAP_GROUP, inviteText, inviteUrl, PHASE_LABEL, relationshipProblem, type GdapRelationship } from '@core/gdap';
 import type { ClientRecord, Store } from './db';
-import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, requestRelationship, type PartnerGroup } from './graph-partner';
+import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, lockRelationship, requestRelationship, type PartnerGroup } from './graph-partner';
 
 /** Una scrittura registrata nella console del cliente, come le altre: prima «interrotta», poi con l'esito. */
 export async function loggedWrite<T>(store: Store, clientId: string, command: string, writes: string[], fn: () => Promise<T>, summary: (r: T) => string): Promise<T> {
@@ -20,9 +20,14 @@ export async function loggedWrite<T>(store: Store, clientId: string, command: st
   }
 }
 
-/** Il cliente dell'app di una relazione: per id della relazione, poi per tenant. */
-export function clientOf(rel: Pick<GdapRelationship, 'id' | 'customerTenantId'>, clients: ClientRecord[]): ClientRecord | undefined {
-  return clients.find((x) => x.gdapId === rel.id) ?? (rel.customerTenantId ? clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId) : undefined);
+/**
+ * Il cliente dell'app di una relazione: per id della relazione, poi per tenant. Una relazione chiusa vale solo per id:
+ * quella vecchia di un cliente che ne ha già una nuova non è più sua.
+ */
+export function clientOf(rel: Pick<GdapRelationship, 'id' | 'customerTenantId' | 'phase'>, clients: ClientRecord[]): ClientRecord | undefined {
+  const byId = clients.find((x) => x.gdapId === rel.id);
+  if (byId || rel.phase === 'chiusa' || !rel.customerTenantId) return byId;
+  return clients.find((x) => x.tenantId?.toLowerCase() === rel.customerTenantId);
 }
 
 /** Tutte le relazioni del partner, ognuna con il suo cliente (se c'è) e il problema; quanti clienti nuovi. */
@@ -45,20 +50,40 @@ export async function gdapRequest(token: string, store: Store, input: { name?: s
   const name = String(input?.name ?? '').trim();
   let c = input?.clientId ? store.getClient(input.clientId) : null;
   if (!c && !name) throw new Error('Il nome del cliente è obbligatorio');
-  if (c?.gdapId) throw new Error(`«${c.name}» ha già una relazione GDAP: la trovi in «Accesso partner»`);
-  const existing = (await listRelationships(token)).map((r) => r.name);
+  const all = await listRelationships(token);
+  const current = c?.gdapId ? all.find((r) => r.id === c!.gdapId) : undefined;
+  if (c && current) {
+    // bozza: la relazione c'è ma il cliente non la può ancora accettare, si ribloccano quella e basta
+    if (current.phase === 'bozza') {
+      const target = c;
+      await loggedWrite(store, c.id, `Graph (tenant CSP): relazione «${current.name}» pronta per il cliente${by ? ` · ${by}` : ''}`, ['POST …/requests (lockForApproval)'], () => lockRelationship(token, current.id), () => 'In attesa del cliente');
+      const rel = { ...current, phase: 'in-attesa' as const, inviteUrl: inviteUrl(current.id) };
+      return { relationship: rel, client: target, text: inviteText(rel, rel.inviteUrl!) };
+    }
+    // una nuova solo se quella di prima è chiusa (o non c'è più)
+    if (current.phase !== 'chiusa') throw new Error(`«${c.name}» ha già la relazione GDAP «${current.name}» (${PHASE_LABEL[current.phase]}): la trovi in «Accesso partner»`);
+  }
+  const existing = all.map((r) => r.name);
+  const created = !c;
   if (!c) c = store.addClient(name);
   const target = c;
-  const rel = await loggedWrite(
-    store,
-    target.id,
-    `Graph (tenant CSP): nuova relazione GDAP per «${target.name}»${target.tenantId ? ` (solo tenant ${target.tenantId})` : ''}, 10 ruoli, 730 giorni, estensione automatica${by ? ` · ${by}` : ''}`,
-    ['POST /tenantRelationships/delegatedAdminRelationships', 'POST …/requests (lockForApproval)'],
-    () => requestRelationship(token, target.name, existing, target.tenantId),
-    (r) => `Relazione «${r.name}» in attesa del cliente`,
-  );
-  c = store.updateClient(target.id, { gdapId: rel.id });
-  return { relationship: rel, client: c, text: inviteText(rel, rel.inviteUrl!) };
+  try {
+    const rel = await loggedWrite(
+      store,
+      target.id,
+      `Graph (tenant CSP): nuova relazione GDAP per «${target.name}»${target.tenantId ? ` (solo tenant ${target.tenantId})` : ''}, 10 ruoli, 730 giorni, estensione automatica${by ? ` · ${by}` : ''}`,
+      ['POST /tenantRelationships/delegatedAdminRelationships', 'POST …/requests (lockForApproval)'],
+      () => requestRelationship(token, target.name, existing, target.tenantId),
+      (r) => `Relazione «${r.name}» in attesa del cliente`,
+    );
+    c = store.updateClient(target.id, { gdapId: rel.id });
+    return { relationship: rel, client: c, text: inviteText(rel, rel.inviteUrl!) };
+  } catch (e) {
+    const id = (e as { relationshipId?: string }).relationshipId;
+    if (id) store.updateClient(target.id, { gdapId: id }); // creata ma non bloccata: resta sul cliente, si riprova da lì
+    else if (created) store.removeClient(target.id); // nessuna relazione: il cliente appena creato non serve
+    throw e;
+  }
 }
 
 /**
@@ -77,9 +102,14 @@ export async function gdapPrepareLink(token: string, store: Store, relationshipI
   const g = group ?? (await findGdapGroup(token));
   if (!g) throw new Error(`Nel tenant CSP manca il gruppo di sicurezza «${GDAP_GROUP}»: crealo in Entra e mettici gli account che lavorano sui clienti`);
 
-  let c = clientOf(rel, store.listClients());
+  const all = store.listClients();
+  let c = clientOf(rel, all);
   if (c?.tenantId && c.tenantId.toLowerCase() !== rel.customerTenantId)
     throw new Error(`La relazione «${rel.name}» l’ha accettata il tenant ${rel.customerName ?? rel.customerTenantId}, non quello di «${c.name}»`);
+  // il cliente della richiesta non ha ancora il tenant, ma quel tenant è già un altro cliente: niente doppioni
+  const other = all.find((x) => x.id !== c?.id && x.tenantId?.toLowerCase() === rel.customerTenantId);
+  if (c && other)
+    throw new Error(`Il tenant che ha accettato «${rel.name}» è già il cliente «${other.name}»: rimuovi «${c.name}» (creato con la richiesta) e premi di nuovo «Collega»`);
   if (!c) c = store.addClient(rel.customerName ?? rel.name);
   c = store.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
 

@@ -78,7 +78,8 @@ export function registerIpc(store: Store, dataDir: string) {
     if (conflict) {
       // Token e cookie appena ottenuti sono di un altro tenant: via entrambi, così né le letture né i
       // portali di questo cliente possono finire lì. L'account resta se è quello di un cliente esistente.
-      await getAuth().forget(c, all.some((x) => x.homeAccountId === r.homeAccountId) ? undefined : r.homeAccountId);
+      const keep = r.homeAccountId === setting('partnerHomeAccountId') || all.some((x) => x.homeAccountId === r.homeAccountId);
+      await getAuth().forget(c, keep ? undefined : r.homeAccountId);
       throw new Error(conflict);
     }
     closeConsole(c.id); // la sessione aperta è del login di prima (forse di un altro admin)
@@ -169,13 +170,15 @@ export function registerIpc(store: Store, dataDir: string) {
   });
   handle('clients:consent', async (id: string) => {
     const c = store.getClient(id);
-    if (c.gdapId && !c.tenantId && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    // relazione richiesta e non ancora collegata: prima i ruoli al gruppo, poi l'accesso (gdapLink fa tutto)
+    if (c.gdapId && (!c.tenantId || c.status === 'nuovo') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
     if (viaGdap(c)) return gdapConnect(c, true);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().consentAndLogin(c), true));
   });
   handle('clients:login', async (id: string) => {
     const c = store.getClient(id);
-    if (c.gdapId && !c.tenantId && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
+    // relazione richiesta e non ancora collegata: prima i ruoli al gruppo, poi l'accesso (gdapLink fa tutto)
+    if (c.gdapId && (!c.tenantId || c.status === 'nuovo') && setting('partnerHomeAccountId')) return gdapLink(c.gdapId);
     if (viaGdap(c)) return gdapConnect(c, false);
     return withAuthErrors(c, async () => afterLogin(c, await getAuth().login(c), false));
   });
@@ -273,7 +276,10 @@ export function registerIpc(store: Store, dataDir: string) {
     const prev = setting('partnerHomeAccountId');
     if (prev && prev !== r.homeAccountId) {
       // un altro account partner: i clienti collegati col vecchio vanno ricollegati
-      for (const c of store.listClients()) if (c.homeAccountId === prev) store.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account partner cambiato: ricollega il cliente' });
+      // (i clienti GDAP perdono il vecchio account: «Ricollega» li riapre in silenzio con il nuovo, senza login)
+      for (const c of store.listClients())
+        if (c.homeAccountId === prev)
+          store.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account partner cambiato: ricollega il cliente', ...(c.gdapId ? { homeAccountId: undefined } : {}) });
     }
     store.setSetting('partnerHomeAccountId', r.homeAccountId);
     store.setSetting('partnerUpn', r.upn);

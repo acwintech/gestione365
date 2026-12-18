@@ -469,7 +469,27 @@ nuovo: spuntare «per conto dell'organizzazione», così vale anche per l'accoun
 relazioni; «Collega» su Steca (già collegata, ma con `gdapId` vuoto: la riga deve risultare da collegare e il
 collegamento non deve rompere nulla); una richiesta nuova su un cliente scelto da Andrea.
 
+**Revisione del flusso (18/12/2026, pomeriggio)** — corretti dopo la prova sul portale con Steca:
+- **Token del tenant sbagliato**: MSAL dava dalla cache il token del tenant CSP al posto di quello del cliente (il
+  portale leggeva licenze e utenti del tenant CSP). Ora il claim `tid` si controlla sempre (`tokenForTenant`,
+  `tokenTenant`) e se non torna si chiede un token nuovo; Exchange invece prende già il tenant dal token (verificato).
+- Il gruppo `GDAP-Gestione365` nel portale è salvato nel database (prima si perdeva a ogni riavvio).
+- Cliente creato da «Nuova richiesta» e non ancora accettato: «Collega» (intestazione, guida, menu) passa sempre da
+  ruoli al gruppo → accesso; il consenso non ripiega più sul tenant WinTech; si può rinominare e togliere.
+- Tenant già di un altro cliente: niente doppione, messaggio con cosa togliere.
+- Richiesta non riuscita: cliente nuovo tolto se la relazione non c'è; se la relazione è rimasta in **bozza** il suo id
+  resta sul cliente e «Richiedi relazione GDAP» la completa (la bozza non ha più il link, che non funzionerebbe).
+- Relazione **chiusa** di un cliente: segnalata fra i problemi e si può chiederne una nuova sullo stesso cliente.
+- Due relazioni attive sullo stesso tenant: entrambe collegate (niente «ping-pong» in «Collega tutti»).
+- Portale: collegare un cliente (`clients.login`) richiede il ruolo operatore (può dare il consenso nel tenant);
+  «Aggiorna tutti» salta i clienti mai collegati; la fascia account/gruppo in «Accesso partner» solo agli amministratori.
+- App Mac: cambiando account partner i clienti GDAP si ricollegano in silenzio col nuovo; un login finito sul tenant
+  sbagliato non toglie più l'account partner dalla cache.
+
 **Ancora da fare**
+- **WinTech nel portale** (tenant aziendale `wintechsrl.it`): manca il consenso dell'app, lo può dare solo un
+  Amministratore globale di quel tenant (Andrea non lo è). Non c'è una via GDAP: «WINTECH SRL (SAAS)» in Partner
+  Center è un altro tenant.
 - **Consenso in blocco** via API di Partner Center (`applicationconsents`): non serve per ora, il consenso via GDAP
   è un clic per cliente ed è automatico in «Collega».
 - Sui clienti GDAP *Aggiungi amministratore globale* va nascosto o spiegato (il modello non ha Privileged Role

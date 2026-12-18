@@ -442,7 +442,12 @@ app.get('/consenso', (req, res) => {
   let tenant: string | undefined;
   if (id) {
     const c = data.listClients().find((x) => x.id === id);
-    if (c?.tenantId && c.tenantId.toLowerCase() !== cfg.tenantId.toLowerCase()) tenant = c.tenantId;
+    // un cliente che non c'è o senza tenant (richiesta GDAP non ancora accettata) non ripiega sul tenant WinTech
+    if (!c?.tenantId) {
+      log('consent_refused', { upn: a.user.upn, cliente: id });
+      return void res.redirect('/');
+    }
+    if (c.tenantId.toLowerCase() !== cfg.tenantId.toLowerCase()) tenant = c.tenantId;
   }
   const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true, ...(tenant ? { tenant } : {}) };
   res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));

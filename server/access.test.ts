@@ -72,6 +72,7 @@ describe('ruoli del portale', () => {
     assert.equal(rpcNeeds('mailboxes', 'sync'), 'reader');
     assert.equal(rpcNeeds('clients', 'add'), 'operator');
     assert.equal(rpcNeeds('clients', 'remove'), 'admin');
+    assert.equal(rpcNeeds('clients', 'login'), 'operator'); // collegare un cliente GDAP può dare il consenso nel suo tenant
     assert.equal(rpcNeeds('constructor', 'x'), 'reader');
     assert.ok(allowed('admin', 'operator'));
     assert.ok(allowed('operator', 'operator'));

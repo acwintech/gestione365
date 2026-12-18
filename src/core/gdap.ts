@@ -155,7 +155,8 @@ export function toRelationship(r: RawRelationship, now = Date.now()): GdapRelati
     roles,
     missingAppRoles: GDAP_ROLES.filter((x) => x.app && !have.has(x.id)).map((x) => x.name),
     extraRoles: roles.filter((id) => !GDAP_ROLES.some((x) => x.id === id)).map(roleName),
-    inviteUrl: phase === 'in-attesa' || phase === 'bozza' ? inviteUrl(r.id) : null,
+    // una bozza il cliente non la può accettare: il link vale solo dopo il blocco per l'approvazione
+    inviteUrl: phase === 'in-attesa' ? inviteUrl(r.id) : null,
     daysLeft: Number.isFinite(end) && !autoExtend ? Math.ceil((end - now) / 86_400_000) : null,
   };
 }
@@ -193,6 +194,7 @@ export function inviteText(rel: Pick<GdapRelationship, 'name'>, url: string): st
 /** Cosa manca a una relazione per lavorare sul cliente, dal punto di vista dell'operatore (null = niente). */
 export function relationshipProblem(rel: GdapRelationship): string | null {
   if (rel.phase === 'chiusa') return 'Relazione chiusa: per lavorare sul cliente ne serve una nuova';
+  if (rel.phase === 'bozza') return 'Richiesta non finita: il cliente non la può ancora accettare. Sul cliente, ⋯ → «Richiedi relazione GDAP» la completa';
   if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza') return null;
   if (rel.missingAppRoles.length) return `Mancano ruoli che servono all’app: ${rel.missingAppRoles.join(', ')}. Serve una relazione nuova`;
   if (rel.daysLeft !== null && rel.daysLeft <= 30) return `Scade tra ${Math.max(rel.daysLeft, 0)} giorni e non si rinnova da sola`;

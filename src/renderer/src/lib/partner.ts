@@ -90,5 +90,5 @@ export async function linkRelationship(id: string): Promise<Result<Client>> {
 /** Quante cose chiedono attenzione nella pagina GDAP: clienti nuovi da collegare e relazioni con un problema. */
 export function attentionCount(o: GdapOverview | null): number {
   if (!o) return 0;
-  return o.newClients + o.rows.filter((r) => r.problem && r.phase !== 'chiusa').length;
+  return o.newClients + o.rows.filter((r) => r.problem && (r.phase !== 'chiusa' || r.clientId)).length;
 }

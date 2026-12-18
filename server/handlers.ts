@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs';
 import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
 import { parseTenantInput } from '@core/clients';
+import { GDAP_GROUP } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -17,6 +18,7 @@ import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
 import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
+import { findGdapGroup } from '../src/main/graph-partner';
 import { grantAppConsent, PARTNER_CENTER_SCOPES } from '../src/main/partner-center';
 import type { ServiceAccount } from './partner.ts';
 import type { UserRole } from './db.ts';
@@ -104,10 +106,11 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     }
   }
 
-  function client(id: unknown): ClientRecord {
+  /** Il cliente; con `anyTenant` anche senza tenant (richiesta GDAP non ancora accettata): per rinominarlo o toglierlo. */
+  function client(id: unknown, anyTenant = false): ClientRecord {
     if (typeof id !== 'string') throw new Error('Cliente non valido');
     const c = data.getClient(id);
-    if (!c.tenantId) throw new Error('Cliente senza tenant');
+    if (!c.tenantId && !anyTenant) throw new Error('Cliente senza tenant');
     return c;
   }
 
@@ -169,7 +172,8 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       let patch: Partial<ClientRecord> = {
         status: 'collegato',
         lastError: undefined,
-        upn: exoUpn(ctx, c),
+        // l'account con cui si apre: per i clienti GDAP quello di servizio; WinTech lo apre ogni utente col suo
+        ...(viaService(c) ? { upn: exoUpn(ctx, c) } : {}),
         ...(force ? { loggedAt: new Date().toISOString() } : {}),
         ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }),
       };
@@ -198,7 +202,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         return toPublic(data.updateClient(c.id, { tenantId }));
       },
       rename: (ctx: Ctx, id: string, name: string) => {
-        const c = client(id);
+        const c = client(id, true);
         const clean = String(name ?? '').trim();
         if (!clean) throw new Error('Il nome del cliente è obbligatorio');
         ctx.log('cliente rinominato', `${c.name} → ${clean}`);
@@ -206,22 +210,25 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       },
       remove: (ctx: Ctx, id: string) => {
         admin(ctx);
-        const c = client(id);
-        if (!viaService(c)) throw new Error('Il tenant WinTech resta sempre nel portale');
+        const c = client(id, true);
+        if (c.tenantId && !viaService(c)) throw new Error('Il tenant WinTech resta sempre nel portale');
         data.removeClient(c.id);
         reports.delete(c.id);
         ctx.log('cliente rimosso', c.name);
         return true as const;
       },
       login: async (ctx: Ctx, id: string) => {
-        const c = client(id);
+        const c = client(id, true);
+        // relazione richiesta e non ancora collegata: ruoli al gruppo, poi l'accesso (come «Collega» in Accesso partner)
+        if (c.gdapId && (!c.tenantId || c.status === 'nuovo')) return linkGdap(ctx, c.gdapId);
+        if (!c.tenantId) throw new Error('Cliente senza tenant');
         if (!viaService(c)) throw Object.assign(new Error('Serve un nuovo accesso al portale'), { code: 'relogin' });
         return connectGdap(ctx, c);
       },
       verify: (ctx: Ctx, id: string) => verify(ctx, client(id), true),
       renewAll: async (ctx: Ctx) => {
         for (const c of data.listClients()) {
-          if (!c.tenantId) continue;
+          if (!c.tenantId || c.status === 'nuovo') continue; // mai collegati: resta la guida al collegamento
           await verify(ctx, c, false).catch(() => {}); // l'esito resta nello stato del cliente
         }
         return data.listClients().map(toPublic);
@@ -381,12 +388,16 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       disconnect: (ctx: Ctx) => {
         admin(ctx);
         needService().unlink();
-        group = null;
+        saveGroup(null);
         for (const c of data.listClients()) if (viaService(c) && c.status === 'collegato') data.updateClient(c.id, { status: 'da-ricollegare', lastError: 'Account di servizio scollegato' });
         ctx.log('account di servizio scollegato');
         return partnerStatus();
       },
-      relationships: async (): Promise<GdapOverview> => gdapOverview(await partnerGraph(), data.listClients()),
+      relationships: async (): Promise<GdapOverview> => {
+        const token = await partnerGraph();
+        if (!savedGroup()) saveGroup(await findGdapGroup(token)); // la prima volta, o dopo «Scollega»
+        return gdapOverview(token, data.listClients());
+      },
       // Nuova relazione e link per il cliente: l'account di servizio è Agente amministratore in Partner Center.
       request: async (ctx: Ctx, input: { name?: string; clientId?: string }): Promise<GdapRequestResult> => {
         const r = await gdapRequest(await partnerGraph(), data, input ?? {}, ctx.user.upn);
@@ -394,12 +405,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         return { ...r, client: toPublic(r.client) };
       },
       // Collega una relazione attiva: ruoli al gruppo se mancano, cliente nel portale, accesso con l'account di servizio.
-      link: async (ctx: Ctx, relationshipId: string): Promise<Client> => {
-        const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, group, ctx.user.upn);
-        group = g;
-        ctx.log('relazione GDAP collegata', c.name);
-        return connectGdap(ctx, c);
-      },
+      link: (ctx: Ctx, relationshipId: string): Promise<Client> => linkGdap(ctx, relationshipId),
     },
     console: {
       status: notYet(NOT_YET.console),
@@ -412,7 +418,15 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   } satisfies Record<string, Record<string, Handler>>;
 
   // ---------- accesso partner ----------
-  let group: { id: string; name: string } | null = null;
+  // Il gruppo che riceve i ruoli delle relazioni: nel database, così resta dopo un riavvio del server.
+  function savedGroup(): { id: string; name: string } | null {
+    const id = data.getSetting('partnerGroupId');
+    return id ? { id, name: data.getSetting('partnerGroupName') || GDAP_GROUP } : null;
+  }
+  function saveGroup(g: { id: string; name: string } | null): void {
+    data.setSetting('partnerGroupId', g?.id ?? '');
+    data.setSetting('partnerGroupName', g?.name ?? '');
+  }
 
   function admin(ctx: Ctx): void {
     if (ctx.role !== 'admin') throw new Error('Solo gli amministratori del portale');
@@ -439,6 +453,13 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
    * senza finestre con l'API di Partner Center; se Microsoft rifiuta, resta il consenso dalla pagina Microsoft
    * («Consenso» sulla scheda del cliente) e il motivo va nel registro.
    */
+  async function linkGdap(ctx: Ctx, relationshipId: string): Promise<Client> {
+    const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, savedGroup(), ctx.user.upn);
+    saveGroup(g);
+    ctx.log('relazione GDAP collegata', c.name);
+    return connectGdap(ctx, c);
+  }
+
   async function connectGdap(ctx: Ctx, c: ClientRecord): Promise<Client> {
     try {
       return await verify(ctx, c, true);
@@ -483,7 +504,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   function partnerStatus(): PartnerStatus {
     if (!service) return { upn: null, tenantId: null, group: null, error: 'Accesso partner non configurato sul server (PARTNER_TENANT_ID, PARTNER_KEY)' };
     const s = service.status();
-    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group, error: null, linkedBy: s?.linkedBy ?? null, linkedAt: s?.linkedAt ?? null };
+    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group: savedGroup(), error: null, linkedBy: s?.linkedBy ?? null, linkedAt: s?.linkedAt ?? null };
   }
 
   async function tenantOf(input: string): Promise<string> {

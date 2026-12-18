@@ -125,6 +125,8 @@ export class Tokens {
       r = await app.acquireTokenSilent({ ...req, forceRefresh });
       const tid = r?.accessToken ? tokenTenant(r.accessToken) : null;
       if (tid && tid !== tenantId.toLowerCase()) r = await app.acquireTokenSilent({ ...req, forceRefresh: true });
+      const again = r?.accessToken ? tokenTenant(r.accessToken) : null;
+      if (again && again !== tenantId.toLowerCase()) throw new AuthError('Microsoft ha dato un token di un altro tenant: esci e rientra nel portale', 'login-required');
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {
         const consent = e.errorCode === 'consent_required' || String(e.errorMessage).includes('AADSTS65001');

@@ -42,6 +42,8 @@ interface Props {
 export function ClientView({ client, state, tab, onTab, onRename, onRemove, onThresholds, onGdapRequest }: Props) {
   const busy = state.busy[client.id];
   const canWork = useCan('operator');
+  // relazione GDAP chiusa o rimasta in bozza: se ne può chiedere (o completare) una sullo stesso cliente
+  const gdapPhase = usePartner().overview?.rows.find((r) => r.id === client.gdapId)?.phase;
   const canRemove = useCan('admin');
   const linked = client.status === 'collegato';
 
@@ -91,7 +93,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
                 <button onClick={() => (close(), state.consent(client.id))} disabled={!!busy}>
                   <ShieldCheck size={14} /> Ripeti consenso admin
                 </button>
-                {canWork && !client.gdapId && (
+                {canWork && (!client.gdapId || gdapPhase === 'chiusa' || gdapPhase === 'bozza') && (
                   <button onClick={() => (close(), onGdapRequest())} title="Crea la relazione GDAP e il link da mandare al cliente">
                     <Handshake size={14} /> Richiedi relazione GDAP…
                   </button>
@@ -143,7 +145,8 @@ const needsConsent = (c: Client) => isPortal && !c.consentAt;
 
 function ConnectButton({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
   const isNew = client.status === 'nuovo';
-  const consent = isNew || needsConsent(client);
+  // un cliente GDAP si collega con l'account partner (login silenzioso, ed eventuale consenso, li fa il main/server)
+  const consent = !client.gdapId && (isNew || needsConsent(client));
   const working = busy === 'consent' || busy === 'login';
   return (
     <button className="btn btn--primary" disabled={!!busy} onClick={() => (consent ? state.consent(client.id) : state.login(client.id))}>
