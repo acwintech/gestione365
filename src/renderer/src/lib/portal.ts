@@ -8,10 +8,22 @@ export const isPortal = import.meta.env.VITE_PORTAL === '1';
 
 if (isPortal) document.documentElement.classList.add('web-portal');
 
+/** Ruoli degli utenti del portale (server/access.ts), dal più basso al più alto. */
+export type PortalRole = 'reader' | 'operator' | 'admin';
+export const PORTAL_ROLES: readonly PortalRole[] = ['reader', 'operator', 'admin'];
+export const ROLE_LABEL: Record<PortalRole, string> = { reader: 'sola lettura', operator: 'operatore', admin: 'amministratore' };
+export const ROLE_HINT: Record<PortalRole, string> = {
+  reader: 'vede tutto e lancia gli aggiornamenti',
+  operator: 'in più aggiunge e collega clienti (GDAP), dà i consensi, accetta segnalazioni, cambia soglie e prezzi',
+  admin: 'in più il pannello amministrativo: utenti e ruoli, account partner, registro; rimuove clienti',
+};
+/** `role` basta per `need`? Solo per mostrare o nascondere: il controllo vero lo fa il server. */
+export const canDo = (role: PortalRole | undefined, need: PortalRole) => !!role && PORTAL_ROLES.indexOf(role) >= PORTAL_ROLES.indexOf(need);
+
 export interface PortalUser {
   upn: string;
   name: string;
-  role: 'admin' | 'operator';
+  role: PortalRole;
   expiresAt: string;
   /** token anti-CSRF da rimandare nelle scritture */
   csrf: string;
@@ -19,6 +31,7 @@ export interface PortalUser {
 
 export interface Operator {
   upn: string;
+  role: PortalRole;
   addedBy: string;
   addedAt: string;
   lastLogin: string | null;
@@ -79,7 +92,8 @@ export async function rpc<T>(group: string, method: string, args: unknown[] = []
 
 export const portalUsers = {
   list: () => call<UsersView>('GET', '/api/utenti'),
-  add: (upn: string) => call<UsersView>('POST', '/api/utenti', { upn }),
+  add: (upn: string, role: PortalRole) => call<UsersView>('POST', '/api/utenti', { upn, role }),
+  setRole: (upn: string, role: PortalRole) => call<UsersView>('POST', `/api/utenti/${encodeURIComponent(upn)}/ruolo`, { role }),
   remove: (upn: string) => call<UsersView>('DELETE', `/api/utenti/${encodeURIComponent(upn)}`),
 };
 
@@ -89,6 +103,15 @@ export function usePortalUser(): PortalUser | null {
     void fetchMe().then(setUser);
   }, []);
   return user;
+}
+
+/**
+ * Il ruolo basta per `need`? Nell'app Mac sempre sì; nel portale secondo l'utente entrato (finché non si sa, no).
+ * Serve a nascondere i bottoni che il server rifiuterebbe.
+ */
+export function useCan(need: PortalRole): boolean {
+  const user = usePortalUser();
+  return !isPortal || canDo(user?.role, need);
 }
 
 /** Nel browser due gradini in più dell'app Mac: sui monitor esterni senza Retina il testo rende più piccolo. */

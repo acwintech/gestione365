@@ -6,8 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
+/** Ruolo di un utente del portale. Gli amministratori del file di configurazione sono sempre «admin». */
+export type UserRole = 'admin' | 'operator' | 'reader';
+export const USER_ROLES: readonly UserRole[] = ['reader', 'operator', 'admin'];
+
 export interface Operator {
   upn: string;
+  role: UserRole;
   addedBy: string;
   addedAt: string;
   lastLogin: string | null;
@@ -18,6 +23,11 @@ export interface LogEntry {
   who: string;
   action: string;
   detail: string;
+}
+
+/** Un valore del database che non è un ruolo noto vale il ruolo più basso: meglio un permesso in meno. */
+function asRole(v: unknown): UserRole {
+  return v === 'admin' || v === 'operator' || v === 'reader' ? v : 'reader';
 }
 
 export interface ServiceAccountRow {
@@ -57,6 +67,7 @@ export class Store {
         dati TEXT NOT NULL,
         aggiornato_il TEXT NOT NULL
       );
+      -- (ruolo degli utenti: colonna aggiunta qui sotto se il database è di prima)
       -- l'account di servizio del tenant CSP (GDAP): una riga sola, cache MSAL cifrata con PARTNER_KEY
       CREATE TABLE IF NOT EXISTS account_servizio (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -69,14 +80,17 @@ export class Store {
         aggiornato_il TEXT NOT NULL
       );
     `);
+    const cols = this.db.prepare('PRAGMA table_info(operatori)').all().map((r) => String(r.name));
+    if (!cols.includes('ruolo')) this.db.exec("ALTER TABLE operatori ADD COLUMN ruolo TEXT NOT NULL DEFAULT 'operator'");
   }
 
   operators(): Operator[] {
     return this.db
-      .prepare('SELECT upn, aggiunto_da, aggiunto_il, ultimo_accesso FROM operatori ORDER BY upn')
+      .prepare('SELECT upn, ruolo, aggiunto_da, aggiunto_il, ultimo_accesso FROM operatori ORDER BY upn')
       .all()
       .map((r) => ({
         upn: String(r.upn),
+        role: asRole(r.ruolo),
         addedBy: String(r.aggiunto_da),
         addedAt: String(r.aggiunto_il),
         lastLogin: r.ultimo_accesso == null ? null : String(r.ultimo_accesso),
@@ -87,12 +101,23 @@ export class Store {
     return this.db.prepare('SELECT 1 FROM operatori WHERE upn = ?').get(upn.toLowerCase()) !== undefined;
   }
 
+  /** Ruolo di un utente nel database, null se non c'è. */
+  userRole(upn: string): UserRole | null {
+    const r = this.db.prepare('SELECT ruolo FROM operatori WHERE upn = ?').get(upn.toLowerCase());
+    return r ? asRole(r.ruolo) : null;
+  }
+
   /** false se c'era già. */
-  addOperator(upn: string, by: string, now = new Date()): boolean {
+  addOperator(upn: string, by: string, now = new Date(), role: UserRole = 'operator'): boolean {
     const r = this.db
-      .prepare('INSERT OR IGNORE INTO operatori (upn, aggiunto_da, aggiunto_il) VALUES (?, ?, ?)')
-      .run(upn.toLowerCase(), by.toLowerCase(), now.toISOString());
+      .prepare('INSERT OR IGNORE INTO operatori (upn, ruolo, aggiunto_da, aggiunto_il) VALUES (?, ?, ?, ?)')
+      .run(upn.toLowerCase(), role, by.toLowerCase(), now.toISOString());
     return r.changes > 0;
+  }
+
+  /** false se l'utente non c'è. */
+  setRole(upn: string, role: UserRole): boolean {
+    return this.db.prepare('UPDATE operatori SET ruolo = ? WHERE upn = ?').run(role, upn.toLowerCase()).changes > 0;
   }
 
   /** false se non c'era. Con l'accesso se ne vanno anche i suoi token Microsoft. */

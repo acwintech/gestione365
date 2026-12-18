@@ -16,8 +16,10 @@ import { NOTE_MAX } from '@core/accept';
 import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
-import { gdapOverview, gdapPrepareLink, gdapRequest } from '../src/main/gdap-flow';
+import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
+import { grantAppConsent, PARTNER_CENTER_SCOPES } from '../src/main/partner-center';
 import type { ServiceAccount } from './partner.ts';
+import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
 import { runScript, type PwshPaths } from '../src/main/exchange';
@@ -28,7 +30,7 @@ declare const __APP_VERSION__: string;
 
 export interface Ctx {
   user: SessionUser;
-  role: 'admin' | 'operator';
+  role: UserRole;
   /** Registro del portale: chi ha fatto cosa. */
   log(action: string, detail?: string): void;
 }
@@ -181,7 +183,6 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       list: () => data.listClients().map(toPublic),
       // Un cliente GDAP a mano: nome e tenant (dominio o ID). Si collega poi con l'account di servizio.
       add: async (ctx: Ctx, name: string, tenant?: string) => {
-        admin(ctx);
         needService();
         const clean = String(name ?? '').trim();
         if (!clean) throw new Error('Il nome del cliente è obbligatorio');
@@ -191,7 +192,6 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         return toPublic(data.updateClient(c.id, { tenantId }));
       },
       rename: (ctx: Ctx, id: string, name: string) => {
-        admin(ctx);
         const c = client(id);
         const clean = String(name ?? '').trim();
         if (!clean) throw new Error('Il nome del cliente è obbligatorio');
@@ -210,7 +210,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       login: async (ctx: Ctx, id: string) => {
         const c = client(id);
         if (!viaService(c)) throw Object.assign(new Error('Serve un nuovo accesso al portale'), { code: 'relogin' });
-        return verify(ctx, c, true);
+        return connectGdap(ctx, c);
       },
       verify: (ctx: Ctx, id: string) => verify(ctx, client(id), true),
       renewAll: async (ctx: Ctx) => {
@@ -383,18 +383,16 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       relationships: async (): Promise<GdapOverview> => gdapOverview(await partnerGraph(), data.listClients()),
       // Nuova relazione e link per il cliente: l'account di servizio è Agente amministratore in Partner Center.
       request: async (ctx: Ctx, input: { name?: string; clientId?: string }): Promise<GdapRequestResult> => {
-        admin(ctx);
         const r = await gdapRequest(await partnerGraph(), data, input ?? {}, ctx.user.upn);
         ctx.log('richiesta GDAP', `${r.client.name} · ${r.relationship.name}`);
         return { ...r, client: toPublic(r.client) };
       },
       // Collega una relazione attiva: ruoli al gruppo se mancano, cliente nel portale, accesso con l'account di servizio.
       link: async (ctx: Ctx, relationshipId: string): Promise<Client> => {
-        admin(ctx);
         const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, group, ctx.user.upn);
         group = g;
         ctx.log('relazione GDAP collegata', c.name);
-        return verify(ctx, c, true);
+        return connectGdap(ctx, c);
       },
     },
     console: {
@@ -430,10 +428,56 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     return token;
   }
 
+  /**
+   * Accesso a un cliente GDAP con l'account di servizio. Se nel suo tenant manca il consenso dell'app si PROVA a darlo
+   * senza finestre con l'API di Partner Center; se Microsoft rifiuta, resta il consenso dalla pagina Microsoft
+   * («Consenso» sulla scheda del cliente) e il motivo va nel registro.
+   */
+  async function connectGdap(ctx: Ctx, c: ClientRecord): Promise<Client> {
+    try {
+      return await verify(ctx, c, true);
+    } catch (e) {
+      if (!(e instanceof AuthError && e.code === 'consent-required')) throw e;
+      const s = needService();
+      const why = (err: unknown) => (err as Error).message.slice(0, 200);
+      let token: string;
+      try {
+        token = await s.token(s.tenantId, PARTNER_CENTER_SCOPES);
+      } catch (err) {
+        ctx.log('consenso via Partner Center non provato', `${c.name} · ${why(err)}`);
+        throw e;
+      }
+      try {
+        const outcome = await loggedWrite(
+          data,
+          c.id,
+          `Partner Center: consenso dell’app nel tenant ${c.tenantId} senza finestre (prova) · ${ctx.user.upn}`,
+          ['POST /v1/customers/{tenant}/applicationconsents'],
+          () => grantAppConsent(token, c.tenantId!, opts.clientId),
+          (o) => (o === 'creato' ? 'Consenso creato' : 'Consenso già presente'),
+        );
+        ctx.log('consenso via Partner Center', `${c.name} · ${outcome}`);
+      } catch (err) {
+        ctx.log('consenso via Partner Center non riuscito', `${c.name} · ${why(err)}`);
+        throw new AuthError(`${e.message} (Prova senza finestre non riuscita: ${why(err)})`, 'consent-required');
+      }
+      // Microsoft rende attivi i permessi in qualche secondo
+      for (let i = 0; i < 4; i++) {
+        await new Promise((r) => setTimeout(r, 5000));
+        try {
+          return await verify(ctx, c, true);
+        } catch (err) {
+          if (!(err instanceof AuthError && err.code === 'consent-required')) throw err;
+        }
+      }
+      throw new AuthError('Consenso dato via Partner Center, ma Microsoft non dà ancora i permessi: riprova tra un minuto con «Verifica»', 'consent-required');
+    }
+  }
+
   function partnerStatus(): PartnerStatus {
     if (!service) return { upn: null, tenantId: null, group: null, error: 'Accesso partner non configurato sul server (PARTNER_TENANT_ID, PARTNER_KEY)' };
     const s = service.status();
-    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group, error: null };
+    return { upn: s?.upn ?? null, tenantId: s?.tenantId ?? service.tenantId, group, error: null, linkedBy: s?.linkedBy ?? null, linkedAt: s?.linkedAt ?? null };
   }
 
   async function tenantOf(input: string): Promise<string> {

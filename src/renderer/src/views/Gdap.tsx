@@ -7,7 +7,7 @@ import { PHASE_LABEL, GDAP_GROUP } from '@core/gdap';
 import { CopyButton, CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
-import { isPortal } from '@/lib/portal';
+import { isPortal, useCan } from '@/lib/portal';
 import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
 import { Stat } from './Mailboxes';
 
@@ -27,6 +27,8 @@ const active = (r: GdapRow) => r.phase === 'attiva' || r.phase === 'in-scadenza'
 export function Gdap({ clients, onOpen }: Props) {
   const p = usePartner();
   const toast = useToast();
+  const canWork = useCan('operator');
+  const isAdmin = useCan('admin');
   const [request, setRequest] = useState(false);
   const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
 
@@ -46,7 +48,7 @@ export function Gdap({ clients, onOpen }: Props) {
   }, [toast]);
 
   if (p.status === undefined) return null;
-  if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} />;
+  if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} canConnect={isAdmin} />;
 
   const rows = p.overview?.rows ?? [];
   const toLink = rows.filter((r) => active(r) && !isLinked(r, clients, p.status) && !r.missingAppRoles.length);
@@ -87,9 +89,11 @@ export function Gdap({ clients, onOpen }: Props) {
           <button className="btn" onClick={() => void loadRelationships()} disabled={p.loading}>
             {p.loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Rileggi
           </button>
-          <button className="btn btn--primary" onClick={() => setRequest(true)}>
-            <Plus size={15} /> Nuova richiesta
-          </button>
+          {canWork && (
+            <button className="btn btn--primary" onClick={() => setRequest(true)}>
+              <Plus size={15} /> Nuova richiesta
+            </button>
+          )}
         </div>
       </header>
 
@@ -103,7 +107,7 @@ export function Gdap({ clients, onOpen }: Props) {
             {p.error}
           </div>
           {/* portale: il permesso per le relazioni nel tenant CSP lo concede un Amministratore globale, una volta */}
-          {isPortal && /consenso partner/i.test(p.error) && (
+          {isPortal && isAdmin && /consenso partner/i.test(p.error) && (
             <a className="btn btn--primary" href="/partner/consenso">
               Consenso partner
             </a>
@@ -118,7 +122,7 @@ export function Gdap({ clients, onOpen }: Props) {
         <Stat i={3} label="Da sistemare" value={String(problems.length)} empty={!problems.length} tone={problems.length ? 'crit' : undefined} note="ruoli mancanti o in scadenza" />
       </section>
 
-      {toLink.length > 0 && (
+      {toLink.length > 0 && canWork && (
         <div className="syncall syncall--warn">
           <div className="syncall__row">
             <span>
@@ -178,7 +182,7 @@ export function Gdap({ clients, onOpen }: Props) {
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <RelationRow key={r.id} i={i} r={r} linked={isLinked(r, clients, p.status)} linking={!!p.linking[r.id]} onLink={() => void link(r)} onOpen={onOpen} />
+                <RelationRow key={r.id} i={i} r={r} linked={isLinked(r, clients, p.status)} linking={!!p.linking[r.id]} onLink={canWork ? () => void link(r) : undefined} onOpen={onOpen} />
               ))}
             </tbody>
           </table>
@@ -190,7 +194,7 @@ export function Gdap({ clients, onOpen }: Props) {
   );
 }
 
-function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i: number; linked: boolean; linking: boolean; onLink: () => void; onOpen: (id: string) => void }) {
+function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i: number; linked: boolean; linking: boolean; onLink?: () => void; onOpen: (id: string) => void }) {
   const who = r.clientName ?? r.customerName ?? (r.phase === 'in-attesa' ? 'cliente non ancora noto' : r.name);
   const tone = r.problem && r.phase !== 'chiusa' ? 'crit' : r.phase === 'chiusa' ? 'muted' : r.phase === 'attiva' || r.phase === 'in-scadenza' ? (linked ? 'ok' : 'warn') : 'idle';
   return (
@@ -223,7 +227,7 @@ function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i:
       </td>
       <td className="gdap__actions">
         {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}
-        {(r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
+        {onLink && (r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
           <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
             {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
           </button>
@@ -250,6 +254,11 @@ function PartnerStrip({ status }: { status: PartnerStatus }) {
             <span className="txt-warn"> · gruppo «{GDAP_GROUP}» non trovato nel tenant CSP</span>
           )}
         </span>
+        {isPortal ? (
+          <span className="muted" style={{ fontSize: 12 }}>
+            account di servizio · si gestisce dal pannello amministrativo
+          </span>
+        ) : (
         <span className="panel__actions" style={{ margin: 0 }}>
           <button className="btn btn--sm" onClick={() => void connectPartner()} title="Rifà l’accesso, anche con un altro account">
             <LogIn size={13} /> Ricollega
@@ -268,13 +277,14 @@ function PartnerStrip({ status }: { status: PartnerStatus }) {
             Scollega
           </button>
         </span>
+        )}
       </div>
       {status.error && <div className="txt-warn" style={{ fontSize: 12.5 }}>{status.error}</div>}
     </div>
   );
 }
 
-function ConnectPartner({ connecting, error }: { connecting: boolean; error: string | null }) {
+function ConnectPartner({ connecting, error, canConnect }: { connecting: boolean; error: string | null; canConnect: boolean }) {
   const toast = useToast();
   return (
     <div className="page">
@@ -293,7 +303,7 @@ function ConnectPartner({ connecting, error }: { connecting: boolean; error: str
               <b>Account partner</b>
               <p>
                 {isPortal
-                  ? 'Un amministratore del portale collega l’account di servizio del tenant CSP: da lì il portale lavora su tutti i clienti con la relazione GDAP.'
+                  ? 'Un amministratore del portale collega l’account di servizio del tenant CSP dal pannello amministrativo (icona con lo scudo in basso a sinistra): da lì il portale lavora su tutti i clienti con la relazione GDAP.'
                   : 'Entra con il tuo account del tenant CSP (Agente amministratore in Partner Center): da lì l’app apre tutti i clienti con la relazione GDAP, senza un login per cliente.'}
               </p>
             </li>
@@ -309,6 +319,7 @@ function ConnectPartner({ connecting, error }: { connecting: boolean; error: str
             </li>
           </ol>
           {error && <p className="txt-warn">{error}</p>}
+          {canConnect && (
           <div className="panel__actions">
             <button
               className="btn btn--primary"
@@ -318,9 +329,11 @@ function ConnectPartner({ connecting, error }: { connecting: boolean; error: str
                 if (!r.ok && r.code !== 'cancelled') toast('err', r.error);
               }}
             >
-              {connecting ? <LoaderCircle size={15} className="spin" /> : <LogIn size={15} />} {connecting ? 'In attesa dell’accesso…' : 'Collega l’account partner'}
+              {connecting ? <LoaderCircle size={15} className="spin" /> : <LogIn size={15} />}{' '}
+              {connecting ? 'In attesa dell’accesso…' : isPortal ? 'Collega l’account di servizio' : 'Collega l’account partner'}
             </button>
           </div>
+          )}
         </section>
       </div>
     </div>

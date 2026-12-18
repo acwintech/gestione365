@@ -16,7 +16,12 @@ import { AuthError, decrypt, encrypt } from './tokens.ts';
 export const SERVICE_LOGIN_SCOPES = ['https://graph.microsoft.com/.default', 'offline_access'];
 
 /** Il consenso partner: relazioni GDAP e gruppo degli operatori, solo nel tenant CSP (come PARTNER_SCOPES dell'app Mac). */
-export const PARTNER_CONSENT_SCOPES = ['https://graph.microsoft.com/DelegatedAdminRelationship.ReadWrite.All', 'https://graph.microsoft.com/Directory.Read.All'];
+// Più l'API di Partner Center: consenso dell'app nei tenant dei clienti senza finestre (prova, src/main/partner-center.ts).
+export const PARTNER_CONSENT_SCOPES = [
+  'https://graph.microsoft.com/DelegatedAdminRelationship.ReadWrite.All',
+  'https://graph.microsoft.com/Directory.Read.All',
+  'https://api.partnercenter.microsoft.com/user_impersonation',
+];
 
 export function partnerKey(secret: string): Buffer {
   return Buffer.from(hkdfSync('sha256', secret, 'gestione365', 'account-servizio', 32));

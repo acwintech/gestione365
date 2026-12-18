@@ -3807,3 +3807,29 @@ a.btn--icon {
   font-size: 12px;
   word-break: break-all;
 }
+
+/* pannello amministrativo del portale */
+.pa {
+  width: min(760px, 100%);
+}
+.pa__tabs {
+  margin: 4px 0 18px;
+}
+.pa__role {
+  width: auto;
+  min-width: 140px;
+  height: 32px;
+  padding-block: 0;
+}
+.pu-add .pa__role {
+  height: 38px;
+}
+.pa__steps {
+  margin-top: 8px;
+}
+.pa__filter {
+  margin-bottom: 10px;
+}
+.pa__log {
+  max-height: 380px;
+}

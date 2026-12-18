@@ -4,7 +4,7 @@ import { attentionCount, usePartner } from '@/lib/partner';
 import type { Client, Theme } from '@shared/types';
 import { useClientLights } from '@/lib/lights';
 import { LightDot, Monogram } from './ui';
-import { isPortal } from '@/lib/portal';
+import { isPortal, useCan } from '@/lib/portal';
 import { PortalUser } from './PortalUser';
 
 const THEME_NEXT: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
@@ -28,6 +28,7 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
   const searchRef = useRef<HTMLInputElement>(null);
   const lights = useClientLights(clients);
   const partner = usePartner();
+  const canAdd = useCan('operator');
   const attention = attentionCount(partner.overview);
 
   useEffect(() => {
@@ -129,9 +130,11 @@ export function Sidebar({ clients, selected, onSelect, gdap, onGdap, onNew, onSe
 
       <div className="sidebar__foot">
         {/* nel portale un cliente nuovo è sempre GDAP: lo aggiunge un amministratore, con il tenant */}
-        <button className="btn-new" onClick={onNew} title={isPortal ? 'Nuovo cliente GDAP' : 'Nuovo cliente (⌘N)'}>
-          <Plus size={15} /> Nuovo cliente
-        </button>
+        {canAdd && (
+          <button className="btn-new" onClick={onNew} title={isPortal ? 'Nuovo cliente GDAP' : 'Nuovo cliente (⌘N)'}>
+            <Plus size={15} /> Nuovo cliente
+          </button>
+        )}
         {isPortal && <PortalUser />}
       </div>
     </aside>

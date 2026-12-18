@@ -599,13 +599,33 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
        Exchange. Un amministratore del portale crea le richieste, collega le relazioni accettate (ruoli al gruppo
        compresi), aggiunge clienti a mano con il tenant, li rinomina e li rimuove; ogni scrittura va nel registro del
        portale e nella console del cliente.
-   - **Consenso senza finestre** (API di Partner Center `applicationconsents`): da valutare più avanti. La
-     documentazione letta il 18/12/2026 conferma l'endpoint ma non dice quali ruoli GDAP servono né cosa succede se
-     l'app c'è già nel tenant: non ci si costruisce sopra finché non è verificato.
-   - **Per metterlo online** (VM, lo decide Andrea): due variabili nuove in `/srv/stack/env/gestione365.env`,
-     `PARTNER_TENANT_ID=f7a6a8f5-d3eb-47c0-9f7b-011e730424bd` e `PARTNER_KEY` (`openssl rand -base64 48`, diversa da
-     `SESSION_SECRET`), poi push e deploy (ricrea il container). Senza le due variabili il portale lavora come prima.
-     Poi, dalla pagina Accesso partner: *Collega l'account di servizio*, *Consenso partner*, e i clienti.
+   - **Consenso senza finestre: in prova** (deciso da Andrea il 18/12/2026). In «Collega» (e *Accedi di nuovo*) di un
+     cliente GDAP, se manca il consenso dell'app il portale prova l'API di Partner Center
+     `POST /v1/customers/{tenant}/applicationconsents` con i permessi della registrazione
+     (`src/main/partner-center.ts`, un test controlla che siano gli stessi di `docs/registrazione-app-entra.md`). Se
+     Microsoft rifiuta, resta il consenso dalla pagina Microsoft e il motivo va nel registro. La documentazione letta
+     non dice quali ruoli GDAP servano né cosa succede se l'app c'è già: lo dirà la prova, su un cliente vero senza
+     consenso scelto da Andrea. Il permesso `user_impersonation` di Partner Center sta nel *Consenso partner*.
+   - **Ruoli e pannello amministrativo** (flusso di Andrea, 18/12/2026). L'amministratore del portale
+     (`acorsi@wintechsrl.it`, dal file di configurazione) ha il **pannello amministrativo** (icona con lo scudo in
+     fondo alla barra laterale): *Utenti e ruoli*, *Account partner* (collega l'account di servizio, consenso partner,
+     scollega), *Registro* (le ultime 300 operazioni, con filtro). Gli utenti, lui compreso, aggiungono e collegano
+     clienti e fanno il resto secondo il ruolo:
+
+     | Ruolo | Cosa può fare |
+     |---|---|
+     | sola lettura | vede tutto e lancia gli aggiornamenti |
+     | operatore | in più aggiunge e collega clienti (GDAP, anche nuove richieste), dà i consensi, accetta segnalazioni, cambia soglie e prezzi, rinomina |
+     | amministratore | in più il pannello amministrativo, rimuove clienti |
+
+     Il controllo è sul server, in un punto solo (`RPC_NEEDS` in `server/access.ts`, più le rotte); l'interfaccia
+     nasconde soltanto i bottoni (`useCan` in `lib/portal.ts`). Ruolo nel database (`operatori.ruolo`, chi c'era
+     resta operatore); un valore sconosciuto vale sola lettura. Gli amministratori del file restano fissi. Le
+     scritture sui tenant, quando arriveranno nel portale, avranno probabilmente un ruolo loro.
+   - **Online**: `PARTNER_TENANT_ID` e `PARTNER_KEY` (64 caratteri, generata sulla VM, mai stampata) aggiunte in
+     `/srv/stack/env/gestione365.env` il 18/12/2026, copia `gestione365.env.bak-2026-12-18`. Valgono dal prossimo
+     deploy (ricrea il container). Poi dal pannello amministrativo: *Collega l'account di servizio*, *Consenso
+     partner*; dalla pagina Accesso partner i clienti.
 3. Exchange e Console con pwsh nel container.
    **Exchange provato sulla VM (11/12/2026)**: PowerShell 7.7.1 per Alpine (musl) + ExchangeOnlineManagement 3.11.1
    in un container usa e getta con 512 MB: il modulo si carica in 0,4 s, `Connect-ExchangeOnline` con token finto

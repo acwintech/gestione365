@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { csrfOk, csrfToken, normalizeUpn, roleOf } from './access.ts';
+import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds } from './access.ts';
 import { Store } from './db.ts';
 
 const SECRET = 'k'.repeat(40);
@@ -46,5 +46,36 @@ describe('token dei moduli', () => {
     assert.equal(csrfOk('z'.repeat(40), 'oid-1', t), false);
     assert.equal(csrfOk(SECRET, 'oid-1', undefined), false);
     assert.equal(csrfOk(SECRET, 'oid-1', ['x']), false);
+  });
+});
+
+describe('ruoli del portale', () => {
+  const admins = new Set(['capo@w.it']);
+  it('ogni utente del database ha il suo ruolo, gli amministratori del file restano tali', () => {
+    const s = new Store(':memory:');
+    s.addOperator('let@w.it', 'capo@w.it', new Date(), 'reader');
+    s.addOperator('op@w.it', 'capo@w.it');
+    assert.equal(roleOf('let@w.it', admins, s), 'reader');
+    assert.equal(roleOf('op@w.it', admins, s), 'operator');
+    assert.equal(s.setRole('Op@W.it', 'admin'), true);
+    assert.equal(roleOf('op@w.it', admins, s), 'admin');
+    assert.equal(s.setRole('nessuno@w.it', 'admin'), false);
+    assert.deepEqual(s.operators().map((o) => [o.upn, o.role]), [['let@w.it', 'reader'], ['op@w.it', 'admin']]);
+  });
+  it('un valore sconosciuto nel database vale sola lettura', () => {
+    const s = new Store(':memory:');
+    s.addOperator('x@w.it', 'capo@w.it');
+    s.db.prepare("UPDATE operatori SET ruolo = 'boh'").run();
+    assert.equal(roleOf('x@w.it', admins, s), 'reader');
+  });
+  it('chi può fare cosa', () => {
+    assert.equal(rpcNeeds('mailboxes', 'sync'), 'reader');
+    assert.equal(rpcNeeds('clients', 'add'), 'operator');
+    assert.equal(rpcNeeds('clients', 'remove'), 'admin');
+    assert.equal(rpcNeeds('constructor', 'x'), 'reader');
+    assert.ok(allowed('admin', 'operator'));
+    assert.ok(allowed('operator', 'operator'));
+    assert.ok(!allowed('reader', 'operator'));
+    assert.ok(!allowed('operator', 'admin'));
   });
 });

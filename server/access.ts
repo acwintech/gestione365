@@ -1,13 +1,46 @@
-// Chi può entrare e chi può gestire gli accessi.
-// - Amministratori: ADMIN_USERS nel file di configurazione. Fissi, non si tolgono dalla pagina: nessuno
-//   può chiudersi fuori.
-// - Operatori: nel database, li aggiunge e li toglie un amministratore dalla pagina «Utenti ammessi».
+// Chi può entrare e cosa può fare.
+// - Amministratori fissi: ADMIN_USERS nel file di configurazione. Non si tolgono né si declassano dal pannello:
+//   nessuno può chiudersi fuori.
+// - Gli altri utenti: nel database, ciascuno con il suo ruolo (sola lettura, operatore, amministratore), dati da un
+//   amministratore nel pannello amministrativo.
 // In più, in Entra, l'app ha l'assegnazione obbligatoria: chi non è assegnato non arriva nemmeno qui.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Store } from './db.ts';
+import type { Store, UserRole } from './db.ts';
 
-export type Role = 'admin' | 'operator' | null;
+export type Role = UserRole | null;
+
+const RANK: Record<UserRole, number> = { reader: 0, operator: 1, admin: 2 };
+export const ROLE_LABEL: Record<UserRole, string> = { reader: 'sola lettura', operator: 'operatore', admin: 'amministratore' };
+
+/** `role` basta per quello che chiede `need`? */
+export function allowed(role: UserRole, need: UserRole): boolean {
+  return RANK[role] >= RANK[need];
+}
+
+/**
+ * Il ruolo minimo per le funzioni dell'interfaccia (POST /api/rpc/<gruppo>/<metodo>). Quelle non elencate sono
+ * letture, o aggiornamenti dei dati dai tenant: bastano a chiunque sia entrato.
+ */
+export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
+  'clients.add': 'operator',
+  'clients.rename': 'operator',
+  'clients.remove': 'admin',
+  'clients.setThresholds': 'operator',
+  'clients.inviteAdmin': 'operator',
+  'clients.createAdmin': 'operator',
+  'issues.accept': 'operator',
+  'issues.unaccept': 'operator',
+  'tenant.setPrice': 'operator',
+  'tenant.setLicenses': 'operator',
+  'partner.request': 'operator',
+  'partner.link': 'operator',
+  'partner.disconnect': 'admin',
+};
+
+export function rpcNeeds(group: string, method: string): UserRole {
+  return RPC_NEEDS[`${group}.${method}`] ?? 'reader';
+}
 
 const UPN = /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 
@@ -20,7 +53,7 @@ export function normalizeUpn(input: string): string | null {
 export function roleOf(upn: string, admins: ReadonlySet<string>, store: Store): Role {
   const u = upn.toLowerCase();
   if (admins.has(u)) return 'admin';
-  return store.isOperator(u) ? 'operator' : null;
+  return store.userRole(u);
 }
 
 /** Token anti-CSRF dei moduli: legato all'utente della sessione, non si indovina senza la chiave. */

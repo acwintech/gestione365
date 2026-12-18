@@ -50,6 +50,9 @@ export interface PartnerStatus {
   group: { id: string; name: string } | null;
   /** L'ultimo problema (accesso scaduto, permesso mancante…), da mostrare così com'è. */
   error: string | null;
+  /** Solo nel portale: chi ha collegato l'account di servizio e quando. */
+  linkedBy?: string | null;
+  linkedAt?: string | null;
 }
 
 /** Una relazione GDAP con il cliente dell'app che le corrisponde (per tenant o per relazione). */

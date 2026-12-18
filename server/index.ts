@@ -6,10 +6,10 @@ import { CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { csrfOk, csrfToken, normalizeUpn, roleOf, type Role } from './access.ts';
+import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds, ROLE_LABEL, type Role } from './access.ts';
 import { loadConfig, loadPartnerConfig } from './config.ts';
 import { PARTNER_CONSENT_SCOPES, SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
-import { Store } from './db.ts';
+import { Store, USER_ROLES, type UserRole } from './db.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
 import { LOGIN_SCOPES, Tokens } from './tokens.ts';
@@ -192,7 +192,8 @@ api.get('/me', (req, res) => {
   res.json({ upn: a.user.upn, name: a.user.name, role: a.role, expiresAt: a.expiresAt.toISOString(), csrf: csrfToken(cfg.sessionSecret, a.user.oid) });
 });
 
-const usersView = () => ({ admins: [...cfg.adminUsers].sort(), operators: store.operators(), log: store.recentLog(20) });
+const usersView = () => ({ admins: [...cfg.adminUsers].sort(), operators: store.operators(), log: store.recentLog(300) });
+const roleOfBody = (v: unknown): UserRole | null => (USER_ROLES as readonly unknown[]).includes(v) ? (v as UserRole) : null;
 
 api.get('/utenti', (req, res) => {
   if (apiAuth(req, res, true)) res.json(usersView());
@@ -201,12 +202,28 @@ api.get('/utenti', (req, res) => {
 api.post('/utenti', (req, res) => {
   const a = apiWrite(req, res);
   if (!a) return;
-  const upn = normalizeUpn(String((req.body as { upn?: unknown } | undefined)?.upn ?? ''));
+  const body = req.body as { upn?: unknown; role?: unknown } | undefined;
+  const upn = normalizeUpn(String(body?.upn ?? ''));
+  const role = body?.role === undefined ? 'operator' : roleOfBody(body.role);
   if (!upn) return void res.status(400).json({ error: 'Indirizzo non valido: scrivi l’account completo, per esempio nome@wintechsrl.it' });
+  if (!role) return void res.status(400).json({ error: 'Ruolo non valido' });
   if (cfg.adminUsers.has(upn)) return void res.status(400).json({ error: `${upn} è un amministratore: sta nel file di configurazione` });
-  if (!store.addOperator(upn, a.user.upn)) return void res.status(400).json({ error: `${upn} è già nell’elenco` });
-  store.log(a.user.upn, 'operatore aggiunto', upn);
-  log('operator_added', { by: a.user.upn, upn });
+  if (!store.addOperator(upn, a.user.upn, new Date(), role)) return void res.status(400).json({ error: `${upn} è già nell’elenco` });
+  store.log(a.user.upn, 'utente aggiunto', `${upn} · ${ROLE_LABEL[role]}`);
+  log('operator_added', { by: a.user.upn, upn, role });
+  res.json(usersView());
+});
+
+api.post('/utenti/:upn/ruolo', (req, res) => {
+  const a = apiWrite(req, res);
+  if (!a) return;
+  const upn = normalizeUpn(String(req.params.upn));
+  const role = roleOfBody((req.body as { role?: unknown } | undefined)?.role);
+  if (!upn || !role) return void res.status(400).json({ error: 'Utente o ruolo non valido' });
+  if (cfg.adminUsers.has(upn)) return void res.status(400).json({ error: `${upn} è amministratore dal file di configurazione: il ruolo non si cambia da qui` });
+  if (!store.setRole(upn, role)) return void res.status(404).json({ error: `${upn} non è nell’elenco` });
+  store.log(a.user.upn, 'ruolo cambiato', `${upn} · ${ROLE_LABEL[role]}`);
+  log('role_changed', { by: a.user.upn, upn, role });
   res.json(usersView());
 });
 
@@ -217,7 +234,7 @@ api.delete('/utenti/:upn', (req, res) => {
   if (!upn) return void res.status(400).json({ error: 'Indirizzo non valido' });
   if (cfg.adminUsers.has(upn)) return void res.status(400).json({ error: `${upn} è un amministratore: sta nel file di configurazione` });
   if (!store.removeOperator(upn)) return void res.status(404).json({ error: `${upn} non era nell’elenco` });
-  store.log(a.user.upn, 'operatore rimosso', upn);
+  store.log(a.user.upn, 'utente rimosso', upn);
   log('operator_removed', { by: a.user.upn, upn });
   res.json(usersView());
 });
@@ -229,6 +246,14 @@ api.post('/rpc/:group/:method', async (req, res) => {
   if (!csrfOk(cfg.sessionSecret, a.user.oid, req.get('x-csrf-token'))) {
     log('csrf_rejected', { upn: a.user.upn, path: req.originalUrl });
     res.status(403).json({ error: 'Richiesta non valida: ricarica la pagina e riprova' });
+    return;
+  }
+  const group = String(req.params.group);
+  const method = String(req.params.method);
+  const need = rpcNeeds(group, method);
+  if (!allowed(a.role, need)) {
+    log('rpc_denied', { upn: a.user.upn, role: a.role, fn: `${group}.${method}` });
+    res.json({ ok: false, error: `Con il ruolo «${ROLE_LABEL[a.role]}» non puoi farlo: serve «${ROLE_LABEL[need]}». I ruoli li dà un amministratore del portale.` });
     return;
   }
   const ctx: Ctx = { user: a.user, role: a.role, log: (action, detail = '') => store.log(a.user.upn, action, detail) };
@@ -392,8 +417,8 @@ app.get('/auth/callback', async (req, res, next) => {
     }
     const role = roleOf(user.upn, cfg.adminUsers, store);
     log(role ? 'login_ok' : 'login_denied', { upn: user.upn, role });
-    store.log(user.upn, role ? 'accesso' : 'accesso negato', role === 'admin' ? 'amministratore' : role ? 'operatore' : 'non in elenco');
-    if (role === 'operator') store.touchLogin(user.upn);
+    store.log(user.upn, role ? 'accesso' : 'accesso negato', role ? ROLE_LABEL[role] : 'non in elenco');
+    if (role && !cfg.adminUsers.has(user.upn)) store.touchLogin(user.upn);
     if (role) tokens.saveLogin(msal, user);
     res.set('Set-Cookie', [
       clearLogin,
@@ -412,7 +437,7 @@ app.get('/auth/callback', async (req, res, next) => {
 // applicazioni cloud nella relazione): su Microsoft si entra con lui.
 app.get('/consenso', (req, res) => {
   const a = authOf(req);
-  if (!a) return void res.redirect('/');
+  if (!a || !allowed(a.role, 'operator')) return void res.redirect('/');
   const id = typeof req.query.cliente === 'string' ? req.query.cliente : '';
   let tenant: string | undefined;
   if (id) {
