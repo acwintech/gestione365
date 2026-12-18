@@ -1668,6 +1668,11 @@ button {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
 }
+.tag--warn {
+  margin: 0;
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn-text);
+}
 
 /* occupazione */
 .usage {
@@ -3926,4 +3931,37 @@ a.btn--icon {
 
 .nowrap {
   white-space: nowrap;
+}
+
+/* pannello › account partner: chi apre i portali dei clienti */
+.pa__members {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule-2);
+}
+
+/* il mio account partner: chiave ambra finché manca (i portali dei clienti GDAP sono spenti) */
+.my-partner--missing {
+  color: var(--warn-text);
+}
+.my-partner--missing::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 6px var(--warn);
+}
+.my-partner {
+  position: relative;
+}
+.my-partner__state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 0 10px;
+  font-size: 13px;
 }

@@ -68,6 +68,9 @@ const api: Api = {
     relationships: call('partner:relationships') as Api['partner']['relationships'],
     request: call('partner:request') as Api['partner']['request'],
     link: call('partner:link') as Api['partner']['link'],
+    members: call('partner:members') as Api['partner']['members'],
+    myAccount: call('partner:myAccount') as Api['partner']['myAccount'],
+    setMyAccount: call('partner:setMyAccount') as Api['partner']['setMyAccount'],
   },
   events: {
     onSyncProgress(cb) {

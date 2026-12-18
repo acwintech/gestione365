@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link2, LogIn, ShieldCheck, TriangleAlert, Unlink, UserMinus } from 'lucide-react';
-import type { PartnerStatus } from '@shared/types';
+import { ArrowUpRight, Link2, LogIn, ShieldCheck, TriangleAlert, Unlink, UserMinus } from 'lucide-react';
+import type { GdapMember, PartnerStatus } from '@shared/types';
+import { memberProblem } from '@core/gdap';
 import { Modal } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { api } from '@/lib/api';
@@ -271,9 +272,78 @@ function PartnerTab() {
               <Link2 size={12} /> Ruoli delle relazioni al gruppo <b>{status.group.name}</b>
             </p>
           )}
+          {status.upn && status.group && status.tenantId && <GroupMembers status={status} group={status.group} tenantId={status.tenantId} />}
         </>
       )}
     </>
+  );
+}
+
+/**
+ * Chi sta nel gruppo GDAP: sono le persone che aprono i portali Microsoft dei clienti per conto loro (i link del
+ * portale), entrando nel browser con quell'account. I membri si cambiano in Entra del tenant partner.
+ */
+function GroupMembers({ status, group, tenantId }: { status: PartnerStatus; group: { id: string; name: string }; tenantId: string }) {
+  const [members, setMembers] = useState<GdapMember[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.partner.members().then((r) => (r.ok ? setMembers(r.data) : setError(r.error)));
+  }, []);
+  const service = status.upn?.toLowerCase();
+  const people = members?.filter((m) => m.upn.toLowerCase() !== service && !memberProblem(m)).length ?? 0;
+  const entra = `https://entra.microsoft.com/${tenantId}/#view/Microsoft_AAD_IAM/GroupDetailsMenuBlade/~/Members/groupId/${group.id}`;
+
+  return (
+    <section className="pa__members">
+      <h3 className="pu-log-label">Chi apre i portali dei clienti</h3>
+      <p className="modal__text" style={{ fontSize: 13 }}>
+        I link ai portali Microsoft (Entra, Exchange, Defender…) aprono il cliente con l’account con cui sei entrato <b>nel browser</b>: deve essere un utente del tenant
+        partner che sta in <span className="mono">{group.name}</span>. L’account wintechsrl.it non basta. Ognuno indica il suo dall’icona con la chiave in basso a
+        sinistra; chi non ce l’ha lavora dal portale.
+      </p>
+      {error && (
+        <p className="admins__advice">
+          <TriangleAlert size={13} /> {error}
+        </p>
+      )}
+      {!members && !error && <p className="muted">Caricamento…</p>}
+      {members && (
+        <ul className="admins pu-list">
+          {members.map((m) => {
+            const problem = memberProblem(m);
+            return (
+              <li key={m.id}>
+                <div className="admins__who">
+                  <span className="admins__name ellipsis selectable">{m.name}</span>
+                  <span className="who__sub ellipsis selectable">{m.upn || (m.group ? 'gruppo' : '')}</span>
+                  {problem && <span className="who__sub txt-warn">{problem}</span>}
+                </div>
+                <div className="admins__tags">
+                  {m.upn.toLowerCase() === service && <span className="tag">account di servizio</span>}
+                  {m.portalUser && (
+                    <span className="tag" title="L’utente del portale che l’ha indicato come suo account partner">
+                      {m.portalUser}
+                    </span>
+                  )}
+                  {m.group && <span className="tag">gruppo</span>}
+                  {problem ? <span className="tag tag--warn">non vale</span> : m.upn.toLowerCase() !== service && <span className="tag tag--accent">portali</span>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {members && !people && (
+        <p className="admins__advice">
+          <TriangleAlert size={13} /> Nel gruppo c’è solo l’account di servizio: nessuno può aprire i portali dei clienti dal browser.
+        </p>
+      )}
+      <div className="panel__actions">
+        <a className="btn" href={entra} target="_blank" rel="noopener noreferrer" title="Entra del tenant partner: si entra con un account amministratore di wintechonlineit">
+          <ArrowUpRight size={14} /> Gestisci i membri in Entra
+        </a>
+      </div>
+    </section>
   );
 }
 

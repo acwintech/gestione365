@@ -6,9 +6,9 @@
 // Questo file importa da src/: gira solo nella build (vite.server.config.ts), non con `node index.ts`.
 
 import { existsSync } from 'node:fs';
-import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, GdapMember, GdapOverview, MyPartnerAccount, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
 import { parseTenantInput } from '@core/clients';
-import { GDAP_GROUP } from '@core/gdap';
+import { GDAP_GROUP, memberProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -18,7 +18,7 @@ import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
 import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
-import { findGdapGroup } from '../src/main/graph-partner';
+import { findGdapGroup, groupMembers } from '../src/main/graph-partner';
 import { grantAppConsent, PARTNER_CENTER_SCOPES } from '../src/main/partner-center';
 import type { ServiceAccount } from './partner.ts';
 import type { UserRole } from './db.ts';
@@ -461,6 +461,24 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log('account di servizio scollegato');
         return partnerStatus();
       },
+      members: async (ctx: Ctx): Promise<GdapMember[]> => {
+        admin(ctx);
+        const byPartner = new Map(Object.entries(partnerAccounts()).map(([portal, partner]) => [partner, portal]));
+        return (await members(true)).map((m) => ({ ...m, portalUser: byPartner.get(m.upn.toLowerCase()) ?? null }));
+      },
+      myAccount: async (ctx: Ctx): Promise<MyPartnerAccount> => checkAccount(partnerAccounts()[ctx.user.upn.toLowerCase()] ?? null),
+      // ognuno il suo: il server controlla solo che stia nel gruppo; nel gruppo lo mette un amministratore, in Entra
+      setMyAccount: async (ctx: Ctx, raw: string | null): Promise<MyPartnerAccount> => {
+        const upn = String(raw ?? '').trim().toLowerCase();
+        if (upn && !/^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(upn)) throw new Error('Scrivi l’account per intero, es. nome@wintechonlineit.onmicrosoft.com');
+        if (upn && upn === service?.status()?.upn.toLowerCase()) throw new Error('Questo è l’account di servizio del portale, non un account personale');
+        const all = partnerAccounts();
+        if (upn) all[ctx.user.upn.toLowerCase()] = upn;
+        else delete all[ctx.user.upn.toLowerCase()];
+        data.setSetting('partnerAccounts', JSON.stringify(all));
+        ctx.log(upn ? 'account partner indicato' : 'account partner tolto', upn || undefined);
+        return checkAccount(upn || null, true);
+      },
       relationships: async (): Promise<GdapOverview> => {
         const token = await partnerGraph();
         if (!savedGroup()) saveGroup(await findGdapGroup(token)); // la prima volta, o dopo «Scollega»
@@ -487,6 +505,39 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
 
   // ---------- accesso partner ----------
   // Il gruppo che riceve i ruoli delle relazioni: nel database, così resta dopo un riavvio del server.
+  /** Account partner indicati dagli utenti del portale: upn del portale → upn nel tenant partner. */
+  function partnerAccounts(): Record<string, string> {
+    try {
+      return JSON.parse(data.getSetting('partnerAccounts') || '{}') as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
+  // membri del gruppo GDAP: letti al più ogni 5 minuti (servono a ogni apertura del portale)
+  let memberCache: { at: number; list: GdapMember[] } | null = null;
+  async function members(fresh = false): Promise<GdapMember[]> {
+    if (!fresh && memberCache && Date.now() - memberCache.at < 5 * 60_000) return memberCache.list;
+    const token = await partnerGraph();
+    const group = savedGroup() ?? (await findGdapGroup(token));
+    if (!group) throw new Error(`Gruppo «${GDAP_GROUP}» non trovato nel tenant CSP`);
+    if (!savedGroup()) saveGroup(group);
+    memberCache = { at: Date.now(), list: await groupMembers(token, group.id) };
+    return memberCache.list;
+  }
+
+  async function checkAccount(upn: string | null, fresh = false): Promise<MyPartnerAccount> {
+    if (!upn) return { upn: null, ok: false, problem: null };
+    try {
+      const m = (await members(fresh)).find((x) => x.upn.toLowerCase() === upn);
+      if (!m) return { upn, ok: false, problem: `non è nel gruppo ${savedGroup()?.name ?? GDAP_GROUP}: lo aggiunge un amministratore in Entra del tenant partner` };
+      const problem = memberProblem(m);
+      return { upn, ok: !problem, problem };
+    } catch (e) {
+      return { upn, ok: false, problem: `non verificato: ${(e as Error).message}` };
+    }
+  }
+
   function savedGroup(): { id: string; name: string } | null {
     const id = data.getSetting('partnerGroupId');
     return id ? { id, name: data.getSetting('partnerGroupName') || GDAP_GROUP } : null;

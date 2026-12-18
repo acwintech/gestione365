@@ -2,9 +2,10 @@
 // Restano nel browser solo le cose del browser: tema e dimensione del testo (localStorage), login e consenso
 // (redirect), portali Microsoft (nuova scheda), CSV (download), avanzamento degli aggiornamenti (EventSource).
 
-import type { Api, Client, MailboxReport, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
+import type { Api, Client, MailboxReport, MyPartnerAccount, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
 import { mailboxesCsv } from '@core/csv';
 import { aoboUrl, isPortalUrl } from '@core/portals';
+import { NO_PARTNER_ACCOUNT } from '@core/gdap';
 import { applyZoom, PORTAL_DEFAULT_TEXT_SIZE, PORTAL_TEXT_SIZES, rpc, stored } from './portal';
 
 const ok = <T>(data: T): Result<T> => ({ ok: true, data });
@@ -58,6 +59,15 @@ export function createPortalApi(): Api {
 
   const portals = new Map<string, Portal[]>(); // per aprire un portale senza aspettare la rete (blocco dei popup)
   const known = new Map<string, Client>(); // clienti dall'ultimo elenco: i link dei clienti GDAP vanno «per conto del cliente»
+  // il mio account partner: senza, i portali Microsoft dei clienti GDAP non si aprono (si saprebbe solo dopo il login)
+  let mine: MyPartnerAccount | null = null;
+  const loadMine = async () => {
+    const r = await rpc<MyPartnerAccount>('partner', 'myAccount', []);
+    if (r.ok) mine = r.data;
+    return r;
+  };
+  void loadMine();
+  const blocked = (id: string) => !!known.get(id)?.gdapId && !mine?.ok;
   const events = progressEvents();
   const call = <T>(group: string, method: string) => (...args: unknown[]) => rpc<T>(group, method, args) as Promise<Result<T>>;
 
@@ -114,6 +124,7 @@ export function createPortalApi(): Api {
       },
       // nel browser un portale si apre in una nuova scheda, con l'account Microsoft di chi è entrato
       open: async (id, key) => {
+        if (blocked(id)) return fail(NO_PARTNER_ACCOUNT);
         const url = portals.get(id)?.find((p) => p.key === key)?.url;
         if (!url) return fail('Portale non disponibile per questo cliente');
         window.open(url, '_blank', 'noopener');
@@ -121,6 +132,7 @@ export function createPortalApi(): Api {
       },
       openUrl: async (id, url) => {
         if (!isPortalUrl(url)) return fail('Indirizzo non valido');
+        if (blocked(id)) return fail(NO_PARTNER_ACCOUNT);
         const c = known.get(id);
         window.open(c ? aoboUrl(url, c) : url, '_blank', 'noopener');
         return ok(true as const);
@@ -169,6 +181,13 @@ export function createPortalApi(): Api {
       relationships: call('partner', 'relationships'),
       request: call('partner', 'request'),
       link: call('partner', 'link'),
+      members: call('partner', 'members'),
+      myAccount: loadMine,
+      setMyAccount: async (upn) => {
+        const r = await rpc<MyPartnerAccount>('partner', 'setMyAccount', [upn]);
+        if (r.ok) mine = r.data;
+        return r;
+      },
     },
     events: {
       onSyncProgress: events.onSync,

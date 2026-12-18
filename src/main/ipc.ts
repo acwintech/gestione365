@@ -14,7 +14,7 @@ import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
 import { GDAP_GROUP } from '@core/gdap';
-import { findGdapGroup, PARTNER_SCOPES } from './graph-partner';
+import { findGdapGroup, groupMembers, PARTNER_SCOPES } from './graph-partner';
 import { gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
@@ -316,6 +316,20 @@ export function registerIpc(store: Store, dataDir: string) {
   });
 
   handle('partner:link', (relationshipId: string) => gdapLink(relationshipId));
+  // nell'app Mac le finestre dei portali usano la sessione dell'account partner delle Impostazioni
+  handle('partner:myAccount', () => {
+    const upn = partnerStatus().upn;
+    return { upn, ok: !!upn, problem: upn ? null : 'Collega l’account partner dalle Impostazioni' };
+  });
+  handle('partner:setMyAccount', () => {
+    throw new Error('Nell’app Mac l’account partner si collega dalle Impostazioni');
+  });
+  handle('partner:members', async () => {
+    const token = await partnerGraph();
+    const group = partnerStatus().group ?? (await findGdapGroup(token));
+    if (!group) throw new Error(`Gruppo «${GDAP_GROUP}» non trovato nel tenant CSP`);
+    return groupMembers(token, group.id);
+  });
 
   /**
    * Collega la relazione GDAP a un cliente dell'app (quello che l'ha richiesta, o quello dello stesso tenant, o uno

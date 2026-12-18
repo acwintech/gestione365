@@ -16,6 +16,7 @@ import { CopyButton, CopyTextButton, Menu, Monogram, StatusBadge } from '@/compo
 import { loadRelationships, usePartner } from '@/lib/partner';
 import { inviteText, PHASE_LABEL } from '@core/gdap';
 import { useToast } from '@/components/toasts';
+import { MyPartnerNotice } from '@/components/MyPartnerAccount';
 
 const TABS = [
   { key: 'panoramica', label: 'Panoramica' },
@@ -541,9 +542,14 @@ function Portals({ client }: { client: Client }) {
 
   return (
     <>
+      {client.gdapId && <MyPartnerNotice />}
       <p className="portals-note">
         <Info size={14} />
-        {client.status === 'collegato'
+        {client.gdapId
+          ? isPortal
+            ? 'Cliente GDAP: i portali si aprono per conto del cliente, con l’account partner con cui sei entrato in Microsoft nel browser.'
+            : 'Cliente GDAP: i portali si aprono per conto del cliente, con l’account partner delle Impostazioni.'
+          : client.status === 'collegato'
           ? `Si aprono in una finestra già autenticata come ${client.upn}, separata dagli altri clienti.`
           : 'Il cliente non è collegato: il portale ti chiederà di accedere, e l’accesso resterà in questa sessione.'}
       </p>

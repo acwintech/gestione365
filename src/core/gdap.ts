@@ -37,6 +37,43 @@ export const GDAP_DURATION = 'P730D';
 export const GDAP_AUTO_EXTEND = 'P180D';
 /** Gruppo di sicurezza del tenant CSP che riceve i ruoli di ogni relazione. */
 export const GDAP_GROUP = 'GDAP-Gestione365';
+
+/** Un membro del gruppo GDAP: chi può aprire i portali dei clienti per conto loro (e l'account di servizio). */
+export interface GdapMember {
+  id: string;
+  name: string;
+  upn: string;
+  enabled: boolean;
+  guest: boolean;
+  /** Un gruppo dentro il gruppo: i suoi membri ereditano i ruoli. */
+  group: boolean;
+  /** Solo nel portale: l'utente del portale che l'ha indicato come suo account partner. */
+  portalUser?: string | null;
+}
+
+/**
+ * L'account partner di chi usa l'interfaccia: con quello, nel browser, si aprono i portali Microsoft dei clienti GDAP.
+ * Nel portale ognuno indica il suo (se ce l'ha) e il server controlla che stia nel gruppo; nell'app Mac è quello
+ * collegato nelle Impostazioni.
+ */
+export interface MyPartnerAccount {
+  upn: string | null;
+  /** true = sta nel gruppo GDAP e può aprire i portali dei clienti. */
+  ok: boolean;
+  /** Perché non va (non nel gruppo, ospite, disattivato…). */
+  problem: string | null;
+}
+
+/** Messaggio per chi prova ad aprire un portale di un cliente GDAP senza un account partner valido. */
+export const NO_PARTNER_ACCOUNT =
+  'I portali Microsoft di un cliente GDAP si aprono con un account del tenant partner che sta nel gruppo GDAP. Se ce l’hai, indicalo dall’icona con la chiave in basso a sinistra; altrimenti lavora dal portale, o chiedi l’account a un amministratore.';
+
+/** Perché un membro del gruppo non può usare GDAP (null se può). */
+export function memberProblem(m: GdapMember): string | null {
+  if (m.guest) return 'ospite: con GDAP Microsoft non accetta account ospiti, serve un utente del tenant partner';
+  if (!m.enabled) return 'account disattivato';
+  return null;
+}
 /** Graph: il nome è unico fra tutte le relazioni del partner, al massimo 50 caratteri. */
 export const GDAP_NAME_MAX = 50;
 const SUFFIX = '-wintech';

@@ -3,7 +3,7 @@
 // deve avere il ruolo Admin Agent in Partner Center per creare relazioni.
 // Niente Electron: lo usa anche il portale.
 import { graphAll, graphFetch, graphGet, GraphError } from './graph';
-import { relationshipBody, relationshipName, toRelationship, GDAP_GROUP, GDAP_ROLES, type GdapRelationship, type RawRelationship } from '@core/gdap';
+import { relationshipBody, relationshipName, toRelationship, GDAP_GROUP, GDAP_ROLES, type GdapMember, type GdapRelationship, type RawRelationship } from '@core/gdap';
 
 /** Permessi espliciti del token partner: niente `.default`, così non serve aggiungerli alla registrazione dell'app. */
 export const PARTNER_SCOPES = ['https://graph.microsoft.com/DelegatedAdminRelationship.ReadWrite.All', 'https://graph.microsoft.com/Directory.Read.All'];
@@ -79,6 +79,18 @@ export async function findGdapGroup(token: string, name = GDAP_GROUP): Promise<P
   );
   const g = r.value.find((x) => x.securityEnabled);
   return g ? { id: g.id, name: g.displayName } : null;
+}
+
+/** Membri diretti del gruppo GDAP nel tenant CSP (Directory.Read.All, già nel consenso partner). */
+export async function groupMembers(token: string, groupId: string): Promise<GdapMember[]> {
+  type Raw = { '@odata.type'?: string; id: string; displayName?: string; userPrincipalName?: string; accountEnabled?: boolean; userType?: string };
+  const raw = await graphAll<Raw>(token, `/groups/${encodeURIComponent(groupId)}/members?$select=id,displayName,userPrincipalName,accountEnabled,userType&$top=100`);
+  return raw
+    .map((m) => {
+      const group = m['@odata.type'] === '#microsoft.graph.group';
+      return { id: m.id, name: m.displayName ?? m.userPrincipalName ?? m.id, upn: m.userPrincipalName ?? '', enabled: group || m.accountEnabled !== false, guest: m.userType === 'Guest', group };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'it'));
 }
 
 interface RawAssignment {

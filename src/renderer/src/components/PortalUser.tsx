@@ -3,6 +3,7 @@ import { LogOut, ShieldCheck } from 'lucide-react';
 import { ROLE_LABEL, usePortalUser } from '@/lib/portal';
 import { PortalUsersDialog } from '@/views/PortalUsers';
 import { Monogram } from './ui';
+import { MyPartnerButton } from './MyPartnerAccount';
 
 /** Solo nel portale web: chi è entrato e con che ruolo, il pannello amministrativo (amministratori) e l'uscita. */
 export function PortalUser() {
@@ -18,6 +19,7 @@ export function PortalUser() {
         </span>
         <span className="portal-user__sub">{ROLE_LABEL[user.role]}</span>
       </span>
+      <MyPartnerButton />
       {user.role === 'admin' && (
         <button className="btn btn--ghost btn--icon" onClick={() => setOpen(true)} title="Pannello amministrativo" aria-label="Pannello amministrativo">
           <ShieldCheck size={16} />

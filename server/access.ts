@@ -41,6 +41,7 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'partner.request': 'operator',
   'partner.link': 'operator',
   'partner.disconnect': 'admin',
+  'partner.members': 'admin',
 };
 
 export function rpcNeeds(group: string, method: string): UserRole {

@@ -291,6 +291,16 @@ function createMockApi(): Api {
         partner = { upn: 'operatore@wintechpartner.onmicrosoft.com', tenantId: '0b7e1f00-0000-4000-8000-00000000c5b0', group: { id: 'g1', name: 'GDAP-Gestione365' }, error: null };
         return ok({ ...partner });
       },
+      myAccount: async () => ok({ upn: 'andrea@wintechpartner.onmicrosoft.com', ok: true, problem: null }),
+      setMyAccount: async (upn) => (await wait(400), ok({ upn, ok: !!upn && upn.endsWith('@wintechpartner.onmicrosoft.com'), problem: upn && !upn.endsWith('@wintechpartner.onmicrosoft.com') ? 'non è nel gruppo GDAP-Gestione365' : null })),
+      members: async () => {
+        await wait(400);
+        return ok([
+          { id: 'm1', name: 'Account di servizio Gestione 365', upn: 'gestione365@wintechpartner.onmicrosoft.com', enabled: true, guest: false, group: false },
+          { id: 'm2', name: 'Andrea (partner)', upn: 'andrea@wintechpartner.onmicrosoft.com', enabled: true, guest: false, group: false },
+          { id: 'm3', name: 'Mario Ospite', upn: 'mario_wintech.it#EXT#@wintechpartner.onmicrosoft.com', enabled: true, guest: true, group: false },
+        ]);
+      },
       disconnect: async () => {
         partner = { upn: null, tenantId: null, group: null, error: null };
         return ok({ ...partner });

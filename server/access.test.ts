@@ -73,6 +73,9 @@ describe('ruoli del portale', () => {
     assert.equal(rpcNeeds('clients', 'add'), 'operator');
     assert.equal(rpcNeeds('clients', 'remove'), 'admin');
     assert.equal(rpcNeeds('clients', 'login'), 'operator');
+    // i membri del gruppo GDAP li vedono gli amministratori; il proprio account partner lo indica chiunque
+    assert.equal(rpcNeeds('partner', 'members'), 'admin');
+    assert.equal(rpcNeeds('partner', 'setMyAccount'), 'reader');
     assert.equal(rpcNeeds('tenant', 'createUser'), 'operator');
     assert.equal(rpcNeeds('tenant', 'removeUser'), 'admin'); // collegare un cliente GDAP può dare il consenso nel suo tenant
     assert.equal(rpcNeeds('constructor', 'x'), 'reader');

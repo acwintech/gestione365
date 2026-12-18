@@ -511,6 +511,12 @@ di amministrazione e SharePoint con `BeginClientSession.aspx` (si arriva alla ho
 App Mac: la finestra del portale usa la sessione dell'account partner. Portale web: nel browser si deve essere entrati
 in Microsoft con un account **del tenant partner (wintechonlineit) che sta nel gruppo GDAP-Gestione365**: l'account
 wintechsrl.it non ha ruoli GDAP, e Microsoft non ammette ospiti. Da provare per ogni portale su un cliente reale.
+- **Account partner di ognuno (deciso da Andrea, 18/12/2026)**: nel portale ogni utente indica il suo account del
+  tenant partner (icona con la chiave in basso a sinistra); il server controlla che stia nel gruppo GDAP (Directory.Read.All,
+  già nel consenso: nessun potere in più all'account di servizio). Con l'account valido i link ai portali dei clienti GDAP
+  si aprono; senza, restano spenti con un avviso e si lavora dal portale. I membri li aggiunge un amministratore in Entra
+  del tenant partner; il pannello › Account partner mostra chi c'è e a quale utente del portale corrisponde. Ruoli: gli
+  stessi 10 del gruppo GDAP-Gestione365.
 
 **Account di servizio, rinnovo (18/12/2026)**: Microsoft fa scadere l'accesso dopo 90 giorni senza uso. Il server lo
 rinnova da solo (un minuto dopo l'avvio, poi ogni 12 ore: refresh che salva un refresh token nuovo; log

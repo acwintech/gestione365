@@ -12,8 +12,8 @@ export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
 export type { ClientLight, Light } from '@core/overview';
-export type { GdapPhase, GdapRelationship } from '@core/gdap';
-import type { GdapRelationship } from '@core/gdap';
+export type { GdapMember, GdapPhase, GdapRelationship, MyPartnerAccount } from '@core/gdap';
+import type { GdapMember, GdapRelationship, MyPartnerAccount } from '@core/gdap';
 
 export type ClientStatus =
   | 'nuovo' //           mai collegato
@@ -285,6 +285,12 @@ export interface Api {
      * dell'app se serve, accesso con l'account partner. Se il gruppo non è ancora attivo lo dice e si riprova dopo.
      */
     link(relationshipId: string): Promise<Result<Client>>;
+    /** Membri del gruppo GDAP nel tenant CSP: chi può aprire i portali dei clienti. Nel portale solo amministratori. */
+    members(): Promise<Result<GdapMember[]>>;
+    /** Il mio account partner (per aprire i portali dei clienti GDAP) e se è valido. */
+    myAccount(): Promise<Result<MyPartnerAccount>>;
+    /** Portale: indica (o toglie, con null) il proprio account partner. App Mac: è quello delle Impostazioni. */
+    setMyAccount(upn: string | null): Promise<Result<MyPartnerAccount>>;
   };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;

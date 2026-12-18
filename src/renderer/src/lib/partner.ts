@@ -1,7 +1,7 @@
 // Accesso partner (GDAP) condiviso tra le viste: l'account partner, le relazioni lette dal tenant CSP, i collegamenti
 // in corso. Fuori da React, come lib/tenant.ts: un collegamento resta in corso anche cambiando pagina.
 import { useSyncExternalStore } from 'react';
-import type { Client, GdapOverview, GdapRequestResult, GdapRow, PartnerStatus, Result } from '@shared/types';
+import type { Client, GdapOverview, GdapRequestResult, GdapRow, MyPartnerAccount, PartnerStatus, Result } from '@shared/types';
 import { relationGroups } from '@core/gdap';
 import { api } from './api';
 import { CLIENTS_CHANGED } from './mailboxes';
@@ -16,9 +16,13 @@ interface State {
   /** Relazioni in collegamento. */
   linking: Record<string, boolean>;
   connecting: boolean;
+  /** Il mio account partner, per aprire i portali dei clienti GDAP (undefined = non ancora chiesto). */
+  mine: MyPartnerAccount | undefined;
+  /** Finestra «Il tuo account partner» aperta (si apre da più punti). */
+  mineOpen: boolean;
 }
 
-let state: State = { status: undefined, overview: null, loading: false, error: null, linking: {}, connecting: false };
+let state: State = { status: undefined, overview: null, loading: false, error: null, linking: {}, connecting: false, mine: undefined, mineOpen: false };
 const subs = new Set<() => void>();
 const set = (fn: (s: State) => State) => {
   state = fn(state);
@@ -97,4 +101,19 @@ export function attentionCount(o: GdapOverview | null): number {
     o.newClients +
     relationGroups(o.rows).filter((g) => (g.main.problem && (g.main.phase !== 'chiusa' || g.main.clientId)) || (live(g.main) && g.old.some(live))).length
   );
+}
+
+export async function loadMyAccount(): Promise<void> {
+  const r = await api.partner.myAccount();
+  if (r.ok) set((s) => ({ ...s, mine: r.data }));
+}
+
+export async function saveMyAccount(upn: string | null): Promise<Result<MyPartnerAccount>> {
+  const r = await api.partner.setMyAccount(upn);
+  if (r.ok) set((s) => ({ ...s, mine: r.data }));
+  return r;
+}
+
+export function showMyAccount(open = true): void {
+  set((s) => ({ ...s, mineOpen: open }));
 }
