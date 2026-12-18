@@ -48,6 +48,16 @@ export function decrypt(key: Buffer, blob: string): string {
   return Buffer.concat([d.update(Buffer.from(data, 'base64url')), d.final()]).toString('utf8');
 }
 
+/** Tenant (claim `tid`, minuscolo) di un token di accesso; null se il token non si legge. */
+export function tokenTenant(token: string): string | null {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { tid?: string };
+    return typeof payload.tid === 'string' ? payload.tid.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Permessi (claim `scp`) di un token di accesso; null se il token non si legge. */
 export function tokenScopes(token: string): string[] | null {
   try {
@@ -111,7 +121,10 @@ export class Tokens {
     if (!account) throw new AuthError('Accesso a Microsoft da rinnovare: esci e rientra nel portale', 'login-required');
     let r: AuthenticationResult | null;
     try {
-      r = await app.acquireTokenSilent({ account, scopes, authority: `https://login.microsoftonline.com/${tenantId}`, forceRefresh });
+      const req = { account, scopes, authority: `https://login.microsoftonline.com/${tenantId}` };
+      r = await app.acquireTokenSilent({ ...req, forceRefresh });
+      const tid = r?.accessToken ? tokenTenant(r.accessToken) : null;
+      if (tid && tid !== tenantId.toLowerCase()) r = await app.acquireTokenSilent({ ...req, forceRefresh: true });
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {
         const consent = e.errorCode === 'consent_required' || String(e.errorMessage).includes('AADSTS65001');

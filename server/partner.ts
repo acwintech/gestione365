@@ -10,7 +10,7 @@ import { ConfidentialClientApplication, InteractionRequiredAuthError, type ICach
 import { hkdfSync } from 'node:crypto';
 import type { Config, PartnerConfig } from './config.ts';
 import type { Store } from './db.ts';
-import { AuthError, decrypt, encrypt } from './tokens.ts';
+import { AuthError, decrypt, encrypt, tokenTenant } from './tokens.ts';
 
 /** Al collegamento: Graph con i permessi già concessi nel tenant CSP, più il refresh token. */
 export const SERVICE_LOGIN_SCOPES = ['https://graph.microsoft.com/.default', 'offline_access'];
@@ -106,8 +106,14 @@ export class ServiceAccount {
     const account = await app.getTokenCache().getAccountByHomeId(a.homeAccountId);
     if (!account) throw new AuthError('Account di servizio da ricollegare (pagina «Accesso partner»)', 'login-required');
     try {
-      const r = await app.acquireTokenSilent({ account, scopes, authority: `https://login.microsoftonline.com/${tenantId}`, forceRefresh });
+      const req = { account, scopes, authority: `https://login.microsoftonline.com/${tenantId}` };
+      let r = await app.acquireTokenSilent({ ...req, forceRefresh });
+      // dalla cache può arrivare il token del tenant CSP (quello del collegamento) invece di quello del cliente:
+      // allora se ne chiede uno nuovo per il tenant giusto
+      const other = (t: string) => { const tid = tokenTenant(t); return !!tid && tid !== tenantId.toLowerCase(); };
+      if (r?.accessToken && other(r.accessToken)) r = await app.acquireTokenSilent({ ...req, forceRefresh: true });
       if (!r?.accessToken) throw new AuthError('Microsoft non ha dato il token dell’account di servizio', 'login-required');
+      if (other(r.accessToken)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega l’account di servizio', 'login-required');
       return r.accessToken;
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {

@@ -290,7 +290,7 @@ function createMockApi(): Api {
         await wait(600);
         if (!partner.upn) return { ok: false, error: 'Collega prima l’account partner: Impostazioni › Accesso partner (GDAP)' };
         const rows = gdapRows();
-        const fresh = new Set(rows.filter((r) => r.phase === 'attiva' && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
+        const fresh = new Set(rows.filter((r) => r.phase === 'attiva' && !r.clientId && r.customerTenantId && !r.missingAppRoles.length).map((r) => r.customerTenantId));
         return ok({ rows, newClients: fresh.size, readAt: new Date().toISOString() });
       },
       request: async ({ name, clientId: cid }) => {

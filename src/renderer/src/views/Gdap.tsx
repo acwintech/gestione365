@@ -223,7 +223,7 @@ function RelationRow({ r, i, linked, linking, onLink, onOpen }: { r: GdapRow; i:
         <span className={`gdap__phase gdap__phase--${tone}`}>{linked ? 'collegato' : PHASE_LABEL[r.phase]}</span>
       </td>
       <td className="cell-small">
-        {r.autoExtend ? <span title={r.endAt ? `Fine attuale ${day(r.endAt)}, poi +6 mesi` : undefined}>si rinnova</span> : r.endAt ? <span className={r.daysLeft !== null && r.daysLeft <= 30 ? 'txt-warn mono' : 'mono'}>{day(r.endAt)}</span> : <span className="placeholder-dash">—</span>}
+        {r.autoExtend ? <span title={r.endAt ? `Fine attuale ${day(r.endAt)}, poi +6 mesi` : undefined}>si rinnova</span> : r.endAt ? <span className={r.phase !== 'chiusa' && r.daysLeft !== null && r.daysLeft <= 30 ? 'txt-warn mono' : 'mono'}>{day(r.endAt)}</span> : <span className="placeholder-dash">—</span>}
       </td>
       <td className="gdap__actions">
         {r.inviteUrl && <CopyButton value={r.inviteUrl} label="Copia link" />}

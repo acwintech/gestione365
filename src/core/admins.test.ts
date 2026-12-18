@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generatePassword, isAccount, missingScopes, tokenScopes, validAlias, validEmail } from './admins';
+import { generatePassword, isAccount, missingScopes, tokenForTenant, tokenScopes, validAlias, validEmail } from './admins';
 
 const jwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 
@@ -21,6 +21,10 @@ describe('scope del token', () => {
   it('legge scp', () => {
     expect(tokenScopes(jwt({ scp: 'User.Read.All User.Invite.All' }))).toEqual(['User.Read.All', 'User.Invite.All']);
     expect(tokenScopes('opaco')).toBeNull();
+    // GDAP: il token del tenant di casa al posto di quello del cliente va riconosciuto
+    expect(tokenForTenant(jwt({ tid: 'AAA' }), 'aaa')).toBe(true);
+    expect(tokenForTenant(jwt({ tid: 'csp' }), 'cliente')).toBe(false);
+    expect(tokenForTenant('opaco', 'cliente')).toBe(true);
   });
   it('dice cosa manca, per ogni scrittura', () => {
     expect(missingScopes(jwt({ scp: 'User.Read.All' }), 'invite')).toEqual(['User.Invite.All', 'RoleManagement.ReadWrite.Directory']);

@@ -166,7 +166,13 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     return withAuth(c, async () => {
       const token = await graphToken(ctx, c, force);
       // i permessi ci sono: il consenso è stato dato (dal portale o direttamente in Entra)
-      let patch: Partial<ClientRecord> = { status: 'collegato', lastError: undefined, upn: exoUpn(ctx, c), ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }) };
+      let patch: Partial<ClientRecord> = {
+        status: 'collegato',
+        lastError: undefined,
+        upn: exoUpn(ctx, c),
+        ...(force ? { loggedAt: new Date().toISOString() } : {}),
+        ...(c.consentAt ? {} : { consentAt: new Date().toISOString() }),
+      };
       if (!c.tenantDomain) {
         const org = await getOrganization(token);
         patch = { ...patch, tenantName: org.name, tenantDomain: org.initialDomain };

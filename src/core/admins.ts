@@ -80,18 +80,33 @@ export function isAccount(a: Pick<RawAdmin, 'upn'>, email: string): boolean {
   return upn === e || upn.startsWith(`${e.replace('@', '_')}#ext#@`);
 }
 
-/** Permessi delegati nel token (claim scp); null se il token non si legge come JWT. */
-export function tokenScopes(token: string): string[] | null {
+/** Il contenuto di un JWT; null se non si legge. */
+function jwtPayload(token: string): Record<string, unknown> | null {
   const part = token.split('.')[1];
   if (!part) return null;
   try {
-    // atob c'è sia in Node sia nel renderer; i nomi con accenti escono storpiati, scp è ASCII
+    // atob c'è sia in Node sia nel renderer; i nomi con accenti escono storpiati, scp e tid sono ASCII
     const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
-    const json = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))) as { scp?: unknown };
-    return typeof json.scp === 'string' ? json.scp.split(' ').filter(Boolean) : null;
+    return JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))) as Record<string, unknown>;
   } catch {
     return null;
   }
+}
+
+/** Permessi delegati nel token (claim scp); null se il token non si legge come JWT. */
+export function tokenScopes(token: string): string[] | null {
+  const json = jwtPayload(token);
+  return json && typeof json.scp === 'string' ? json.scp.split(' ').filter(Boolean) : null;
+}
+
+/**
+ * Il token è del tenant chiesto? Con un account di un altro tenant (GDAP: partner nel tenant CSP) MSAL può
+ * restituire dalla cache il token del tenant di casa invece di quello del cliente: va riconosciuto e richiesto
+ * nuovo. Un token che non si legge (non JWT) passa: allora decide Graph.
+ */
+export function tokenForTenant(token: string, tenantId: string): boolean {
+  const tid = jwtPayload(token)?.tid;
+  return typeof tid !== 'string' || tid.toLowerCase() === tenantId.toLowerCase();
 }
 
 /**

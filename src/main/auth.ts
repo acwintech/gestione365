@@ -13,6 +13,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ClientRecord } from './db';
+import { tokenForTenant } from '@core/admins';
 
 export const GRAPH_SCOPES = ['https://graph.microsoft.com/.default'];
 export const EXO_SCOPES = ['https://outlook.office365.com/.default'];
@@ -165,7 +166,11 @@ export class Auth {
     const account = await this.pca.getTokenCache().getAccountByHomeId(homeAccountId);
     if (!account) throw new AuthError('Account partner non più presente: ricollegalo dalle Impostazioni', 'login-required');
     try {
-      const r = await this.pca.acquireTokenSilent({ account, scopes, authority: `https://login.microsoftonline.com/${tenantId}`, forceRefresh });
+      const req = { account, scopes, authority: `https://login.microsoftonline.com/${tenantId}` };
+      let r = await this.pca.acquireTokenSilent({ ...req, forceRefresh });
+      // dalla cache può arrivare il token del tenant CSP invece di quello del cliente: allora uno nuovo
+      if (!tokenForTenant(r.accessToken, tenantId)) r = await this.pca.acquireTokenSilent({ ...req, forceRefresh: true });
+      if (!tokenForTenant(r.accessToken, tenantId)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega l’account partner', 'login-required');
       return r.accessToken;
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {
@@ -212,12 +217,11 @@ export class Auth {
   async token(client: ClientRecord, scopes: string[], forceRefresh = false): Promise<string> {
     const account = await this.account(client);
     try {
-      const r = await this.pca.acquireTokenSilent({
-        account,
-        scopes,
-        authority: `https://login.microsoftonline.com/${client.tenantId}`,
-        forceRefresh,
-      });
+      const req = { account, scopes, authority: `https://login.microsoftonline.com/${client.tenantId}` };
+      let r = await this.pca.acquireTokenSilent({ ...req, forceRefresh });
+      // GDAP: dalla cache può arrivare il token del tenant di casa dell'account, non quello del cliente
+      if (client.tenantId && !tokenForTenant(r.accessToken, client.tenantId)) r = await this.pca.acquireTokenSilent({ ...req, forceRefresh: true });
+      if (client.tenantId && !tokenForTenant(r.accessToken, client.tenantId)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega il cliente', 'login-required');
       return r.accessToken;
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {

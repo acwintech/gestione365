@@ -32,7 +32,8 @@ export async function gdapOverview(token: string, clients: ClientRecord[]): Prom
     const c = clientOf(r, clients);
     return { ...r, clientId: c?.id ?? null, clientName: c?.name ?? null, problem: relationshipProblem(r) };
   });
-  const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId).map((r) => r.customerTenantId));
+  // nuovi = da collegare davvero: attive, senza cliente nell'app, con i ruoli che servono all'app
+  const fresh = new Set(rows.filter((r) => (r.phase === 'attiva' || r.phase === 'in-scadenza') && !r.clientId && r.customerTenantId && !r.missingAppRoles.length).map((r) => r.customerTenantId));
   return { rows, newClients: fresh.size, readAt: new Date().toISOString() };
 }
 
