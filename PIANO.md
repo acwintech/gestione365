@@ -526,6 +526,22 @@ rinnova da solo (un minuto dopo l'avvio, poi ogni 12 ore: refresh che salva un r
 `service_renewed` / `service_renew_failed`). Se il rinnovo fallisce, o non riesce da 60 giorni, la pagina Accesso
 partner lo dice a tutti (agli amministratori con «Ricollega»), il pannello lo mostra e la barra laterale lo conta.
 
+**Exchange in scrittura sui clienti GDAP (21/12/2026)**: `Enable-Mailbox -Archive` su Luini dal portale falliva con
+«Source server … doesn't have write permission to target DC … target forest isn't an account partition of source
+forest», mentre i `Get-*` passavano. Causa: `Connect-ExchangeOnline -UserPrincipalName` usa l'UPN per instradare, e
+l'UPN dell'account partner/di servizio porta la sessione sui server del tenant CSP; da lì Exchange legge in un'altra
+foresta ma non scrive. Ora con l'accesso partner gli script ricevono `EXO_ORG` (dominio iniziale del cliente, se no
+l'ID) e si collegano con `-DelegatedOrganization` (`ExoAccount` in `src/main/exchange.ts`, tutti e 5 gli script di
+`pwsh/`); chi entra con un amministratore del cliente resta con l'UPN. Vale per portale e app Mac. **Da provare** sul
+cliente reale dopo il deploy: di nuovo l'archivio su Luini.
+
+**WinTech nel portale e assegnazione obbligatoria (21/12/2026)**: con GDAP WinTech si apre con l'account di servizio,
+ma l'app «Gestione 365» in `wintechsrl.it` aveva l'assegnazione obbligatoria e un account che entra da GDAP non sta
+nella directory, quindi non si può assegnare: AADSTS50105 a ogni «Collega». Deciso da Andrea: **assegnazione
+obbligatoria tolta** (Entra › Applicazioni aziendali › Gestione 365 › Proprietà). Chi entra nel portale lo decide
+l'elenco degli utenti ammessi (`ADMIN_USERS` + pagina Amministrazione); si perde solo il secondo controllo, e solo per
+gli account di `wintechsrl.it`. Per rimetterla: stessa pagina, «Sì» (ma WinTech via GDAP smette di collegarsi).
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come
@@ -578,8 +594,8 @@ lettura). pwsh con il modulo Exchange occupa qualche centinaio di MB per session
   alla volta (blocco), anche se due operatori lo lanciano insieme.
 - Storico: si porta sul server copiando il database dell'app Mac (clienti abbinati per tenant ID).
 
-**Sicurezza** (un server su internet che amministra ~100 tenant è un bersaglio): login solo Entra con 2FA e
-assegnazione obbligatoria; nessuna credenziale dei clienti (solo GDAP); token cifrati; registro per utente;
+**Sicurezza** (un server su internet che amministra ~100 tenant è un bersaglio): login solo Entra con 2FA ed
+elenco degli utenti ammessi (l'assegnazione obbligatoria in Entra è stata tolta il 21/12/2026: bloccava GDAP su WinTech); nessuna credenziale dei clienti (solo GDAP); token cifrati; registro per utente;
 backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secure.
 
 **Tappe**
@@ -595,7 +611,8 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
    **Utenti ammessi (11/12/2026)**: amministratori fissi in `ADMIN_USERS` (nessuno può chiudersi fuori), operatori
    in SQLite (`/data/portale.db`) gestiti dagli amministratori (ora dalla finestra «Utenti ammessi», token anti-CSRF,
    ruolo riletto a ogni richiesta: chi viene tolto perde l'accesso subito) o con `node utenti.ts`. Registro degli
-   accessi e delle modifiche. In Entra: assegnazione obbligatoria attiva, solo utenti singoli (niente P1).
+   accessi e delle modifiche. In Entra: assegnazione obbligatoria attiva, solo utenti singoli (niente P1) — **tolta il 21/12/2026**, vedi
+   «WinTech nel portale e assegnazione obbligatoria».
    **Interfaccia (11/12/2026)**: il portale mostra **la stessa interfaccia React dell'app Mac** (build
    `vite.portal.config.ts`, `VITE_PORTAL=1`), con i dati di esempio finché non c'è GDAP (badge «Anteprima · dati di
    esempio»). Differenze solo dove il browser lo impone: niente spazio per i semafori della finestra, riquadro

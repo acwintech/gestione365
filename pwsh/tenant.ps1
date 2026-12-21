@@ -24,7 +24,10 @@ try {
 
     Import-Module ExchangeOnlineManagement
     $out.module = (Get-Module ExchangeOnlineManagement).Version.ToString()
-    Connect-ExchangeOnline -AccessToken $token -UserPrincipalName $env:EXO_UPN -ShowBanner:$false
+    # con l'accesso partner (GDAP) EXO_ORG è il tenant del cliente: senza, l'UPN dell'account partner instrada la
+    # sessione sui server del tenant partner, dove le letture passano e le scritture no (exchange.ts, ExoAccount)
+    $exoTarget = if ($env:EXO_ORG) { @{ DelegatedOrganization = $env:EXO_ORG } } else { @{ UserPrincipalName = $env:EXO_UPN } }
+    Connect-ExchangeOnline -AccessToken $token @exoTarget -ShowBanner:$false
     $token = $null
 
     $warnings = [System.Collections.Generic.List[string]]::new()

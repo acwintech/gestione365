@@ -25,7 +25,7 @@ import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './a
 import { collectGraph, getOrganization, resolveTenantId } from './graph';
 import { collectTenantGraph } from './graph-tenant';
 import { checkDomains } from './dns';
-import { runScript } from './exchange';
+import { runScript, type ExoAccount } from './exchange';
 import { appPwshPaths } from './paths';
 import { openPortal, openPortalUrl, portalsFor } from './portals';
 import { ConsoleError, ConsoleSession } from './console';
@@ -223,6 +223,8 @@ export function registerIpc(store: Store, dataDir: string) {
 
   /** Il cliente si apre con l'account partner (relazione GDAP collegata) invece che con un suo amministratore. */
   const viaGdap = (c: ClientRecord) => !!c.gdapId && !!c.tenantId && !!setting('partnerHomeAccountId') && (c.homeAccountId === setting('partnerHomeAccountId') || !c.homeAccountId);
+  /** Per PowerShell: con l'account partner anche il tenant del cliente, se no Exchange instrada sul tenant partner (ExoAccount). */
+  const exoAccount = (c: ClientRecord): ExoAccount => ({ upn: c.upn ?? '', ...(viaGdap(c) ? { org: c.tenantDomain || c.tenantId } : {}) });
 
   /**
    * Accesso a un cliente con l'account partner: token silenzioso nel suo tenant; se manca il consenso dell'app lo dà
@@ -447,7 +449,7 @@ export function registerIpc(store: Store, dataDir: string) {
     const token = await writeToken(c, 'createShared');
     return sharedCreate(store, id, token, input, async (env) => {
       const exo = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-      return runScript<NewSharedRaw>(paths, 'new-shared-mailbox.ps1', exo, c.upn!, () => {}, new AbortController().signal, env);
+      return runScript<NewSharedRaw>(paths, 'new-shared-mailbox.ps1', exo, exoAccount(c), () => {}, new AbortController().signal, env);
     });
   });
   handle('tenant:removeUser', async (id: string, input: RemoveUserInput) => {
@@ -455,7 +457,7 @@ export function registerIpc(store: Store, dataDir: string) {
     const token = await writeToken(c, 'removeUser');
     const toShared = async (upn: string) => {
       const exo = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-      return runScript<SharedMailboxRaw>(paths, 'shared-mailbox.ps1', exo, c.upn!, () => {}, new AbortController().signal, { TARGET_UPN: upn });
+      return runScript<SharedMailboxRaw>(paths, 'shared-mailbox.ps1', exo, exoAccount(c), () => {}, new AbortController().signal, { TARGET_UPN: upn });
     };
     return userRemove(store, id, token, input, c.upn ?? '', toShared);
   });
@@ -542,7 +544,7 @@ export function registerIpc(store: Store, dataDir: string) {
       send({ phase: 'token', done: 0, total: 0, current: '' });
       const [exoToken, graphToken] = await withAuthErrors(c, () => Promise.all([getAuth().token(c, EXO_SCOPES), getAuth().token(c, GRAPH_SCOPES)]));
       const [exo, graph] = await Promise.all([
-        runScript<ExoRaw>(paths, 'mailboxes.ps1', exoToken, c.upn, (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
+        runScript<ExoRaw>(paths, 'mailboxes.ps1', exoToken, exoAccount(c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
         collectGraph(graphToken, ac.signal),
       ]);
       send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
@@ -639,7 +641,7 @@ export function registerIpc(store: Store, dataDir: string) {
       // Exchange è facoltativo: se non risponde (PowerShell mancante, ruolo insufficiente) restano Graph e DNS.
       const exoRun = getAuth()
         .token(c, EXO_SCOPES)
-        .then((token) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', token, upn, () => {}, ac.signal))
+        .then((token) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', token, exoAccount(c), () => {}, ac.signal))
         .then(
           (exo) => ({ exo, error: null }),
           (e: Error) => ({ exo: null, error: e.message }),
@@ -771,7 +773,7 @@ export function registerIpc(store: Store, dataDir: string) {
       const c = store.getClient(id);
       if (!c.upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
       const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-      const s = new ConsoleSession(paths, token, c.upn, (by) => {
+      const s = new ConsoleSession(paths, token, exoAccount(c), (by) => {
         if (sessions.get(id) === s) sessions.delete(id);
         // chiusa da sola: la vista lo dice, perché le variabili della sessione sono perse
         if (by && !sender.isDestroyed()) sender.send('console:closed', { clientId: id, by } satisfies ConsoleClosed);

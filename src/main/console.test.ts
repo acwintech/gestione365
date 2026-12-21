@@ -28,7 +28,7 @@ describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
     writeFileSync(path.join(dir, 'ExchangeOnlineManagement', 'ExchangeOnlineManagement.psm1'), FAKE_EXCHANGE);
     // Promise.withResolvers non è nella lib TypeScript del progetto
     closed = new Promise((done) => {
-      s = new ConsoleSession({ ...paths, modules: dir }, 'token-finto', 'admin@studio.it', () => done());
+      s = new ConsoleSession({ ...paths, modules: dir }, 'token-finto', { upn: 'admin@studio.it' }, () => done());
     });
     await s.ready;
   }, 60_000);

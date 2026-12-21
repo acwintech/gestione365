@@ -29,12 +29,25 @@ export interface ScriptProgress {
 
 const TIMEOUT_MS = 30 * 60_000;
 
+/**
+ * Con chi PowerShell si collega a Exchange. `org` (dominio iniziale o ID del tenant del cliente) serve quando l'account
+ * non è del cliente, cioè con l'accesso partner (GDAP): Exchange instrada la sessione con l'UPN, e l'UPN dell'account
+ * partner la porta sui server del tenant partner. Lì le letture passano, le scritture no («Source server … doesn't have
+ * write permission to target DC»). Con `org` lo script si collega con -DelegatedOrganization e finisce sul cliente.
+ */
+export interface ExoAccount {
+  upn: string;
+  org?: string;
+}
+
+export const exoEnv = (a: ExoAccount): Record<string, string> => ({ EXO_UPN: a.upn, ...(a.org ? { EXO_ORG: a.org } : {}) });
+
 /** Lancia `pwsh/<script>` e restituisce il suo risultato (senza `ok`). */
 export function runScript<T>(
   paths: PwshPaths,
   script: string,
   token: string,
-  upn: string,
+  account: ExoAccount,
   onProgress: (p: ScriptProgress) => void,
   signal: AbortSignal,
   /** variabili in più per lo script (mai segreti: il token passa solo da stdin) */
@@ -47,7 +60,7 @@ export function runScript<T>(
       env: {
         ...process.env,
         ...extraEnv,
-        EXO_UPN: upn,
+        ...exoEnv(account),
         // solo i moduli del progetto + quelli di base del pwsh portatile
         PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
         POWERSHELL_TELEMETRY_OPTOUT: '1',

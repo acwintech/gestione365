@@ -180,7 +180,10 @@ try {
     if ([string]::IsNullOrWhiteSpace($__g365Token)) { throw 'Token Exchange mancante su stdin' }
     if ([string]::IsNullOrWhiteSpace($env:EXO_UPN)) { throw 'EXO_UPN mancante' }
     Import-Module ExchangeOnlineManagement
-    Connect-ExchangeOnline -AccessToken $__g365Token -UserPrincipalName $env:EXO_UPN -ShowBanner:$false
+    # con l'accesso partner (GDAP) EXO_ORG è il tenant del cliente: senza, l'UPN dell'account partner instrada la
+    # sessione sui server del tenant partner, dove le letture passano e le scritture no (exchange.ts, ExoAccount)
+    $__g365Target = if ($env:EXO_ORG) { @{ DelegatedOrganization = $env:EXO_ORG } } else { @{ UserPrincipalName = $env:EXO_UPN } }
+    Connect-ExchangeOnline -AccessToken $__g365Token @__g365Target -ShowBanner:$false
     $__g365Token = $null
     __g365Send 'ready' ([ordered]@{ ok = $true; module = (Get-Module ExchangeOnlineManagement).Version.ToString() })
 } catch {
@@ -207,7 +210,7 @@ while ($true) {
                 $__g365Res = . __g365Run ([string]$__g365Req.text) $__g365W
             }
             'reconnect' {
-                Connect-ExchangeOnline -AccessToken ([string]$__g365Req.token) -UserPrincipalName $env:EXO_UPN -ShowBanner:$false
+                Connect-ExchangeOnline -AccessToken ([string]$__g365Req.token) @__g365Target -ShowBanner:$false
                 $__g365Res = [ordered]@{ ok = $true }
             }
             default { $__g365Res = [ordered]@{ ok = $false; error = "Operazione sconosciuta: $($__g365Req.op)" } }

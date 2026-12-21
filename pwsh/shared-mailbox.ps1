@@ -20,7 +20,10 @@ try {
     if ([string]::IsNullOrWhiteSpace($env:TARGET_UPN)) { throw 'TARGET_UPN mancante' }
 
     Import-Module ExchangeOnlineManagement
-    Connect-ExchangeOnline -AccessToken $token -UserPrincipalName $env:EXO_UPN -ShowBanner:$false
+    # con l'accesso partner (GDAP) EXO_ORG è il tenant del cliente: senza, l'UPN dell'account partner instrada la
+    # sessione sui server del tenant partner, dove le letture passano e le scritture no (exchange.ts, ExoAccount)
+    $exoTarget = if ($env:EXO_ORG) { @{ DelegatedOrganization = $env:EXO_ORG } } else { @{ UserPrincipalName = $env:EXO_UPN } }
+    Connect-ExchangeOnline -AccessToken $token @exoTarget -ShowBanner:$false
     $token = $null
 
     $mbx = Get-EXOMailbox -Identity $env:TARGET_UPN -Properties RecipientTypeDetails, ArchiveStatus

@@ -4,7 +4,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { PwshPaths } from './exchange';
+import { exoEnv, type ExoAccount, type PwshPaths } from './exchange';
 import type { ConsoleTable } from '@shared/types';
 
 const CONNECT_TIMEOUT_MS = 3 * 60_000;
@@ -57,7 +57,7 @@ export class ConsoleSession {
   constructor(
     paths: PwshPaths,
     token: string,
-    upn: string,
+    account: ExoAccount,
     onClose: (by: ClosedBy | null) => void,
     idleMs = IDLE_MS,
   ) {
@@ -69,7 +69,7 @@ export class ConsoleSession {
     this.child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'console.ps1')], {
       env: {
         ...process.env,
-        EXO_UPN: upn,
+        ...exoEnv(account),
         PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
         POWERSHELL_TELEMETRY_OPTOUT: '1',
         POWERSHELL_UPDATECHECK: 'Off',

@@ -24,7 +24,7 @@ import type { ServiceAccount } from './partner.ts';
 import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
-import { runScript, type PwshPaths } from '../src/main/exchange';
+import { runScript, type ExoAccount, type PwshPaths } from '../src/main/exchange';
 import { ConsoleError, ConsoleSession } from '../src/main/console';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
@@ -88,6 +88,11 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
 
   /** L'account con cui PowerShell si collega a Exchange: quello dei token. */
   const exoUpn = (ctx: Ctx, c: ClientRecord) => (viaService(c) ? (needService().status()?.upn ?? '') : ctx.user.upn);
+  /** Per PowerShell: sui clienti GDAP anche il tenant del cliente, se no Exchange instrada sul tenant partner (ExoAccount). */
+  const exoAccount = (ctx: Ctx, c: ClientRecord): ExoAccount => ({
+    upn: exoUpn(ctx, c),
+    ...(viaService(c) && !homeTenant(c) ? { org: c.tenantDomain || c.tenantId } : {}),
+  });
 
   async function graphToken(ctx: Ctx, c: ClientRecord, force = false): Promise<string> {
     const token = await tokenFor(ctx, c, GRAPH_SCOPES, force);
@@ -189,7 +194,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       const s = new ConsoleSession(
         pwsh,
         token,
-        exoUpn(ctx, c),
+        exoAccount(ctx, c),
         () => {
           if (consoles.get(k) === s) consoles.delete(k);
         },
@@ -474,7 +479,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           send({ phase: 'token', done: 0, total: 0, current: '' });
           const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokenFor(ctx, c, EXO_SCOPES), graphToken(ctx, c)]));
           const [exo, graph] = await Promise.all([
-            withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoUpn(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
+            withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoAccount(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
             collectGraph(graphTok, ac.signal),
           ]);
           send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
@@ -528,7 +533,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
           const exoRun = existsSync(pwsh.pwsh)
             ? tokenFor(ctx, c, EXO_SCOPES)
-                .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoUpn(ctx, c), () => {}, ac.signal)))
+                .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoAccount(ctx, c), () => {}, ac.signal)))
                 .then(
                   (exo) => ({ exo, error: null }),
                   (e: Error) => ({ exo: null, error: e.message }),
@@ -619,7 +624,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           async (env) => {
             if (!existsSync(pwsh.pwsh)) throw new Error('PowerShell non è installato nel server');
             const exo = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
-            return withPwsh(() => runScript<NewSharedRaw>(pwsh, 'new-shared-mailbox.ps1', exo, exoUpn(ctx, c), () => {}, new AbortController().signal, env));
+            return withPwsh(() => runScript<NewSharedRaw>(pwsh, 'new-shared-mailbox.ps1', exo, exoAccount(ctx, c), () => {}, new AbortController().signal, env));
           },
           ctx.user.upn,
         );
@@ -634,7 +639,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const toShared = async (upn: string) => {
           if (!existsSync(pwsh.pwsh)) throw new Error('PowerShell non è installato nel server');
           const exo = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
-          return withPwsh(() => runScript<SharedMailboxRaw>(pwsh, 'shared-mailbox.ps1', exo, exoUpn(ctx, c), () => {}, new AbortController().signal, { TARGET_UPN: upn }));
+          return withPwsh(() => runScript<SharedMailboxRaw>(pwsh, 'shared-mailbox.ps1', exo, exoAccount(ctx, c), () => {}, new AbortController().signal, { TARGET_UPN: upn }));
         };
         const r = await userRemove(data, c.id, token, input, exoUpn(ctx, c), toShared, ctx.user.upn);
         ctx.log(r.mode === 'cancella' ? 'utente cancellato' : 'casella resa condivisa', `${c.name} · ${input.upn}`);
