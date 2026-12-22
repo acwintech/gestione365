@@ -20,7 +20,7 @@ import { loadReport, useMailboxes } from '@/lib/mailboxes';
 import { useFocusTrap } from '@/lib/focus';
 import { useRoom } from '@/lib/room';
 import { askedMailbox, mailboxOpened, useKept } from '@/lib/view-state';
-import { bytes, day, duration, growth, inDays, onDay, openOnKey, percent, relative, shortDate } from '@/lib/format';
+import { bytes, bytesOf, day, duration, growth, inDays, onDay, openOnKey, percent, relative, shortDate } from '@/lib/format';
 import { CopyButton } from '@/components/ui';
 import { ClientSyncButton } from '@/components/ClientSync';
 import { Accept, AcceptedCount } from '@/components/Accept';
@@ -270,8 +270,8 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           <colgroup>
             <col style={{ width: 42 }} />
             <col />
-            <col style={{ width: 152 }} />
-            {cols.archive && <col style={{ width: 152 }} />}
+            <col style={{ width: 156 }} />
+            {cols.archive && <col style={{ width: 156 }} />}
             {cols.policy && <col style={{ width: '14%' }} />}
             {cols.growth && <col style={{ width: 132 }} />}
             {cols.elc && <col style={{ width: 100 }} />}
@@ -410,17 +410,13 @@ export function Stat({ i, label, value, note, tone, empty, pressed, onClick }: {
   );
 }
 
-/** «9,5 / 100 GB»: l'unità una volta sola quando è la stessa, così sta nella colonna stretta. */
-const shortOf = (used: string, quota: string) => (used.split(/\s/)[1] === quota.split(/\s/)[1] ? used.split(/\s/)[0] : used);
-
 function UsageCell({ bytes: b, quota, pct, t, auto }: { bytes: number | null; quota: number | null; pct: number | null; t: Thresholds; auto?: boolean }) {
   return (
     <div className="usage">
       <div className="usage__top">
         <span className="usage__pct">{percent(pct, b != null ? bytes(b) : '—')}</span>
-        <span className="usage__of">
-          {pct != null && (auto || !quota ? bytes(b) : shortOf(bytes(b), bytes(quota)))}
-          {auto ? ' · auto' : quota ? ` / ${bytes(quota)}` : ''}
+        <span className="usage__of" title={b != null && quota && !auto ? `${bytes(b)} su ${bytes(quota)}` : undefined}>
+          {auto ? `${pct != null ? bytes(b) : ''} · auto` : !quota ? pct != null && bytes(b) : pct != null && b != null ? bytesOf(b, quota) : `/ ${bytes(quota)}`}
         </span>
       </div>
       <Meter pct={pct} warn={t.warn} crit={t.crit} />

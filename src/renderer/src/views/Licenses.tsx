@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { loadTenant, setSkuPrice, useTenant } from '@/lib/tenant';
 import { useRoom } from '@/lib/room';
 import { useKept } from '@/lib/view-state';
-import { duration, euro, relative, shortDate } from '@/lib/format';
+import { count, duration, euro, relative, shortDate } from '@/lib/format';
 import { useToast } from '@/components/toasts';
 import { ClientSyncButton } from '@/components/ClientSync';
 import { Accept, AcceptedCount } from '@/components/Accept';
@@ -276,7 +276,7 @@ function SkuRows({ clientId, sku: k, wide }: { clientId: string; sku: SkuRow; wi
           <div className="usage">
             <div className="usage__top">
               <span className="usage__pct">{k.assigned.toLocaleString('it-IT')}</span>
-              <span className="usage__of">/ {k.total.toLocaleString('it-IT')}</span>
+              <span className="usage__of" title={`${k.assigned.toLocaleString('it-IT')} assegnate su ${k.total.toLocaleString('it-IT')}`}>/ {count(k.total)}</span>
             </div>
             <Meter pct={k.total ? (k.assigned / k.total) * 100 : null} warn={alarm} crit={alarm} />
           </div>

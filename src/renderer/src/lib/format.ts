@@ -70,6 +70,24 @@ export function bytes(b: number | null | undefined, empty = '—'): string {
   return `${v.toLocaleString('it-IT', { maximumFractionDigits: digits })} ${units[i]}`;
 }
 
+/**
+ * Usato su quota con l'unità della quota, una volta sola: «47 / 50 GB», «0,9 / 100 GB» invece di «911 MB / 100 GB».
+ * Sta nelle colonne strette; il valore esatto va nel titolo.
+ */
+export function bytesOf(used: number, quota: number): string {
+  const [size, unit] = bytes(quota).split(' ') as [string, string];
+  const div = 1024 ** ['B', 'KB', 'MB', 'GB', 'TB'].indexOf(unit);
+  const v = used / div;
+  // in TB un decimale direbbe troppo poco: 110 GB su 1,5 TB è 0,11
+  const digits = unit === 'TB' ? 2 : v < 10 ? 1 : 0;
+  const least = 10 ** -digits;
+  const n = used > 0 && v < least / 2 ? `<${least.toLocaleString('it-IT')}` : v.toLocaleString('it-IT', { maximumFractionDigits: digits });
+  return `${n} / ${size} ${unit}`;
+}
+
+/** Un totale senza ingombro: «25», «10.000», «1 Mln» (gli abbonamenti gratuiti ne dichiarano un milione). */
+export const count = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} Mln` : n.toLocaleString('it-IT'));
+
 /** Crescita al mese con il segno: «+3 GB/mese», «−200 MB/mese»; sotto 1 MB «stabile». */
 export function growth(perMonth: number | null | undefined, empty = '—'): string {
   if (perMonth == null) return empty;
