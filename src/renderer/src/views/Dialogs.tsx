@@ -89,8 +89,11 @@ export function RemoveDialog({ client, onConfirm, onClose }: { client: Client; o
     >
       <h2 className="modal__title">Rimuovere {client.name}?</h2>
       <p className="modal__text">
-        Cancella da questo Mac i token di accesso e la sessione dei portali di questo cliente. Nel tenant del cliente non
-        cambia nulla: l’app resta approvata finché non la rimuove da Entra → Applicazioni aziendali.
+        {isPortal
+          ? 'Cancella il cliente dal portale, per tutti gli utenti, con i dati letti, lo storico, le note e il registro della sua Console.'
+          : 'Cancella da questo Mac i token di accesso, la sessione dei portali, i dati letti, lo storico e il registro della Console di questo cliente.'}{' '}
+        Non si può annullare. Nel tenant del cliente non cambia nulla: l’app resta approvata finché non la rimuove da Entra →
+        Applicazioni aziendali.
       </p>
     </Modal>
   );

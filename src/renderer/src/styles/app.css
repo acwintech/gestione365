@@ -2291,6 +2291,7 @@ a.linkish {
   content: none;
 }
 .ledger-wrap--scroll {
+  position: relative; /* se no gli elementi in posizione assoluta della tabella allargano la pagina */
   overflow-x: auto;
 }
 .ledger tr.ledger__group td {
