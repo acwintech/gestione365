@@ -214,6 +214,13 @@ export function createPortalApi(): Api {
         return r;
       },
     },
+    onboarding: {
+      list: call('onboarding', 'list'),
+      check: call('onboarding', 'check'),
+      import: call('onboarding', 'import'),
+      update: call('onboarding', 'update'),
+      remove: call('onboarding', 'remove'),
+    },
     events: {
       onSyncProgress: events.onSync,
       onTenantProgress: events.onTenant,

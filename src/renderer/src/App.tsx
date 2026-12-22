@@ -162,7 +162,7 @@ export function App() {
               onGdapRequest={() => setDialog({ kind: 'gdap', id: client.id })}
             />
           ) : page === 'gdap' ? (
-            <Gdap clients={clients} onOpen={open} />
+            <Gdap clients={clients} onOpen={open} tab={route.page === 'gdap' ? route.tab : undefined} />
           ) : page === 'admin' && me?.role === 'admin' ? (
             <AdminPage me={me.upn} />
           ) : (

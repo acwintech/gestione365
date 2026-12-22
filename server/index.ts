@@ -78,6 +78,7 @@ const { handlers, consentGiven, consentFailed, running, stopUpdates, closeConsol
   tenantId: cfg.tenantId,
   clientId: cfg.clientId,
   emit,
+  people: () => [...cfg.adminUsers, ...store.operators().filter((o) => o.role !== 'reader').map((o) => o.upn)],
   // Chromium per i PDF (deploy/Dockerfile); in sviluppo CHROMIUM_PATH verso un Chrome qualsiasi
   pdf: pdfPrinter({
     chromium: [process.env.CHROMIUM_PATH?.trim(), '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => p && existsSync(p)) ?? '/usr/bin/chromium',
@@ -203,6 +204,8 @@ app.get('/utenti', (_req, res) => res.redirect('/'));
 // --- API dell'interfaccia (JSON) ---
 
 const api = express.Router();
+// l'elenco dei clienti da collegare sta in una richiesta sola: più grande delle altre
+api.use('/rpc/onboarding', express.json({ limit: '100kb' }));
 api.use(express.json({ limit: '10kb' }));
 
 /** Entrato e ammesso (e amministratore, se richiesto), altrimenti 401/403 in JSON. */

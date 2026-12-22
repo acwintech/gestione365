@@ -6,6 +6,7 @@ const ID = '0f0e0d0c-1111-4222-8333-444455556666';
 const ROUTES: Route[] = [
   { page: 'tutti' },
   { page: 'gdap' },
+  { page: 'gdap', tab: 'da-collegare' },
   { page: 'admin' },
   { page: 'cliente', id: ID, tab: 'panoramica' },
   { page: 'cliente', id: ID, tab: 'caselle' },

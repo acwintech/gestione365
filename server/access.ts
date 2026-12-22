@@ -44,6 +44,11 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'partner.link': 'operator',
   'partner.disconnect': 'admin',
   'partner.members': 'admin',
+  // l'elenco dei clienti da portare su GDAP: lo prepara un amministratore, chi lavora segna chi ha la 2FA
+  'onboarding.check': 'admin',
+  'onboarding.import': 'admin',
+  'onboarding.update': 'operator',
+  'onboarding.remove': 'admin',
   // la Console Exchange: guardare stato e registro è di tutti, aprirla e lanciare comandi degli operatori.
   // setMode resta a tutti: l'app lo chiama a ogni cambio di cliente per tornare in sola lettura, e senza «run» non serve
   'console.start': 'operator',

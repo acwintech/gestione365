@@ -17,6 +17,8 @@ import { NOTE_MAX } from '@core/accept';
 import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
+import { onboardingCheck, onboardingImport, onboardingUpdate } from '../src/main/onboarding';
+import type { OnboardingItem, OnboardingList, OnboardingRow } from '@core/onboarding';
 import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
 import { findGdapGroup, groupMembers } from '../src/main/graph-partner';
 import { grantAppConsent, PARTNER_CENTER_SCOPES, type ConsentOutcome } from '../src/main/partner-center';
@@ -70,8 +72,9 @@ const GRAPH_PROBE = ['Directory.Read.All', 'User.Read.All'];
 /** Nome di file senza i caratteri che i sistemi non accettano. */
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]/g, '-');
 
-export function createHandlers(opts: { data: DataStore; tokens: Tokens; service: ServiceAccount | null; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit; pdf: PdfPrinter }) {
+export function createHandlers(opts: { data: DataStore; tokens: Tokens; service: ServiceAccount | null; tenantId: string; clientId: string; pwsh: PwshPaths; emit: Emit; pdf: PdfPrinter; /** Amministratori e operatori del portale: a chi si assegna un cliente da collegare. */ people?: () => string[] }) {
   const { data, tokens, emit, pwsh, service } = opts;
+  const people = () => [...new Set((opts.people?.() ?? []).map((u) => u.toLowerCase()))].sort();
   data.setSetting('clientId', opts.clientId); // tenantData lo usa per riconoscere la nostra app tra quelle del tenant
 
   // Il tenant WinTech è il primo (e per ora unico) cliente del portale.
@@ -788,6 +791,29 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       },
       // Collega una relazione attiva: ruoli al gruppo se mancano, cliente nel portale, accesso con l'account di servizio.
       link: (ctx: Ctx, relationshipId: string): Promise<Client> => linkGdap(ctx, relationshipId),
+    },
+    // Clienti da portare su GDAP: l'elenco di lavoro (chi ha la 2FA, nota). Le richieste passano da partner.request.
+    onboarding: {
+      list: (ctx: Ctx): OnboardingList => ({ items: data.onboarding(), me: ctx.user.upn.toLowerCase(), people: people() }),
+      check: (ctx: Ctx, text: string) => {
+        admin(ctx);
+        return onboardingCheck(data, text, service?.tenantId ?? null);
+      },
+      import: (ctx: Ctx, rows: OnboardingRow[]): number => {
+        admin(ctx);
+        const n = onboardingImport(data, rows, ctx.user.upn.toLowerCase());
+        ctx.log('clienti da collegare importati', String(n));
+        return n;
+      },
+      update: (ctx: Ctx, tenantId: string, patch: { owner?: string; note?: string }): OnboardingItem =>
+        onboardingUpdate(data, tenantId, patch, { me: ctx.user.upn.toLowerCase(), admin: ctx.role === 'admin', people: people() }),
+      remove: (ctx: Ctx, tenantId: string): true => {
+        admin(ctx);
+        const item = data.onboarding().find((i) => i.tenantId === tenantId);
+        data.removeOnboarding(String(tenantId));
+        if (item) ctx.log('tolto dai clienti da collegare', item.name);
+        return true;
+      },
     },
     // Console Exchange, come nell'app Mac (src/main/ipc.ts): una sessione PowerShell per cliente e per account, condivisa
     // da chi lavora sullo stesso cliente; la modalità modifica è di ciascun utente. Nel registro del cliente ogni comando,

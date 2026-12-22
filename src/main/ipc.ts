@@ -15,6 +15,8 @@ import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
 import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
 import { findGdapGroup, groupMembers, PARTNER_SCOPES } from './graph-partner';
+import { onboardingCheck, onboardingImport, onboardingUpdate } from './onboarding';
+import type { OnboardingList, OnboardingRow } from '@core/onboarding';
 import { gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
@@ -345,6 +347,16 @@ export function registerIpc(store: Store, dataDir: string) {
     store.setSetting('partnerGroupName', group.name);
     return gdapConnect(client, false);
   }
+  // ---------- Clienti da portare su GDAP: nell'app Mac c'è un utente solo ----------
+  const onboardingMe = () => (partnerStatus().upn ?? 'io').toLowerCase();
+  handle('onboarding:list', (): OnboardingList => ({ items: store.onboarding(), me: onboardingMe(), people: [onboardingMe()] }));
+  handle('onboarding:check', (text: string) => onboardingCheck(store, text, partnerStatus().tenantId));
+  handle('onboarding:import', (rows: OnboardingRow[]) => onboardingImport(store, rows, onboardingMe()));
+  handle('onboarding:update', (tenantId: string, patch: { owner?: string; note?: string }) =>
+    onboardingUpdate(store, tenantId, patch, { me: onboardingMe(), admin: true, people: [onboardingMe()] }),
+  );
+  handle('onboarding:remove', (tenantId: string) => (store.removeOnboarding(tenantId), true as const));
+
   // ---------- Scritture su Graph (amministratori, licenze) ----------
   // Ognuna ha bisogno di permessi di scrittura: se il consenso del cliente non li comprende, lo si dice
   // prima di toccare il tenant. Tutte vanno nel registro della console, come le modifiche da PowerShell.

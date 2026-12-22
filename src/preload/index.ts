@@ -73,6 +73,13 @@ const api: Api = {
     myAccount: call('partner:myAccount') as Api['partner']['myAccount'],
     setMyAccount: call('partner:setMyAccount') as Api['partner']['setMyAccount'],
   },
+  onboarding: {
+    list: call('onboarding:list') as Api['onboarding']['list'],
+    check: call('onboarding:check') as Api['onboarding']['check'],
+    import: call('onboarding:import') as Api['onboarding']['import'],
+    update: call('onboarding:update') as Api['onboarding']['update'],
+    remove: call('onboarding:remove') as Api['onboarding']['remove'],
+  },
   events: {
     onSyncProgress(cb) {
       const fn = (_e: Electron.IpcRendererEvent, p: SyncProgress) => cb(p);

@@ -5,13 +5,13 @@ import { useSyncExternalStore } from 'react';
 
 export const TAB_KEYS = ['panoramica', 'caselle', 'licenze', 'tenant', 'console', 'portali'] as const;
 export type TabKey = (typeof TAB_KEYS)[number];
-export type Route = { page: 'tutti' } | { page: 'gdap' } | { page: 'admin' } | { page: 'cliente'; id: string; tab: TabKey };
+export type Route = { page: 'tutti' } | { page: 'gdap'; tab?: 'da-collegare' } | { page: 'admin' } | { page: 'cliente'; id: string; tab: TabKey };
 
 const HOME: Route = { page: 'tutti' };
 const isTab = (v: string | undefined): v is TabKey => (TAB_KEYS as readonly string[]).includes(v ?? '');
 
 export function formatRoute(r: Route): string {
-  if (r.page === 'gdap') return '/accesso-partner';
+  if (r.page === 'gdap') return r.tab ? `/accesso-partner/${r.tab}` : '/accesso-partner';
   if (r.page === 'admin') return '/amministrazione';
   if (r.page === 'cliente') return `/clienti/${encodeURIComponent(r.id)}${r.tab === 'panoramica' ? '' : `/${r.tab}`}`;
   return '/';
@@ -24,7 +24,7 @@ export function parseRoute(pathname: string, search = ''): Route {
   if (back) return { page: 'cliente', id: back, tab: 'panoramica' };
   if (q.has('partner')) return { page: 'gdap' };
   const [, first, id, tab] = pathname.split('/');
-  if (first === 'accesso-partner') return { page: 'gdap' };
+  if (first === 'accesso-partner') return id === 'da-collegare' ? { page: 'gdap', tab: id } : { page: 'gdap' };
   if (first === 'amministrazione') return { page: 'admin' };
   if (first === 'clienti' && id) {
     try {

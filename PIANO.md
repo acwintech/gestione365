@@ -584,6 +584,23 @@ l'account, caselle, licenze/tenant e apertura della Console riprovano una volta 
 `src/main/exchange.ts`, portale e app Mac); se rifiuta ancora ed è passato meno di un giorno dal consenso, il messaggio dice
 che i ruoli si stanno attivando. Gli script che scrivono (casella condivisa nuova, utente che se ne va) non si ripetono.
 
+**Clienti in blocco: «Da collegare» (22/12/2026, da provare)**. Circa 100 clienti da portare su GDAP
+da un CSV «nome;dominio». L'accettazione resta a mano: la fa un Amministratore globale del cliente nelle pagine Microsoft,
+con la 2FA, e non risulta un'API per farla al suo posto. Deciso con Andrea: niente script che inserisce le password, ma una
+lista di lavoro condivisa, perché la 2FA degli `admin@…` è in parte sua, in parte dei colleghi, in parte da configurare.
+- **Dove**: seconda scheda di «Accesso partner» (`/accesso-partner/da-collegare`), visibile finché resta qualcuno da
+  collegare. `src/core/onboarding.ts` (lettura dell'elenco, doppi, omonimi, stati), `src/main/onboarding.ts` (comune ad app e
+  portale), `views/Onboarding.tsx`, tabella `onboarding` (migrazione 8), gruppo `onboarding.*` dell'`Api`.
+- **Importa elenco** (amministratori): trova il tenant di ogni dominio, unisce i doppi, esclude chi è già collegato, lascia
+  da scegliere lo stesso nome su più tenant. Non crea richieste: si scelgono le righe e «Crea N richieste», ognuna
+  accettabile solo dal suo tenant.
+- **Ogni riga**: `admin@dominio` e link d'invito da copiare (da aprire in una finestra anonima), chi ha la 2FA, una nota. Lo
+  stato si legge dalle relazioni. Gli operatori lavorano sulla lista; assegnare a un altro utente è degli amministratori.
+- 🛑 Password e codici non si salvano nel portale, nemmeno nelle note.
+- Dopo: una password diversa per ogni tenant e un codice a tempo nel gestore di password aziendale. Gli `admin@…` si
+  tengono: GDAP non dà Amministratore globale.
+- **Prova**: 3 clienti scelti da Andrea (2FA sua, di un collega, da configurare) prima di creare le altre richieste.
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come

@@ -83,6 +83,8 @@ describe('ruoli del portale', () => {
     // i membri del gruppo GDAP li vedono gli amministratori; il proprio account partner lo indica chiunque
     assert.equal(rpcNeeds('partner', 'members'), 'admin');
     assert.equal(rpcNeeds('partner', 'setMyAccount'), 'reader');
+    assert.equal(rpcNeeds('onboarding', 'import'), 'admin');
+    assert.equal(rpcNeeds('onboarding', 'update'), 'operator');
     assert.equal(rpcNeeds('tenant', 'createUser'), 'operator');
     assert.equal(rpcNeeds('tenant', 'removeUser'), 'admin'); // collegare un cliente GDAP può dare il consenso nel suo tenant
     // Console: chiunque vede stato e registro, i comandi sono degli operatori; amministratori globali solo agli amministratori

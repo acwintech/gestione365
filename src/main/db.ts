@@ -7,6 +7,7 @@ import { resolveThresholds } from '@core/mailboxes';
 import type { Acceptance } from '@core/accept';
 import type { HistoryPoint } from '@core/trend';
 import { BASELINE_MIN_AGE_MS } from '@core/changes';
+import type { OnboardingItem, OnboardingRow } from '@core/onboarding';
 import { snapshotsToPrune, type SnapshotMeta } from '@core/retention';
 
 /** Una riga di storico per ogni casella di uno snapshot delle caselle (JSON1 di SQLite). */
@@ -82,6 +83,18 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE console_log ADD COLUMN writes TEXT;`,
   // v7 — relazione GDAP con cui si entra nel cliente (account partner); NULL = login con un admin del cliente
   `ALTER TABLE clients ADD COLUMN gdap_id TEXT;`,
+  // v8 — clienti da portare su GDAP (Accesso partner › Da collegare): chi ha la 2FA dell'amministratore e una nota
+  `CREATE TABLE onboarding (
+     tenant_id  TEXT PRIMARY KEY,
+     name       TEXT NOT NULL,
+     domain     TEXT NOT NULL,
+     owner      TEXT NOT NULL DEFAULT '',
+     note       TEXT NOT NULL DEFAULT '',
+     added_by   TEXT NOT NULL,
+     added_at   TEXT NOT NULL,
+     updated_by TEXT,
+     updated_at TEXT
+   ) WITHOUT ROWID;`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -355,6 +368,36 @@ export class Store {
 
   setSetting(key: string, value: string) {
     this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  onboarding(): OnboardingItem[] {
+    return this.db
+      .prepare('SELECT tenant_id AS tenantId, name, domain, owner, note, added_at AS addedAt, updated_by AS updatedBy, updated_at AS updatedAt FROM onboarding ORDER BY name COLLATE NOCASE')
+      .all()
+      .map((r) => ({ ...r })) as unknown as OnboardingItem[];
+  }
+
+  /** Quanti aggiunti davvero: chi è già in elenco resta com'è, con la sua nota. */
+  addOnboarding(rows: OnboardingRow[], by: string): number {
+    const at = new Date().toISOString();
+    const add = this.db.prepare('INSERT OR IGNORE INTO onboarding (tenant_id, name, domain, added_by, added_at) VALUES (?, ?, ?, ?, ?)');
+    this.db.exec('BEGIN');
+    try {
+      const n = rows.reduce((sum, r) => sum + Number(add.run(r.tenantId, r.name, r.domain, by, at).changes), 0);
+      this.db.exec('COMMIT');
+      return n;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  updateOnboarding(tenantId: string, v: { owner: string; note: string }, by: string) {
+    this.db.prepare('UPDATE onboarding SET owner = ?, note = ?, updated_by = ?, updated_at = ? WHERE tenant_id = ?').run(v.owner, v.note, by, new Date().toISOString(), tenantId);
+  }
+
+  removeOnboarding(tenantId: string) {
+    this.db.prepare('DELETE FROM onboarding WHERE tenant_id = ?').run(tenantId);
   }
 
   prices(): Record<string, number> {

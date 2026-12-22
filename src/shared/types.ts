@@ -12,6 +12,7 @@ export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
 export type { ClientLight, Light } from '@core/overview';
+import type { OnboardingCandidate, OnboardingItem, OnboardingList, OnboardingRow } from '@core/onboarding';
 export type { GdapMember, GdapPhase, GdapRelationship, MyPartnerAccount } from '@core/gdap';
 import type { GdapMember, GdapRelationship, MyPartnerAccount } from '@core/gdap';
 
@@ -319,6 +320,17 @@ export interface Api {
     myAccount(): Promise<Result<MyPartnerAccount>>;
     /** Portale: indica (o toglie, con null) il proprio account partner. App Mac: è quello delle Impostazioni. */
     setMyAccount(upn: string | null): Promise<Result<MyPartnerAccount>>;
+  };
+  /** Clienti da portare su GDAP: l'elenco di lavoro in «Accesso partner › Da collegare». */
+  onboarding: {
+    list(): Promise<Result<OnboardingList>>;
+    /** Anteprima di un elenco «nome;dominio»: trova i tenant, unisce i doppi, segna i dubbi. Non salva nulla. */
+    check(text: string): Promise<Result<{ rows: OnboardingCandidate[]; skipped: string[] }>>;
+    /** Mette in elenco i clienti scelti (quanti nuovi). Non crea richieste. */
+    import(rows: OnboardingRow[]): Promise<Result<number>>;
+    update(tenantId: string, patch: { owner?: string; note?: string }): Promise<Result<OnboardingItem>>;
+    /** Toglie il cliente dall'elenco di lavoro; relazioni e cliente nell'app restano. */
+    remove(tenantId: string): Promise<Result<true>>;
   };
   events: {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;

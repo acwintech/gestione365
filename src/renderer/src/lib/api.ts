@@ -4,6 +4,7 @@ import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { inviteText, relationshipName, relationshipProblem, toRelationship, GDAP_ROLES, type RawRelationship } from '@core/gdap';
+import { buildCandidates, parseClientList, type OnboardingItem } from '@core/onboarding';
 import { sampleHistory, samplePreviousSnapshot, samplePreviousTenantSnapshot, sampleSnapshot, sampleTenantSnapshot } from '@core/sample';
 
 import { isPortal } from './portal';
@@ -128,6 +129,33 @@ function createMockApi(): Api {
     // la prova di prima con Farmacia Centrale, chiusa: nella pagina è una nota sotto la relazione buona
     { id: relId(5), displayName: 'farmaciacentrale-prova', status: 'terminated', autoExtendDuration: 'PT0S', endDateTime: iso(60 * 24 * 40), createdDateTime: iso(60 * 24 * 400), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
   ];
+  // clienti da portare su GDAP: studi inventati, uno per ogni situazione
+  const tid = (n: number) => `${String(n).padStart(8, 'e')}-0000-4000-8000-00000000d0ca`;
+  const ME = 'andrea@esempio.it';
+  const COLLEAGUES = ['giulia@esempio.it', 'marco@esempio.it'];
+  const todoSeed: [name: string, domain: string, owner: string, note: string, status: string | null][] = [
+    ['Studio Notarile Alba Marina', 'studioalbamarina.onmicrosoft.com', '', '', null],
+    ['Betulla Dott. Ugo', 'notaiobetulla.onmicrosoft.com', ME, '', null],
+    ['Cedro e Frassino Notai Associati', 'cedrofrassino.onmicrosoft.com', '', '', null],
+    ['Dalia Dott.ssa Irene', 'studiodalia.it', 'configurare', 'Al primo accesso chiede di registrare la 2FA', null],
+    ['Edera Dott. Paolo', 'notaioedera.onmicrosoft.com', ME, 'Authenticator sul mio telefono', 'approvalPending'],
+    ['Felce Dott.ssa Nora', 'notaiofelce.onmicrosoft.com', COLLEAGUES[0]!, 'SMS al numero che finisce con 42', 'approvalPending'],
+    ['Ginepro Dott. Leo', 'notaioginepro.onmicrosoft.com', 'cliente', 'Codice sul telefono dello studio', 'approvalPending'],
+    ['Iris - Lavanda Studio Associato', 'irislavanda.onmicrosoft.com', 'collega', '', 'approvalPending'],
+    ['Mirto Dott. Dario', 'notaiomirto.onmicrosoft.com', ME, '', 'active'],
+    ['Olmo Dott.ssa Teresa', 'studioolmo.it', COLLEAGUES[1]!, '', 'active'],
+  ];
+  let todo: OnboardingItem[] = todoSeed.map(([name, domain, owner, note], n) => ({ tenantId: tid(n), name, domain, owner, note, addedAt: iso(60 * 24), updatedBy: null, updatedAt: null }));
+  todoSeed.forEach(([name, domain, , , status], n) => {
+    if (status)
+      rels.push({ id: relId(50 + n), displayName: `${domain.split('.')[0]}-wintech`, status, autoExtendDuration: 'P180D', endDateTime: status === 'active' ? iso(-60 * 24 * 729) : null, createdDateTime: iso(60 * 20), customer: { tenantId: tid(n), displayName: name }, accessDetails: { unifiedRoles: allRoles } });
+  });
+  /** Un tenant finto ma stabile per dominio: nell'anteprima nessun dominio esce dal browser. */
+  const fakeTenant = (domain: string) => {
+    let h = 7;
+    for (const ch of domain) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return `${h.toString(16).padStart(8, '0')}-0000-4000-8000-0000000000ff`;
+  };
   // lo Studio Ferri è già passato a GDAP: nell'intestazione il badge «GDAP»
   clients[0].gdapId ??= relId(1);
   const gdapRows = (): GdapRow[] =>
@@ -339,6 +367,30 @@ function createMockApi(): Api {
         Object.assign(c, { gdapId: id, tenantId: r.customerTenantId, tenantName: r.customerName, tenantDomain: `${r.name.replace('-wintech', '')}.onmicrosoft.com`, upn: partner.upn, status: 'collegato', loggedAt: new Date().toISOString(), lastError: undefined });
         return ok({ ...c });
       },
+    },
+    onboarding: {
+      list: async () => (await wait(150), ok({ items: todo.map((t) => ({ ...t })), me: ME, people: [ME, ...COLLEAGUES] })),
+      check: async (text) => {
+        await wait(900);
+        const { entries, skipped } = parseClientList(text);
+        if (!entries.length) return { ok: false, error: 'Nessun cliente trovato: serve una riga per cliente, «nome;dominio»' };
+        const known = new Map([...todo.map((t) => [t.domain, t.tenantId] as const), ...clients.flatMap((c) => (c.tenantDomain && c.tenantId ? [[c.tenantDomain, c.tenantId] as const] : []))]);
+        const tenants = new Map(entries.map((e) => [e.domain, e.domain.startsWith('sbagliato') ? null : (known.get(e.domain) ?? fakeTenant(e.domain))]));
+        const linked = new Map(clients.flatMap((c) => (c.gdapId && c.tenantId && c.status === 'collegato' ? [[c.tenantId, c.name] as const] : [])));
+        return ok({ rows: buildCandidates(entries, { tenants, linked, listed: new Set(todo.map((t) => t.tenantId)) }), skipped });
+      },
+      import: async (rows) => {
+        await wait(400);
+        const fresh = rows.filter((r) => !todo.some((t) => t.tenantId === r.tenantId));
+        todo = [...todo, ...fresh.map((r) => ({ ...r, owner: '', note: '', addedAt: new Date().toISOString(), updatedBy: null, updatedAt: null }))];
+        return ok(fresh.length);
+      },
+      update: async (id, patch) => {
+        await wait(150);
+        todo = todo.map((t) => (t.tenantId === id ? { ...t, ...patch } : t));
+        return ok(todo.find((t) => t.tenantId === id)!);
+      },
+      remove: async (id) => ((todo = todo.filter((t) => t.tenantId !== id)), ok(true as const)),
     },
     events: {
       onSyncProgress(cb) {

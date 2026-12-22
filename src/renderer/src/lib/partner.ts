@@ -81,6 +81,23 @@ export async function requestRelationship(input: { name: string; clientId?: stri
   return r;
 }
 
+/** Richieste in fila, una per cliente: chi non riesce non ferma gli altri. Le relazioni si rileggono solo alla fine. */
+export async function requestMany(
+  list: { name: string; tenantId: string }[],
+  onProgress: (p: { done: number; total: number; errors: string[] }) => void,
+  stopped: () => boolean,
+): Promise<void> {
+  const errors: string[] = [];
+  for (const [i, input] of list.entries()) {
+    if (stopped()) break;
+    const r = await api.partner.request(input);
+    if (!r.ok) errors.push(`${input.name}: ${r.error}`);
+    onProgress({ done: i + 1, total: list.length, errors: [...errors] });
+  }
+  clientsChanged();
+  await loadRelationships();
+}
+
 export async function linkRelationship(id: string): Promise<Result<Client>> {
   set((s) => ({ ...s, linking: { ...s.linking, [id]: true } }));
   try {

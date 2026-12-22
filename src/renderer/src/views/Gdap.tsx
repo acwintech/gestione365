@@ -1,20 +1,24 @@
 // Pagina «Accesso partner · GDAP»: l'account partner, le relazioni con i clienti lette dal tenant CSP, i clienti da
 // collegare (anche in blocco), le richieste in attesa con il link da mandare, le relazioni con un problema.
-import { useEffect, useState } from 'react';
-import { CircleAlert, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CircleAlert, FileUp, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send, ShieldCheck } from 'lucide-react';
 import type { Client, GdapRow, PartnerStatus } from '@shared/types';
 import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, type RelationGroup } from '@core/gdap';
+import { onboardingStage, type OnboardingList } from '@core/onboarding';
+import { api } from '@/lib/api';
 import { CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
-import { settleUrl } from '@/lib/route';
+import { navigate, settleUrl } from '@/lib/route';
 import { isPortal, useCan, OPEN_ADMIN } from '@/lib/portal';
 import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
 import { Stat } from './Mailboxes';
+import { BulkErrors, ImportDialog, OnboardingTab, type Bulk, type OnboardingEntry } from './Onboarding';
 
 interface Props {
   clients: Client[];
   onOpen: (id: string) => void;
+  tab?: 'da-collegare';
 }
 
 /** Il cliente della relazione è già collegato con l'account partner: niente da fare. */
@@ -73,7 +77,7 @@ function needsRenewal(r: GdapRow, rows: GdapRow[]): boolean {
   return !rows.some((x) => x.id !== r.id && x.customerTenantId === r.customerTenantId && !x.missingAppRoles.length && x.phase !== 'chiusa');
 }
 
-export function Gdap({ clients, onOpen }: Props) {
+export function Gdap({ clients, onOpen, tab }: Props) {
   const p = usePartner();
   const toast = useToast();
   const canWork = useCan('operator');
@@ -81,7 +85,9 @@ export function Gdap({ clients, onOpen }: Props) {
   // true: nuova richiesta; una riga: relazione da rifare per quel tenant (ruoli che mancano, chiusa)
   const [request, setRequest] = useState<boolean | GdapRow>(false);
   const [invite, setInvite] = useState<GdapRow | null>(null); // relazione in attesa: di nuovo link e testo della mail
-  const [bulk, setBulk] = useState<{ done: number; total: number; errors: string[] } | null>(null);
+  const [bulk, setBulk] = useState<Bulk | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [todo, setTodo] = useState<OnboardingList | null>(null); // clienti da portare su GDAP (scheda «Da collegare»)
   const [filter, setFilter] = useState<Filter | null>(null); // null: «Da fare» se c'è qualcosa, se no «Tutti»
   const [q, setQ] = useState('');
 
@@ -99,6 +105,33 @@ export function Gdap({ clients, onOpen }: Props) {
     if (text[q]) toast(...text[q]);
     settleUrl();
   }, [toast]);
+
+  const loadTodo = useCallback(async () => {
+    const r = await api.onboarding.list();
+    if (r.ok) setTodo(r.data);
+    else toast('err', r.error);
+  }, [toast]);
+  useEffect(() => void loadTodo(), [loadTodo]);
+  // si torna qui dalla finestra anonima dove si è accettato: si rilegge, senza insistere
+  const readAt = p.overview?.readAt;
+  useEffect(() => {
+    if (tab !== 'da-collegare') return;
+    const onFocus = () => {
+      if (readAt && Date.now() - Date.parse(readAt) < 20_000) return;
+      void loadRelationships();
+      void loadTodo();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [tab, readAt, loadTodo]);
+  const entries = useMemo<OnboardingEntry[]>(() => {
+    const byTenant = new Map(relationGroups(p.overview?.rows ?? []).map((g) => [g.main.customerTenantId, g.main]));
+    return (todo?.items ?? []).map((item) => {
+      const rel = byTenant.get(item.tenantId);
+      const clientId = rel?.clientId ?? clients.find((c) => c.tenantId?.toLowerCase() === item.tenantId)?.id ?? null;
+      return { item, rel, clientId, stage: onboardingStage(rel, !!rel && isLinked(rel, clients, p.status)) };
+    });
+  }, [todo, p.overview, p.status, clients]);
 
   if (p.status === undefined) return null;
   if (!p.status.upn) return <ConnectPartner connecting={p.connecting} error={p.status.error} canConnect={isAdmin} />;
@@ -122,6 +155,10 @@ export function Gdap({ clients, onOpen }: Props) {
     // per elenco, poi per nome; chi non ha ancora un nome (richiesta non accettata) in fondo al suo elenco
     .sort((a, b) => ORDER.indexOf(a.cat) - ORDER.indexOf(b.cat) || Number(unknown(a)) - Number(unknown(b)) || nameOf(a).localeCompare(nameOf(b), 'it'));
 
+  // finito il lavoro la scheda sparisce; torna con un nuovo elenco
+  const todoLeft = entries.filter((e) => e.stage !== 'collegato').length;
+  const showTodo = !!tab || todoLeft > 0;
+
   const link = async (r: GdapRow) => {
     const res = await linkRelationship(r.id);
     if (res.ok) toast('ok', `${res.data.name} collegato via GDAP`);
@@ -129,8 +166,8 @@ export function Gdap({ clients, onOpen }: Props) {
     void loadRelationships();
   };
 
-  const linkAll = async () => {
-    const list = [...toLink];
+  const linkAll = async (toDo: GdapRow[]) => {
+    const list = [...toDo];
     const errors: string[] = [];
     setBulk({ done: 0, total: list.length, errors });
     for (const [i, r] of list.entries()) {
@@ -155,6 +192,11 @@ export function Gdap({ clients, onOpen }: Props) {
           <button className="btn" onClick={() => void loadRelationships()} disabled={p.loading}>
             {p.loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} Rileggi
           </button>
+          {isAdmin && (
+            <button className="btn" onClick={() => setImporting(true)} title="Un elenco di clienti da portare su GDAP (nome e dominio)">
+              <FileUp size={15} /> Importa elenco
+            </button>
+          )}
           {canWork && (
             <button className="btn btn--primary" onClick={() => setRequest(true)}>
               <Plus size={15} /> Nuova richiesta
@@ -198,9 +240,43 @@ export function Gdap({ clients, onOpen }: Props) {
         </div>
       )}
 
+      {showTodo && (
+        <div className="tabs" role="tablist">
+          <button role="tab" className="tab" aria-selected={!tab} onClick={() => navigate({ page: 'gdap' })}>
+            Relazioni
+          </button>
+          <button role="tab" className="tab" aria-selected={!!tab} onClick={() => navigate({ page: 'gdap', tab: 'da-collegare' })}>
+            Da collegare <span className="seg-count">{todoLeft}</span>
+          </button>
+        </div>
+      )}
+
+      {tab && todo && entries.length > 0 ? (
+        <OnboardingTab
+          entries={entries}
+          list={todo}
+          ready={!!p.overview}
+          canWork={canWork}
+          isAdmin={isAdmin}
+          linking={p.linking}
+          bulk={bulk}
+          onChanged={() => void loadTodo()}
+          onInvite={setInvite}
+          onLink={(r) => void link(r)}
+          onLinkMany={(list) => void linkAll(list)}
+          onOpen={onOpen}
+        />
+      ) : tab ? (
+        todo && (
+          <p className="muted">
+            Nessun cliente in elenco. {isAdmin ? '«Importa elenco» prepara la lista di quelli da portare su GDAP.' : 'La lista la prepara un amministratore del portale.'}
+          </p>
+        )
+      ) : (
+      <>
       <section className="stats" style={{ '--cols': 4 } as React.CSSProperties} aria-label="Riepilogo GDAP">
         <Stat i={0} label="Collegati" value={String(linkedCount)} empty={!linkedCount} tone={linkedCount ? 'ok' : undefined} note="clienti aperti con l’account partner" />
-        <Stat i={1} label="Da collegare" value={String(toLink.length)} empty={!toLink.length} tone={toLink.length ? 'warn' : undefined} note="relazione attiva, cliente da collegare" />
+        <Stat i={1} label="Pronti" value={String(toLink.length)} empty={!toLink.length} tone={toLink.length ? 'warn' : undefined} note="relazione attiva, cliente da collegare" />
         <Stat i={2} label="In attesa" value={String(pendingCount)} empty={!pendingCount} note="il cliente non ha ancora accettato" />
         <Stat i={3} label="Da sistemare" value={String(problemCount)} empty={!problemCount} tone={problemCount ? 'crit' : undefined} note="ruoli mancanti, relazioni da chiudere o in scadenza" />
       </section>
@@ -212,7 +288,7 @@ export function Gdap({ clients, onOpen }: Props) {
               <b>{toLink.length === 1 ? '1 cliente' : `${toLink.length} clienti`}</b> con la relazione attiva da collegare all’app
               {p.overview?.newClients ? ` · ${p.overview.newClients === 1 ? '1 nuovo' : `${p.overview.newClients} nuovi`} in Partner Center` : ''}
             </span>
-            <button className="btn btn--primary btn--sm" onClick={() => void linkAll()} disabled={!!bulk && bulk.done < bulk.total}>
+            <button className="btn btn--primary btn--sm" onClick={() => void linkAll(toLink)} disabled={!!bulk && bulk.done < bulk.total}>
               {bulk && bulk.done < bulk.total ? (
                 <>
                   <LoaderCircle size={13} className="spin" /> {bulk.done}/{bulk.total}
@@ -225,13 +301,7 @@ export function Gdap({ clients, onOpen }: Props) {
             </button>
           </div>
           {!isPortal && <div className="muted" style={{ fontSize: 12 }}>Dove l’app non ha ancora il consenso si apre una finestra Microsoft: basta «Accetto».</div>}
-          {bulk && bulk.errors.length > 0 && (
-            <ul className="syncall__errors">
-              {bulk.errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          )}
+          <BulkErrors bulk={bulk} />
         </div>
       )}
 
@@ -302,7 +372,19 @@ export function Gdap({ clients, onOpen }: Props) {
         )}
         </>
       )}
+      </>
+      )}
 
+      {importing && (
+        <ImportDialog
+          onClose={() => setImporting(false)}
+          onDone={() => {
+            setImporting(false);
+            void loadTodo();
+            navigate({ page: 'gdap', tab: 'da-collegare' });
+          }}
+        />
+      )}
       {request && <RequestDialog replaces={request === true ? undefined : request} onClose={() => setRequest(false)} />}
       {invite?.inviteUrl && (
         <InviteDialog name={invite.name} url={invite.inviteUrl} text={inviteText(invite, invite.inviteUrl)} replaces={replacedBy(invite, rows)} onClose={() => setInvite(null)} />
