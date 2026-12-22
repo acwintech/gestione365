@@ -159,7 +159,9 @@ function UsersTab({ me, view, onView }: { me: string; view: UsersView; onView: (
         <div>
           <span className="panel__tag">nuovo accesso</span>
           <p className="adm__lead">
-            Entra chi è <b>in questo elenco</b>, col suo account Microsoft di WinTech. Chi viene tolto perde l’accesso subito.
+            Entra chi è <b>in questo elenco</b>, col suo account Microsoft di WinTech.
+            <br />
+            Chi viene tolto perde l’accesso subito.
           </p>
         </div>
         <div className="adm__add-form">

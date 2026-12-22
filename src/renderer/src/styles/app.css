@@ -1743,7 +1743,7 @@ button {
 .usage__top {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -3962,6 +3962,7 @@ a.btn--icon {
 
 /* ───────────── pagina Amministrazione (solo portale) ───────────── */
 .adm__lead {
+  text-wrap: pretty; /* mai una o due parole sole sull'ultima riga */
   margin: 0 0 14px;
   max-width: 78ch;
   color: var(--ink-2);
@@ -4100,8 +4101,10 @@ a.btn--icon {
   font-size: 32px;
 }
 
-/* registro stretto: nome e motivo vanno a capo invece di finire tagliato */
+/* tabelle strette: i nomi (e nel registro il motivo) vanno a capo invece di finire tagliato */
 .r-tight .reg .who__name,
+.r-tight .mbx .who__name,
+.r-tight .lic .who__name,
 .r-tight .reg__why .ellipsis {
   white-space: normal;
 }

@@ -410,13 +410,16 @@ export function Stat({ i, label, value, note, tone, empty, pressed, onClick }: {
   );
 }
 
+/** «9,5 / 100 GB»: l'unità una volta sola quando è la stessa, così sta nella colonna stretta. */
+const shortOf = (used: string, quota: string) => (used.split(/\s/)[1] === quota.split(/\s/)[1] ? used.split(/\s/)[0] : used);
+
 function UsageCell({ bytes: b, quota, pct, t, auto }: { bytes: number | null; quota: number | null; pct: number | null; t: Thresholds; auto?: boolean }) {
   return (
     <div className="usage">
       <div className="usage__top">
         <span className="usage__pct">{percent(pct, b != null ? bytes(b) : '—')}</span>
         <span className="usage__of">
-          {pct != null && bytes(b)}
+          {pct != null && (auto || !quota ? bytes(b) : shortOf(bytes(b), bytes(quota)))}
           {auto ? ' · auto' : quota ? ` / ${bytes(quota)}` : ''}
         </span>
       </div>
