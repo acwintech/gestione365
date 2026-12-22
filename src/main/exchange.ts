@@ -2,7 +2,7 @@
 // Il token passa su stdin (mai in argomenti o variabili d'ambiente, visibili ad altri processi).
 // Protocollo degli script: righe «@@p {json}» su stderr per l'avanzamento, una riga «@@result {json}»
 // su stdout alla fine, con `ok` e, se false, `error`.
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +10,8 @@ export interface PwshPaths {
   pwsh: string;
   modules: string;
   scripts: string;
+  /** Solo nel portale: l'utente di sistema con cui gira PowerShell (vedi startPwsh). */
+  runAs?: string;
 }
 
 export function pwshPaths(appPath: string): PwshPaths {
@@ -51,6 +53,46 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
   return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && ok.test(e[0])));
 }
 
+/**
+ * Avvia uno script di pwsh/. Nel portale (`runAs`) PowerShell gira con un utente suo, tramite doas (deploy/Dockerfile):
+ * dalla Console si può scrivere qualsiasi comando, e con l'utente del server si leggerebbero i database, i token e
+ * l'ambiente del server. Un processo di un altro utente non si può fermare con child.kill(): lo fa `kill`, sempre via doas.
+ */
+export function startPwsh(paths: PwshPaths, script: string, env: Record<string, string>): { child: ChildProcessWithoutNullStreams; kill: () => void } {
+  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, script)];
+  const [cmd, argv] = paths.runAs ? ['doas', ['-n', '-u', paths.runAs, paths.pwsh, ...args]] : [paths.pwsh, args];
+  const child = spawn(cmd, argv, {
+    env: {
+      ...childEnv(),
+      ...(paths.runAs ? { HOME: `/home/${paths.runAs}`, USER: paths.runAs, LOGNAME: paths.runAs } : {}),
+      ...env,
+      // solo i moduli del progetto + quelli di base del pwsh portatile
+      PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      POWERSHELL_UPDATECHECK: 'Off',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  // una scrittura verso un processo già finito (EPIPE) non deve far cadere l'app: la chiusura la riporta «close»
+  child.stdin.on('error', () => {});
+
+  let killing = false;
+  const kill = () => {
+    if (killing || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+    if (!paths.runAs) return void child.kill();
+    killing = true;
+    // si riprova: nei primi istanti il processo è ancora di doas, e non si lascia fermare. Alla fine si forza.
+    let n = 0;
+    const attempt = () => {
+      if (child.exitCode !== null || child.signalCode !== null || n >= 5) return;
+      spawn('doas', ['-n', '-u', paths.runAs!, '/bin/kill', n++ < 3 ? '-TERM' : '-KILL', String(child.pid)], { stdio: 'ignore' }).on('error', () => {});
+      setTimeout(attempt, 1500).unref();
+    };
+    attempt();
+  };
+  return { child, kill };
+}
+
 /** Lancia `pwsh/<script>` e restituisce il suo risultato (senza `ok`). */
 export function runScript<T>(
   paths: PwshPaths,
@@ -65,20 +107,15 @@ export function runScript<T>(
   return new Promise((resolve, reject) => {
     if (!existsSync(paths.pwsh)) return reject(new Error('PowerShell portatile non trovato: esegui npm run fetch-pwsh'));
 
-    const child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, script)], {
-      env: {
-        ...childEnv(),
-        ...extraEnv,
-        ...exoEnv(account),
-        // solo i moduli del progetto + quelli di base del pwsh portatile
-        PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
-        POWERSHELL_TELEMETRY_OPTOUT: '1',
-        POWERSHELL_UPDATECHECK: 'Off',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      signal,
-      timeout: TIMEOUT_MS,
-    });
+    if (signal.aborted) return reject(new Error('Aggiornamento annullato'));
+
+    const { child, kill } = startPwsh(paths, script, { ...extraEnv, ...exoEnv(account) });
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      kill();
+    }, TIMEOUT_MS);
+    signal.addEventListener('abort', kill, { once: true });
 
     let stdout = '';
     let errTail = '';
@@ -100,14 +137,16 @@ export function runScript<T>(
     });
 
     child.on('error', (e) => {
-      if ((e as Error).name === 'AbortError') reject(new Error('Aggiornamento annullato'));
-      else reject(e);
+      clearTimeout(timer);
+      reject(e);
     });
-    child.on('close', (code, sig) => {
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', kill);
       if (signal.aborted) return reject(new Error('Aggiornamento annullato'));
       const line = stdout.split('\n').reverse().find((l) => l.startsWith('@@result '));
       if (!line) {
-        const why = sig === 'SIGTERM' ? 'tempo scaduto' : `codice ${code}`;
+        const why = expired ? 'tempo scaduto' : `codice ${code}`;
         return reject(new Error(`PowerShell terminato senza risultato (${why})${errTail ? `: ${errTail.trim().split('\n').pop()}` : ''}`));
       }
       // Un'eccezione qui dentro lascerebbe la promise aperta e l'aggiornamento «in corso» per sempre.

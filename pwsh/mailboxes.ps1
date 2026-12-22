@@ -80,6 +80,18 @@ function Get-ElcInfo([string]$Identity) {
     return $r
 }
 
+# Statistiche di una casella. Con i GUID di casella e database la risposta arriva in ~0,15 s; con -Identity ne servono ~4
+# (43 caselle: 4 minuti e mezzo). Se i GUID mancano o non valgono più (casella spostata di database), si usa -Identity.
+function Get-Stats($Mbx, [string]$Id, [switch]$Archive) {
+    if ($Mbx.ExchangeGuid -and $Mbx.DatabaseGuid) {
+        try {
+            $s = Get-EXOMailboxStatistics -ExchangeGuid $Mbx.ExchangeGuid -DatabaseGuid $Mbx.DatabaseGuid -Archive:$Archive -ErrorAction Stop
+            if ($s) { return $s }
+        } catch {}
+    }
+    return Get-EXOMailboxStatistics -Identity $Id -Archive:$Archive -ErrorAction Stop
+}
+
 function Test-True($v) { return ([string]$v -eq 'True') }
 #endregion
 
@@ -124,8 +136,18 @@ try {
     $props = 'ArchiveGuid','ArchiveQuota','AutoExpandingArchiveEnabled','RetentionPolicy','RetentionHoldEnabled',
              'ElcProcessingDisabled','LitigationHoldEnabled','ProhibitSendReceiveQuota','RecoverableItemsQuota',
              'UserPrincipalName','PrimarySmtpAddress','DisplayName','RecipientTypeDetails','ExternalDirectoryObjectId',
-             'ForwardingSmtpAddress','ForwardingAddress','DeliverToMailboxAndForward'
+             'ForwardingSmtpAddress','ForwardingAddress','DeliverToMailboxAndForward','ExchangeGuid','DatabaseGuid'
     $mbxs = @(Get-EXOMailbox -ResultSize Unlimited -RecipientTypeDetails UserMailbox, SharedMailbox -Properties $props)
+
+    # le licenze delle condivise in una lettura sola; quelle che mancassero si leggono una per una
+    $capsById = @{}
+    if (@($mbxs | Where-Object { [string]$_.RecipientTypeDetails -eq 'SharedMailbox' }).Count) {
+        try {
+            Get-Mailbox -RecipientTypeDetails SharedMailbox -ResultSize Unlimited -ErrorAction Stop | ForEach-Object {
+                $capsById[[string]$_.ExternalDirectoryObjectId] = @($_.PersistedCapabilities | ForEach-Object { [string]$_ } | Where-Object { $_ })
+            }
+        } catch {}
+    }
 
     $rows = [System.Collections.Generic.List[object]]::new()
     $i = 0
@@ -135,13 +157,13 @@ try {
         $id = if ($m.ExternalDirectoryObjectId) { [string]$m.ExternalDirectoryObjectId } else { [string]$m.PrimarySmtpAddress }
 
         $statsError = $null
-        $st = $null; try { $st = Get-EXOMailboxStatistics -Identity $id -ErrorAction Stop } catch { $statsError = $_.Exception.Message }
+        $st = $null; try { $st = Get-Stats $m $id } catch { $statsError = $_.Exception.Message }
 
         $hasArchive = ($m.ArchiveGuid -and ([guid][string]$m.ArchiveGuid) -ne [guid]::Empty)
         $archBytes = $null; $archItems = $null
         if ($hasArchive) {
             try {
-                $ast = Get-EXOMailboxStatistics -Identity $id -Archive -ErrorAction Stop
+                $ast = Get-Stats $m $id -Archive
                 $archBytes = [int64](ConvertTo-Bytes $ast.TotalItemSize) + [int64](ConvertTo-Bytes $ast.TotalDeletedItemSize)
                 $archItems = $ast.ItemCount
             } catch {}
@@ -149,7 +171,8 @@ try {
 
         $shared = ([string]$m.RecipientTypeDetails -eq 'SharedMailbox')
         $caps = $null
-        if ($shared) {
+        if ($shared -and $capsById.ContainsKey($id)) { $caps = $capsById[$id] }
+        elseif ($shared) {
             try { $caps = @((Get-Mailbox -Identity $id -ErrorAction Stop).PersistedCapabilities | ForEach-Object { [string]$_ } | Where-Object { $_ }) } catch { $caps = $null }
         }
 

@@ -564,9 +564,18 @@ su una condivisa senza traffico, poi ripristinato); letture provate anche su Win
   per cliente (`server/partner.ts`, `src/main/auth.ts`) e ci si ricollega solo negli ultimi 5 minuti di validità; se il
   rinnovo fallisce la sessione si chiude e il comando dopo ne apre una nuova;
 - **segreti del portale leggibili dalla Console** (`$env:…`, anche in sola lettura): PowerShell ora riceve solo le
-  variabili che gli servono (`childEnv`). Resta da isolare il processo: gira con lo stesso utente del server, quindi un
-  operatore può ancora leggerne i file e `/proc`. Va fatto con un utente separato nel container;
+  variabili che gli servono (`childEnv`);
 - «Policy di conservazione e tag» è una tabella sola (su finestre strette perdeva colonne); sbordo in Licenze corretto.
+
+**PowerShell isolato e caselle più veloci (22/12/2026)**:
+- nel container PowerShell gira con l'utente `exo` (uid 1001), non con quello del server: `startPwsh` in
+  `src/main/exchange.ts` lo avvia e lo ferma con `doas`, che a `node` permette solo questo (`deploy/Dockerfile`; la prova
+  è nel build, che si ferma se il passaggio non funziona). `/data` è 700, messa così dal server all'avvio. Sull'app Mac
+  non cambia nulla (`runAs` vuoto). Limite che resta: le sessioni di clienti diversi girano tutte come `exo`, e il
+  container vede la rete `web`;
+- `mailboxes.ps1` legge le statistiche con `-ExchangeGuid` e `-DatabaseGuid`: ~0,15 s a casella invece di ~4 con
+  `-Identity`, stessi numeri (misurato su WinTech, 43 caselle, prima 266 s). Se i GUID non rispondono torna a `-Identity`.
+  Le licenze delle condivise si leggono in una chiamata sola.
 
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava

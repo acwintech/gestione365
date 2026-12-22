@@ -1,10 +1,9 @@
 // Console: una sessione PowerShell già collegata a Exchange per cliente (pwsh/console.ps1), aperta su
 // richiesta e chiusa dopo un periodo di inattività. Il token passa su stdin come per gli aggiornamenti.
 // Protocollo: una richiesta JSON per riga su stdin, una risposta «@@r {json}» per riga su stdout.
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { childEnv, exoEnv, type ExoAccount, type PwshPaths } from './exchange';
+import { exoEnv, startPwsh, type ExoAccount, type PwshPaths } from './exchange';
 import type { ConsoleTable } from '@shared/types';
 
 const CONNECT_TIMEOUT_MS = 3 * 60_000;
@@ -57,6 +56,7 @@ export class ConsoleSession {
   /** Il token con cui la sessione è collegata: se MSAL ne dà uno nuovo, si ricollega. */
   token: string;
   private onClose: (by: ClosedBy | null) => void;
+  private kill: () => void;
   private idleMs: number;
 
   /**
@@ -76,20 +76,11 @@ export class ConsoleSession {
     this.idleMs = idleMs;
     if (!existsSync(paths.pwsh)) throw new ConsoleError('PowerShell portatile non trovato: esegui npm run fetch-pwsh');
     this.token = token;
-    this.child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'console.ps1')], {
-      env: {
-        ...childEnv(),
-        ...exoEnv(account),
-        PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
-        POWERSHELL_TELEMETRY_OPTOUT: '1',
-        POWERSHELL_UPDATECHECK: 'Off',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const { child, kill } = startPwsh(paths, 'console.ps1', exoEnv(account));
+    this.child = child;
+    this.kill = kill;
     let errTail = '';
     this.child.stderr.setEncoding('utf8').on('data', (d: string) => (errTail = (errTail + d).slice(-2000)));
-    // una scrittura verso un processo già finito (EPIPE) non deve far cadere l'app: la chiusura la riporta «close»
-    this.child.stdin.on('error', () => {});
 
     this.ready = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -201,6 +192,6 @@ export class ConsoleSession {
     if (this.closed) return;
     this.closed = true;
     this.asked = asked;
-    this.child.kill();
+    this.kill();
   }
 }

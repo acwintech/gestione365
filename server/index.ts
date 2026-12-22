@@ -4,7 +4,7 @@
 
 import { CryptoProvider } from '@azure/msal-node';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds, ROLE_LABEL, type Role } from './access.ts';
 import { loadConfig, loadPartnerConfig } from './config.ts';
@@ -20,6 +20,8 @@ import { Store as DataStore } from '../src/main/db';
 
 const cfg = loadConfig();
 const store = new Store(path.join(cfg.dataDir, 'portale.db'));
+// database, token e backup solo per l'utente del server: PowerShell gira con un altro (PWSH_USER) e non deve leggerli
+chmodSync(cfg.dataDir, 0o700);
 const secure = cfg.baseUrl.startsWith('https://');
 const REDIRECT_URI = `${cfg.baseUrl}/auth/callback`;
 const LOGIN_COOKIE = 'g365_login';
@@ -81,6 +83,7 @@ const { handlers, consentGiven, consentFailed } = createHandlers({
     pwsh: process.env.PWSH_PATH?.trim() || '/opt/pwsh/pwsh',
     modules: process.env.PWSH_MODULES?.trim() || '/opt/modules',
     scripts: process.env.PWSH_SCRIPTS?.trim() || path.join(ROOT, 'pwsh'),
+    runAs: process.env.PWSH_USER?.trim() || undefined,
   },
 });
 

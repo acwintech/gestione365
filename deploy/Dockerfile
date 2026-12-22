@@ -27,9 +27,18 @@ RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdat
 # 3) Il portale. Chromium stampa i PDF dei report (server/pdf.ts, uno alla volta, chiuso dopo ogni PDF);
 #    font-dejavu solo come ripiego per i caratteri che i font dell'app non hanno.
 FROM node:26-alpine
-RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdata userspace-rcu zlib chromium font-dejavu
+RUN apk add --no-cache icu-libs krb5-libs libgcc libintl libssl3 libstdc++ tzdata userspace-rcu zlib chromium font-dejavu doas
 COPY --from=pwsh /opt/pwsh /opt/pwsh
 COPY --from=pwsh /opt/modules /opt/modules
+# PowerShell gira con l'utente «exo», non con quello del server (startPwsh in src/main/exchange.ts): dalla Console si
+# possono scrivere comandi qualsiasi, e non devono arrivare a /data né ai segreti del server. doas permette a node solo
+# questo: avviare pwsh e fermarlo. La prova qui sotto ferma il build (e quindi il deploy) se il passaggio non funziona.
+RUN adduser -D -u 1001 exo \
+ && printf 'permit nopass keepenv node as exo cmd /opt/pwsh/pwsh\npermit nopass node as exo cmd /bin/kill\n' > /etc/doas.d/portale.conf \
+ && chmod 600 /etc/doas.d/portale.conf \
+ && su node -s /bin/sh -c 'test "$(HOME=/home/exo doas -n -u exo /opt/pwsh/pwsh -NoLogo -NoProfile -NonInteractive -Command "[Environment]::UserName + [char]32 + \$HOME")" = "exo /home/exo"' \
+ && ! su node -s /bin/sh -c 'doas -n -u exo /bin/sh -c true' 2>/dev/null \
+ && ! su node -s /bin/sh -c 'doas -n /bin/kill -0 1' 2>/dev/null
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
@@ -45,7 +54,7 @@ COPY --from=build /src/node_modules/@fontsource-variable/bricolage-grotesque/fil
      /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2 \
      /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2 \
      /src/node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2 ./fonts/
-ENV NODE_ENV=production PORT=3000 POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off CHROMIUM_PATH=/usr/bin/chromium
+ENV NODE_ENV=production PORT=3000 POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off CHROMIUM_PATH=/usr/bin/chromium PWSH_USER=exo
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
