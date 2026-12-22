@@ -51,3 +51,11 @@ test('un operatore prende in carico o segna il tipo, ma assegna ad altri solo un
   expect(() => onboardingUpdate(store, T2, { owner: 'nessuno@w.it' }, { ...op, admin: true })).toThrow('Utente non valido');
   expect(() => onboardingUpdate(store, T2, { note: 'x'.repeat(201) }, op)).toThrow('200');
 });
+
+test('nome e amministratore si correggono; admin@dominio resta quello predefinito', () => {
+  onboardingImport(store, [{ name: 'Blu', domain: 'blu.it', tenantId: T2 }], 'a@w.it');
+  expect(onboardingUpdate(store, T2, { name: ' Blu  Verdi ', admin: 'IT@Blu.onmicrosoft.com' }, op)).toMatchObject({ name: 'Blu Verdi', admin: 'it@blu.onmicrosoft.com', owner: '', note: '' });
+  expect(onboardingUpdate(store, T2, { admin: 'admin@blu.it' }, op).admin).toBe('');
+  expect(() => onboardingUpdate(store, T2, { admin: 'admin' }, op)).toThrow('per intero');
+  expect(() => onboardingUpdate(store, T2, { name: ' ' }, op)).toThrow('obbligatorio');
+});

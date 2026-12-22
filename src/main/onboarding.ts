@@ -1,10 +1,11 @@
 // L'elenco «Da collegare» (clienti da portare su GDAP), comune all'app Mac (ipc.ts) e al portale (server/handlers.ts).
 // Qui solo l'elenco: le richieste e i collegamenti sono quelli di gdap-flow.ts. Niente Electron.
 import { parseTenantInput } from '@core/clients';
-import { buildCandidates, isOwnerKind, ONBOARDING_MAX, ONBOARDING_NOTE_MAX, parseClientList, type OnboardingCandidate, type OnboardingItem, type OnboardingRow } from '@core/onboarding';
+import { buildCandidates, isOwnerKind, ONBOARDING_MAX, ONBOARDING_NOTE_MAX, parseClientList, type OnboardingCandidate, type OnboardingItem, type OnboardingPatch, type OnboardingRow } from '@core/onboarding';
 import type { Store } from './db';
 import { resolveTenantId } from './graph';
 
+const UPN = /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Chi chiede: come si chiama fra `people`, se può assegnare agli altri. */
@@ -56,11 +57,20 @@ export function onboardingImport(store: Store, rows: OnboardingRow[], by: string
   return store.addOnboarding(clean, by);
 }
 
-/** Chi ha la 2FA e la nota. A un altro utente lo assegna solo un amministratore; «ce l'ho io» lo dice chiunque lavori. */
-export function onboardingUpdate(store: Store, tenantId: string, patch: { owner?: string; note?: string }, user: OnboardingUser): OnboardingItem {
+/** Nome, amministratore, chi ha la 2FA e nota. A un altro utente lo assegna solo un amministratore; «ce l'ho io» lo dice chiunque lavori. */
+export function onboardingUpdate(store: Store, tenantId: string, patch: OnboardingPatch, user: OnboardingUser): OnboardingItem {
   const item = store.onboarding().find((i) => i.tenantId === String(tenantId).toLowerCase());
   if (!item) throw new Error('Questo cliente non è più in elenco: ricarica la pagina');
-  const next = { owner: item.owner, note: item.note };
+  const next = { name: item.name, admin: item.admin, owner: item.owner, note: item.note };
+  if (patch?.name !== undefined) {
+    next.name = String(patch.name).replace(/\s+/g, ' ').trim();
+    if (!next.name || next.name.length > 80) throw new Error('Il nome è obbligatorio, al massimo 80 caratteri');
+  }
+  if (patch?.admin !== undefined) {
+    const admin = String(patch.admin).trim().toLowerCase();
+    if (admin && (admin.length > 254 || !UPN.test(admin))) throw new Error('Scrivi l’indirizzo per intero, es. admin@studio.onmicrosoft.com');
+    next.admin = admin === `admin@${item.domain}` ? '' : admin;
+  }
   if (patch?.owner !== undefined) {
     const owner = String(patch.owner).toLowerCase();
     if (!isOwnerKind(owner) && !user.people.includes(owner)) throw new Error('Utente non valido');

@@ -1,7 +1,7 @@
 // «Accesso partner › Da collegare»: i clienti da portare su GDAP, importati da un elenco. Per ognuno chi ha la 2FA
 // dell'amministratore, il link da aprire e a che punto è (letto dalle relazioni, non segnato a mano).
 import { useMemo, useRef, useState } from 'react';
-import { FileUp, Link2, LoaderCircle, Search, Send, Trash2, TriangleAlert } from 'lucide-react';
+import { FileUp, Link2, LoaderCircle, Pencil, Search, Send, Trash2, TriangleAlert } from 'lucide-react';
 import type { GdapRow } from '@shared/types';
 import { adminAccount, isOwnerKind, ONBOARDING_NOTE_MAX, OWNER_LABEL, STAGE_LABEL, type OnboardingCandidate, type OnboardingItem, type OnboardingList, type OnboardingStage } from '@core/onboarding';
 import { CopyButton, CopyTextButton, Modal, Monogram } from '@/components/ui';
@@ -60,13 +60,14 @@ export function OnboardingTab({ entries, list, ready, canWork, isAdmin, linking,
   const [owner, setOwner] = useState('*');
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<OnboardingEntry | null>(null);
   const [confirm, setConfirm] = useState<OnboardingEntry[] | null>(null);
 
   const count = (f: StageFilter) => entries.filter((e) => inFilter(e.stage, f)).length;
   const needle = q.trim().toLowerCase();
   const visible = entries
     .filter((e) => inFilter(e.stage, stage) && (owner === '*' || e.item.owner === owner))
-    .filter((e) => !needle || [e.item.name, e.item.domain, e.item.note].some((t) => t.toLowerCase().includes(needle)))
+    .filter((e) => !needle || [e.item.name, e.item.domain, e.item.admin, e.item.note].some((t) => t.toLowerCase().includes(needle)))
     .sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage) || a.item.name.localeCompare(b.item.name, 'it'));
   const canPick = (e: OnboardingEntry) => ready && isAdmin && e.stage === 'richiedere';
   const pickable = visible.filter(canPick);
@@ -212,7 +213,7 @@ export function OnboardingTab({ entries, list, ready, canWork, isAdmin, linking,
             <tbody>
               {visible.map((e, i) => {
                 const { item, rel } = e;
-                const account = adminAccount(item.domain);
+                const account = adminAccount(item);
                 return (
                   <tr key={item.tenantId} style={{ '--i': Math.min(i, 12) } as React.CSSProperties}>
                     {isAdmin && (
@@ -235,6 +236,11 @@ export function OnboardingTab({ entries, list, ready, canWork, isAdmin, linking,
                               <span className="who__name ellipsis" title={item.name}>
                                 {item.name}
                               </span>
+                            )}
+                            {canWork && (
+                              <button className="copy" onClick={() => setEditing(e)} title="Modifica nome e amministratore" aria-label={`Modifica ${item.name}`}>
+                                <Pencil size={13} />
+                              </button>
                             )}
                           </div>
                           <div className="who__sub onb__account">
@@ -288,6 +294,16 @@ export function OnboardingTab({ entries, list, ready, canWork, isAdmin, linking,
         </div>
       )}
 
+      {editing && (
+        <EditDialog
+          entry={editing}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null);
+            onChanged();
+          }}
+        />
+      )}
       {confirm && (
         <RequestManyDialog
           entries={confirm}
@@ -352,6 +368,52 @@ function Note({ value, name, canWork, onSave }: { value: string; name: string; c
         if (e.key === 'Enter') e.currentTarget.blur();
       }}
     />
+  );
+}
+
+/** Nome e amministratore di un cliente in elenco. L'indirizzo è un promemoria: l'invito vale per tutto il tenant. */
+function EditDialog({ entry, onClose, onDone }: { entry: OnboardingEntry; onClose: () => void; onDone: () => void }) {
+  const { item, stage } = entry;
+  const [name, setName] = useState(item.name);
+  const [admin, setAdmin] = useState(adminAccount(item));
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    if (!name.trim() || working) return;
+    setWorking(true);
+    const r = await api.onboarding.update(item.tenantId, { name, admin });
+    setWorking(false);
+    if (r.ok) onDone();
+    else setError(r.error);
+  };
+  const onEnter = (e: React.KeyboardEvent) => e.key === 'Enter' && void save();
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn btn--primary" onClick={() => void save()} disabled={!name.trim() || working}>
+            {working && <LoaderCircle size={15} className="spin" />} Salva
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">Modifica {item.name}</h2>
+      <label className="field">
+        <span className="field__label">Nome</span>
+        <input className="input" autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} />
+        <span className="field__hint">{stage === 'richiedere' ? 'Diventa anche il nome della relazione, che il cliente vede.' : 'Cambia solo in questo elenco: la relazione è già creata.'}</span>
+      </label>
+      <label className="field">
+        <span className="field__label">Amministratore</span>
+        <input className="input mono" value={admin} onChange={(e) => setAdmin(e.target.value)} onKeyDown={onEnter} placeholder={`admin@${item.domain}`} spellCheck={false} />
+        <span className="field__hint">Un promemoria: l’invito lo accetta qualsiasi Amministratore globale del cliente.</span>
+      </label>
+      {error && <p className="txt-crit">{error}</p>}
+    </Modal>
   );
 }
 

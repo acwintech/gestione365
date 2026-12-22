@@ -20,8 +20,10 @@ export const ONBOARDING_MAX = 500;
 export interface OnboardingItem {
   tenantId: string;
   name: string;
-  /** Il dominio dell'elenco: l'amministratore è admin@dominio. */
+  /** Il dominio dell'elenco. */
   domain: string;
+  /** L'amministratore con cui si accetta, se non è admin@dominio ('' = quello). È un promemoria: l'invito vale per il tenant. */
+  admin: string;
   /** Uno di OWNER_KINDS o l'UPN di chi ha la 2FA. */
   owner: string;
   note: string;
@@ -56,7 +58,10 @@ export interface OnboardingCandidate {
   why: string | null;
 }
 
-export const adminAccount = (domain: string) => `admin@${domain}`;
+export const adminAccount = (i: Pick<OnboardingItem, 'domain' | 'admin'>) => i.admin || `admin@${i.domain}`;
+
+/** Quello che si cambia di un cliente in elenco. */
+export type OnboardingPatch = Partial<Pick<OnboardingItem, 'name' | 'admin' | 'owner' | 'note'>>;
 
 export interface ListEntry {
   name: string;

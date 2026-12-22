@@ -145,7 +145,7 @@ function createMockApi(): Api {
     ['Mirto Dott. Dario', 'notaiomirto.onmicrosoft.com', ME, '', 'active'],
     ['Olmo Dott.ssa Teresa', 'studioolmo.it', COLLEAGUES[1]!, '', 'active'],
   ];
-  let todo: OnboardingItem[] = todoSeed.map(([name, domain, owner, note], n) => ({ tenantId: tid(n), name, domain, owner, note, addedAt: iso(60 * 24), updatedBy: null, updatedAt: null }));
+  let todo: OnboardingItem[] = todoSeed.map(([name, domain, owner, note], n) => ({ tenantId: tid(n), name, domain, admin: '', owner, note, addedAt: iso(60 * 24), updatedBy: null, updatedAt: null }));
   todoSeed.forEach(([name, domain, , , status], n) => {
     if (status)
       rels.push({ id: relId(50 + n), displayName: `${domain.split('.')[0]}-wintech`, status, autoExtendDuration: 'P180D', endDateTime: status === 'active' ? iso(-60 * 24 * 729) : null, createdDateTime: iso(60 * 20), customer: { tenantId: tid(n), displayName: name }, accessDetails: { unifiedRoles: allRoles } });
@@ -382,7 +382,7 @@ function createMockApi(): Api {
       import: async (rows) => {
         await wait(400);
         const fresh = rows.filter((r) => !todo.some((t) => t.tenantId === r.tenantId));
-        todo = [...todo, ...fresh.map((r) => ({ ...r, owner: '', note: '', addedAt: new Date().toISOString(), updatedBy: null, updatedAt: null }))];
+        todo = [...todo, ...fresh.map((r) => ({ ...r, admin: '', owner: '', note: '', addedAt: new Date().toISOString(), updatedBy: null, updatedAt: null }))];
         return ok(fresh.length);
       },
       update: async (id, patch) => {

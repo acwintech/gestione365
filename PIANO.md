@@ -594,7 +594,7 @@ lista di lavoro condivisa, perché la 2FA degli `admin@…` è in parte sua, in 
 - **Importa elenco** (amministratori): trova il tenant di ogni dominio, unisce i doppi, esclude chi è già collegato, lascia
   da scegliere lo stesso nome su più tenant. Non crea richieste: si scelgono le righe e «Crea N richieste», ognuna
   accettabile solo dal suo tenant.
-- **Ogni riga**: `admin@dominio` e link d'invito da copiare (da aprire in una finestra anonima), chi ha la 2FA, una nota. Lo
+- **Ogni riga**: l'amministratore (`admin@dominio`, si corregge con la matita, come il nome) e il link d'invito da copiare (da aprire in una finestra anonima), chi ha la 2FA, una nota. Lo
   stato si legge dalle relazioni. Gli operatori lavorano sulla lista; assegnare a un altro utente è degli amministratori.
 - 🛑 Password e codici non si salvano nel portale, nemmeno nelle note.
 - Dopo: una password diversa per ogni tenant e un codice a tempo nel gestore di password aziendale. Gli `admin@…` si

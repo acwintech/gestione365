@@ -18,7 +18,7 @@ import { portalsFor } from '@core/portals';
 import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db';
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
 import { onboardingCheck, onboardingImport, onboardingUpdate } from '../src/main/onboarding';
-import type { OnboardingItem, OnboardingList, OnboardingRow } from '@core/onboarding';
+import type { OnboardingItem, OnboardingList, OnboardingPatch, OnboardingRow } from '@core/onboarding';
 import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
 import { findGdapGroup, groupMembers } from '../src/main/graph-partner';
 import { grantAppConsent, PARTNER_CENTER_SCOPES, type ConsentOutcome } from '../src/main/partner-center';
@@ -805,7 +805,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log('clienti da collegare importati', String(n));
         return n;
       },
-      update: (ctx: Ctx, tenantId: string, patch: { owner?: string; note?: string }): OnboardingItem =>
+      update: (ctx: Ctx, tenantId: string, patch: OnboardingPatch): OnboardingItem =>
         onboardingUpdate(data, tenantId, patch, { me: ctx.user.upn.toLowerCase(), admin: ctx.role === 'admin', people: people() }),
       remove: (ctx: Ctx, tenantId: string): true => {
         admin(ctx);

@@ -7,7 +7,7 @@ import { resolveThresholds } from '@core/mailboxes';
 import type { Acceptance } from '@core/accept';
 import type { HistoryPoint } from '@core/trend';
 import { BASELINE_MIN_AGE_MS } from '@core/changes';
-import type { OnboardingItem, OnboardingRow } from '@core/onboarding';
+import type { OnboardingItem, OnboardingPatch, OnboardingRow } from '@core/onboarding';
 import { snapshotsToPrune, type SnapshotMeta } from '@core/retention';
 
 /** Una riga di storico per ogni casella di uno snapshot delle caselle (JSON1 di SQLite). */
@@ -95,6 +95,8 @@ const MIGRATIONS: string[] = [
      updated_by TEXT,
      updated_at TEXT
    ) WITHOUT ROWID;`,
+  // v9 — l'amministratore del cliente quando non è admin@dominio ('' = quello)
+  `ALTER TABLE onboarding ADD COLUMN admin TEXT NOT NULL DEFAULT '';`,
 ];
 
 export type SnapshotKind = 'mailboxes' | 'tenant';
@@ -372,7 +374,7 @@ export class Store {
 
   onboarding(): OnboardingItem[] {
     return this.db
-      .prepare('SELECT tenant_id AS tenantId, name, domain, owner, note, added_at AS addedAt, updated_by AS updatedBy, updated_at AS updatedAt FROM onboarding ORDER BY name COLLATE NOCASE')
+      .prepare('SELECT tenant_id AS tenantId, name, domain, admin, owner, note, added_at AS addedAt, updated_by AS updatedBy, updated_at AS updatedAt FROM onboarding ORDER BY name COLLATE NOCASE')
       .all()
       .map((r) => ({ ...r })) as unknown as OnboardingItem[];
   }
@@ -392,8 +394,8 @@ export class Store {
     }
   }
 
-  updateOnboarding(tenantId: string, v: { owner: string; note: string }, by: string) {
-    this.db.prepare('UPDATE onboarding SET owner = ?, note = ?, updated_by = ?, updated_at = ? WHERE tenant_id = ?').run(v.owner, v.note, by, new Date().toISOString(), tenantId);
+  updateOnboarding(tenantId: string, v: Required<OnboardingPatch>, by: string) {
+    this.db.prepare('UPDATE onboarding SET name = ?, admin = ?, owner = ?, note = ?, updated_by = ?, updated_at = ? WHERE tenant_id = ?').run(v.name, v.admin, v.owner, v.note, by, new Date().toISOString(), tenantId);
   }
 
   removeOnboarding(tenantId: string) {

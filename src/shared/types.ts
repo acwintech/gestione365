@@ -12,7 +12,7 @@ export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
 export type { ClientLight, Light } from '@core/overview';
-import type { OnboardingCandidate, OnboardingItem, OnboardingList, OnboardingRow } from '@core/onboarding';
+import type { OnboardingCandidate, OnboardingItem, OnboardingList, OnboardingPatch, OnboardingRow } from '@core/onboarding';
 export type { GdapMember, GdapPhase, GdapRelationship, MyPartnerAccount } from '@core/gdap';
 import type { GdapMember, GdapRelationship, MyPartnerAccount } from '@core/gdap';
 
@@ -328,7 +328,7 @@ export interface Api {
     check(text: string): Promise<Result<{ rows: OnboardingCandidate[]; skipped: string[] }>>;
     /** Mette in elenco i clienti scelti (quanti nuovi). Non crea richieste. */
     import(rows: OnboardingRow[]): Promise<Result<number>>;
-    update(tenantId: string, patch: { owner?: string; note?: string }): Promise<Result<OnboardingItem>>;
+    update(tenantId: string, patch: OnboardingPatch): Promise<Result<OnboardingItem>>;
     /** Toglie il cliente dall'elenco di lavoro; relazioni e cliente nell'app restano. */
     remove(tenantId: string): Promise<Result<true>>;
   };
