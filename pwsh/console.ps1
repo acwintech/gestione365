@@ -133,7 +133,8 @@ function __g365Run([string]$__g365Input, [int]$__g365Width = 160) {
             elseif ($null -ne $i) { $__g365Objs.Add($i) }
         }
         # oggetti tutti dello stesso tipo → tabella vera nell'app; il resto resta testo
-        $__g365AllRecords = $__g365Objs.Count -gt 0 -and -not ($__g365Objs | Where-Object { -not (__g365IsRecord $_) } | Select-Object -First 1)
+        # (si contano, non si guarda il valore: 0, $false e '' da soli varrebbero «nessuno»)
+        $__g365AllRecords = $__g365Objs.Count -gt 0 -and @($__g365Objs | Where-Object { -not (__g365IsRecord $_) }).Count -eq 0
         # stesso tipo E stesse proprietà: due PSCustomObject diversi hanno lo stesso nome di tipo
         if ($__g365AllRecords -and @($__g365Objs | ForEach-Object { $_.PSTypeNames[0] + '|' + (@($_.PSObject.Properties.Name) -join ',') } | Select-Object -Unique).Count -eq 1) {
             $first = $__g365Objs[0]

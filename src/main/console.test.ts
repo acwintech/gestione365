@@ -116,6 +116,12 @@ describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
     expect(await s.run('continue')).toMatchObject({ ok: true, output: '' });
   });
 
+  it('un risultato che vale zero, falso o vuoto è testo, non una tabella', async () => {
+    expect(await s.run('@(1 | Where-Object { $_ -gt 5 }).Count')).toMatchObject({ ok: true, output: '0', table: null });
+    expect(await s.run('$false')).toMatchObject({ ok: true, output: 'False', table: null });
+    expect(await s.run("''")).toMatchObject({ ok: true, output: '', table: null });
+  });
+
   it('le variabili restano tra un comando e l’altro', async () => {
     await s.run('$quanti = 41');
     expect((await s.run('$quanti + 1')).output).toBe('42');
