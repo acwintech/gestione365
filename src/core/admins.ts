@@ -40,6 +40,25 @@ export interface InviteAdminResult {
   alreadyAdmin: boolean;
 }
 
+/**
+ * Accesso temporaneo con un amministratore del cliente (portale, clienti GDAP): serve solo a creare l'account interno,
+ * sta nella memoria del server e si dimentica dopo l'uso.
+ */
+export interface AdminAccess {
+  upn: string;
+  expiresAt: string;
+}
+
+/** Com'è andato l'accesso temporaneo: 'ok', o perché non vale. È nell'indirizzo al ritorno da Microsoft. */
+export const ADMIN_ACCESS_ERROR = {
+  annullato: 'Accesso annullato: non è cambiato nulla',
+  tenant: 'Quell’account non è di questo cliente: riprova con un suo amministratore',
+  ruolo: 'Quell’account non è Amministratore globale di questo cliente, o il ruolo non è attivo',
+  permessi: 'Il consenso di questo cliente non comprende la creazione di amministratori: rifai il consenso, poi riprova',
+  errore: 'Accesso non riuscito: il motivo è nel registro del portale',
+} as const;
+export type AdminAccessOutcome = 'ok' | keyof typeof ADMIN_ACCESS_ERROR;
+
 /** Account interno dedicato, creato nel tenant del cliente (es. supporto.it@cliente.onmicrosoft.com). */
 export interface CreateAdminInput {
   /** Parte prima della @. */

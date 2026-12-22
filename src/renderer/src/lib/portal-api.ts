@@ -135,6 +135,9 @@ export function createPortalApi(): Api {
       setThresholds: call('clients', 'setThresholds'),
       inviteAdmin: call('clients', 'inviteAdmin'),
       createAdmin: call('clients', 'createAdmin'),
+      adminLogin: (id) => leave(`/accesso-cliente?cliente=${encodeURIComponent(id)}`),
+      adminAccess: call('clients', 'adminAccess'),
+      adminAccessEnd: call('clients', 'adminAccessEnd'),
     },
     issues: {
       accept: call('issues', 'accept'),

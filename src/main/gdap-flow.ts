@@ -5,6 +5,7 @@
 import type { GdapOverview } from '@shared/types';
 import { GDAP_GROUP, inviteText, inviteUrl, PHASE_LABEL, relationshipProblem, type GdapRelationship } from '@core/gdap';
 import type { ClientRecord, Store } from './db';
+import { GraphError } from './graph';
 import { assignGroup, findGdapGroup, getRelationship, groupAssignment, listRelationships, lockRelationship, requestRelationship, type PartnerGroup } from './graph-partner';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -94,12 +95,18 @@ export async function gdapRequest(token: string, store: Store, input: { name?: s
   }
 }
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Quanto si aspetta l'attivazione dei ruoli, e ogni quanto si guarda. */
+const ROLES_WAIT_MS = 120_000;
+const ROLES_POLL_MS = 5_000;
+
 /**
  * Prepara il collegamento di una relazione: attiva, con i ruoli dell'app, ruoli assegnati al gruppo degli operatori
  * (se mancano li assegna: serve l'Agente amministratore), cliente trovato o creato con tenant e id della relazione.
- * Se Microsoft sta ancora attivando l'assegnazione si ferma con un messaggio: si riprova tra qualche minuto.
+ * I ruoli si danno qui, al primo «Collega»: Microsoft li attiva in un tempo che va da pochi secondi a un paio di minuti,
+ * quindi si aspetta invece di fermarsi (prima il primo clic falliva sempre). `activated`: attivati in questo momento.
  */
-export async function gdapPrepareLink(token: string, store: Store, relationshipId: string, group: PartnerGroup | null, by?: string): Promise<{ client: ClientRecord; group: PartnerGroup }> {
+export async function gdapPrepareLink(token: string, store: Store, relationshipId: string, group: PartnerGroup | null, by?: string): Promise<{ client: ClientRecord; group: PartnerGroup; activated: boolean }> {
   if (typeof relationshipId !== 'string' || !relationshipId) throw new Error('Relazione non valida');
   const rel = await getRelationship(token, relationshipId);
   if (rel.phase !== 'attiva' && rel.phase !== 'in-scadenza')
@@ -121,7 +128,8 @@ export async function gdapPrepareLink(token: string, store: Store, relationshipI
   if (!c) c = store.addClient(rel.customerName ?? rel.name);
   c = store.updateClient(c.id, { gdapId: rel.id, tenantId: rel.customerTenantId });
 
-  const state = await groupAssignment(token, rel.id, g.id);
+  let state = await groupAssignment(token, rel.id, g.id);
+  const activated = state !== 'attiva';
   if (state === 'assente')
     await loggedWrite(
       store,
@@ -131,11 +139,32 @@ export async function gdapPrepareLink(token: string, store: Store, relationshipI
       () => assignGroup(token, rel, g.id),
       () => 'Assegnazione creata',
     );
+  if (state === 'assente') state = 'in-corso';
+  for (const end = Date.now() + ROLES_WAIT_MS; state !== 'attiva' && state !== 'errore' && Date.now() < end; ) {
+    await sleep(ROLES_POLL_MS);
+    state = await groupAssignment(token, rel.id, g.id);
+  }
   if (state === 'errore') throw new Error(`L’assegnazione dei ruoli al gruppo ${g.name} su «${rel.name}» è in errore: guardala in Partner Center`);
   if (state !== 'attiva') {
-    const msg = `Ruoli assegnati al gruppo ${g.name}: Microsoft li sta attivando, di solito in pochi minuti. Poi «Collega» di nuovo.`;
+    const msg = `Ruoli assegnati al gruppo ${g.name}: Microsoft ci mette più del solito ad attivarli. Riprova «Collega» tra qualche minuto.`;
     store.updateClient(c.id, { lastError: msg });
     throw new Error(msg);
   }
-  return { client: c, group: g };
+  return { client: c, group: g, activated };
+}
+
+/**
+ * Il primo accesso al cliente. Con i ruoli appena attivati l'accesso può essere rifiutato ancora per qualche secondo:
+ * solo in quel caso si riprova; ogni altro errore esce subito.
+ */
+export async function firstAccess<T>(activated: boolean, open: () => Promise<T>): Promise<T> {
+  for (let left = activated ? 4 : 0; ; left--) {
+    try {
+      return await open();
+    } catch (e) {
+      const early = (e instanceof GraphError && e.status === 403) || /non entra nel tenant/.test((e as Error).message);
+      if (!early || left <= 0) throw e;
+      await sleep(ROLES_POLL_MS * 2);
+    }
+  }
 }

@@ -98,6 +98,9 @@ export async function requestMany(
   await loadRelationships();
 }
 
+/** Perché «Collega» può durare: i ruoli si danno al gruppo in quel momento. */
+export const LINK_WAIT = 'La prima volta Microsoft deve attivare i ruoli: può volerci un paio di minuti';
+
 export async function linkRelationship(id: string): Promise<Result<Client>> {
   set((s) => ({ ...s, linking: { ...s.linking, [id]: true } }));
   try {

@@ -1,3 +1,4 @@
+import { ADMIN_ACCESS_ERROR } from '@core/admins';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu as MenuIcon } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
@@ -41,6 +42,13 @@ export function App() {
     // l'esito dell'accesso sta sulla scheda: qui solo quello del consenso
     if (outcome === 'ok') toast('ok', 'Consenso amministratore concesso');
     else toast('err', 'Microsoft non ha dato il consenso: il motivo è nel registro del portale');
+    settleUrl();
+  }, [toast]);
+  // ritorno dall'accesso con un amministratore del cliente: se è riuscito il pannello Amministratori apre la finestra
+  useEffect(() => {
+    const outcome = isPortal ? new URLSearchParams(window.location.search).get('accesso') : null;
+    if (!outcome) return;
+    if (outcome !== 'ok') toast('err', ADMIN_ACCESS_ERROR[outcome as keyof typeof ADMIN_ACCESS_ERROR] ?? ADMIN_ACCESS_ERROR.errore);
     settleUrl();
   }, [toast]);
   useEffect(() => {

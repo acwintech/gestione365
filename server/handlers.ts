@@ -19,7 +19,7 @@ import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db'
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
 import { onboardingCheck, onboardingImport, onboardingUpdate } from '../src/main/onboarding';
 import type { OnboardingItem, OnboardingList, OnboardingPatch, OnboardingRow } from '@core/onboarding';
-import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
+import { gdapOverview, firstAccess, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
 import { findGdapGroup, groupMembers } from '../src/main/graph-partner';
 import { grantAppConsent, PARTNER_CENTER_SCOPES, type ConsentOutcome } from '../src/main/partner-center';
 import type { ServiceAccount } from './partner.ts';
@@ -31,10 +31,10 @@ import { ConsoleError, ConsoleSession } from '../src/main/console';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
 import type { PdfPrinter } from './pdf.ts';
-import { missingScopes, validAlias, validEmail, type CreateAdminInput, type InviteAdminInput, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
-import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from '../src/main/graph-admin';
+import { missingScopes, validAlias, validEmail, type AdminAccess, type AdminAccessOutcome, type CreateAdminInput, type InviteAdminInput, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
+import { createInternalAdmin, inviteGlobalAdmin, isGlobalAdmin, setUserLicenses, tenantCountry } from '../src/main/graph-admin';
 import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from '../src/main/user-flow';
-import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, type Tokens } from './tokens.ts';
+import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, tokenTenant, type Tokens } from './tokens.ts';
 import type { SessionUser } from './session.ts';
 
 declare const __APP_VERSION__: string;
@@ -185,6 +185,37 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     if (viaService(c)) throw new Error(GDAP_NO_GLOBAL_ADMIN);
     if (c.status !== 'collegato') throw new Error('Prima ricollega il cliente');
     return c;
+  }
+
+  // ---------- accesso temporaneo con un amministratore del cliente ----------
+  // Con GDAP non si nominano amministratori globali: chi ne deve creare uno entra un momento con un amministratore del
+  // cliente. Il token è di chi l'ha chiesto e di quel cliente, sta solo in memoria (mai su disco né nei log), vale al
+  // massimo ADMIN_ACCESS_MS e si butta dopo l'uso.
+  const ADMIN_ACCESS_MS = 10 * 60_000;
+  const adminTokens = new Map<string, AdminAccess & { token: string }>();
+  const adminKey = (ctx: Ctx, c: ClientRecord) => `${ctx.user.oid}|${c.id}`;
+  function adminAccessOf(ctx: Ctx, c: ClientRecord): (AdminAccess & { token: string }) | null {
+    for (const [k, v] of adminTokens) if (Date.parse(v.expiresAt) <= Date.now()) adminTokens.delete(k);
+    return adminTokens.get(adminKey(ctx, c)) ?? null;
+  }
+
+  /** Ritorno da Microsoft (/auth/callback): vale solo un Amministratore globale di quel tenant. */
+  async function adminSignedIn(ctx: Ctx, clientId: string, token: string, upn: string): Promise<AdminAccessOutcome> {
+    const c = client(clientId);
+    const refuse = (o: AdminAccessOutcome) => (ctx.log('accesso con un amministratore del cliente rifiutato', `${c.name} · ${upn} · ${o}`), o);
+    if (!c.tenantId || tokenTenant(token) !== c.tenantId.toLowerCase()) return refuse('tenant');
+    if (missingScopes(token, 'createAdmin').length) return refuse('permessi');
+    // un account partner (GDAP) nel tenant del cliente non ha un utente suo: /me non risponde, e non è comunque quello giusto
+    if (!(await isGlobalAdmin(token).catch(() => false))) return refuse('ruolo');
+    const expiresAt = new Date(Date.now() + ADMIN_ACCESS_MS).toISOString();
+    adminTokens.set(adminKey(ctx, c), { token, upn, expiresAt });
+    setTimeout(() => adminAccessOf(ctx, c), ADMIN_ACCESS_MS + 1000).unref();
+    ctx.log('accesso con un amministratore del cliente', `${c.name} · ${upn}`);
+    return 'ok';
+  }
+  /** Uscita dal portale: via anche gli accessi temporanei. */
+  function forgetAdminAccess(oid: string): void {
+    for (const k of adminTokens.keys()) if (k.startsWith(`${oid}|`)) adminTokens.delete(k);
   }
 
   // ---------- Console ----------
@@ -489,26 +520,48 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         return r;
       },
       createAdmin: async (ctx: Ctx, id: string, input: CreateAdminInput) => {
-        const c = adminTarget(id);
+        const c = client(id);
+        const gdap = viaService(c);
+        if (!gdap) {
+          admin(ctx); // con i poteri di chi è entrato: solo gli amministratori del portale
+          adminTarget(id);
+        }
         const alias = String(input?.alias ?? '').trim();
         const domain = String(input?.domain ?? '').trim().toLowerCase();
         const displayName = String(input?.displayName ?? '').trim();
         if (!validAlias(alias)) throw new Error('Nome utente non valido: lettere, cifre, punto, trattino e trattino basso');
         if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Error('Dominio non valido');
         if (!displayName) throw new Error('Manca il nome visualizzato');
-        const token = await writeToken(ctx, c, 'createAdmin');
+        const access = gdap ? adminAccessOf(ctx, c) : null;
+        if (gdap && !access) throw new Error('L’accesso con l’amministratore del cliente è scaduto: chiudi e rientra');
+        // si toglie subito (un doppio clic non crea due account) e si rimette solo se la creazione non riesce
+        if (access) adminTokens.delete(adminKey(ctx, c));
+        const as = access?.upn ?? exoUpn(ctx, c);
+        const token = access?.token ?? (await writeToken(ctx, c, 'createAdmin'));
         const country = await tenantCountry(token);
         // la password torna solo a chi l'ha chiesta: non entra nei registri
         const r = await loggedWrite(
           data,
           c.id,
-          `Graph: crea l’account ${alias}@${domain} e assegna il ruolo Amministratore globale · ${ctx.user.upn}`,
+          `Graph: crea l’account ${alias}@${domain} e assegna il ruolo Amministratore globale · ${ctx.user.upn}${access ? ` con ${as}` : ''}`,
           ['POST /users', 'POST /roleManagement/directory/roleAssignments'],
-          () => createInternalAdmin(token, { alias, domain, displayName }, country, exoUpn(ctx, c)),
+          () => createInternalAdmin(token, { alias, domain, displayName }, country, as),
           (x) => `${x.alreadyAdmin ? 'Era già Amministratore globale' : 'Account creato, ruolo assegnato'} · ${x.upn}`,
-        );
+        ).catch((e: unknown) => {
+          if (access) adminTokens.set(adminKey(ctx, c), access);
+          throw e;
+        });
         ctx.log('amministratore globale creato', `${c.name} · ${alias}@${domain}`);
         return r;
+      },
+      // l'accesso temporaneo lo apre la pagina /accesso-cliente (index.ts); qui se c'è, e come si chiude
+      adminAccess: (ctx: Ctx, id: string): AdminAccess | null => {
+        const a = adminAccessOf(ctx, client(id));
+        return a && { upn: a.upn, expiresAt: a.expiresAt };
+      },
+      adminAccessEnd: (ctx: Ctx, id: string): true => {
+        adminTokens.delete(adminKey(ctx, client(id)));
+        return true;
       },
     },
     issues: {
@@ -914,11 +967,11 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
    * («Consenso» sulla scheda del cliente) e il motivo va nel registro.
    */
   async function linkGdap(ctx: Ctx, relationshipId: string): Promise<Client> {
-    const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, savedGroup(), ctx.user.upn);
+    const { client: c, group: g, activated } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, savedGroup(), ctx.user.upn);
     saveGroup(g);
     // nel registro l'esito vero: la relazione può essere a posto e l'accesso no (di solito manca il consenso)
     try {
-      const linked = await connectGdap(ctx, c);
+      const linked = await firstAccess(activated, () => connectGdap(ctx, c));
       ctx.log('relazione GDAP collegata', c.name);
       changed('clients');
       return linked;
@@ -1061,7 +1114,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   return {
     handlers,
     consentGiven,
-    consentFailed,
+    consentFailed, adminSignedIn, forgetAdminAccess,
     /** Gli aggiornamenti in corso, per chi si collega adesso. */
     running: () => [...syncs.values()],
     /** Spegnimento: annulla gli aggiornamenti (letture, si rilanciano). */

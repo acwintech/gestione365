@@ -7,7 +7,7 @@ import { adminAccount, isOwnerKind, ONBOARDING_NOTE_MAX, OWNER_LABEL, STAGE_LABE
 import { CopyButton, CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { api } from '@/lib/api';
-import { requestMany } from '@/lib/partner';
+import { LINK_WAIT, requestMany } from '@/lib/partner';
 import { useRoom } from '@/lib/room';
 import { Stat } from './Mailboxes';
 
@@ -275,8 +275,8 @@ export function OnboardingTab({ entries, list, ready, canWork, isAdmin, linking,
                           </button>
                         )}
                         {canWork && e.stage === 'pronto' && rel && (
-                          <button className="btn btn--sm btn--primary" onClick={() => onLink(rel)} disabled={!!linking[rel.id] || linkingAll}>
-                            {linking[rel.id] ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
+                          <button className="btn btn--sm btn--primary" onClick={() => onLink(rel)} disabled={!!linking[rel.id] || linkingAll} title={linking[rel.id] ? LINK_WAIT : undefined}>
+                            {linking[rel.id] ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} {linking[rel.id] ? 'Collego…' : 'Collega'}
                           </button>
                         )}
                         {isAdmin && (

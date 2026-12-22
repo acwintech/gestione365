@@ -22,7 +22,7 @@ let data: DataStore;
 let log: [string, string | undefined][];
 let ctx: Ctx;
 /** Cosa risponde Microsoft: permessi Graph nel tenant del cliente (in cache e nuovi), Exchange, Partner Center. */
-let ms: { cached: string; fresh: string; exo: Error | null; consent: () => Response };
+let ms: { cached: string; fresh: string; exo: Error | null; consent: () => Response; roles: string; assign?: () => void; entry?: Error | null };
 let calls: { scope: string; force: boolean }[];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -33,11 +33,11 @@ beforeEach(() => {
   log = [];
   calls = [];
   ctx = { user: { oid: 'o', tid: HOME, upn: 'op@wintech.test', name: 'Op' } as Ctx['user'], role: 'admin', log: (a, d) => void log.push([a, d]) };
-  ms = { cached: FULL, fresh: FULL, exo: null, consent: () => json({}, 201) };
-  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+  ms = { cached: FULL, fresh: FULL, exo: null, consent: () => json({}, 201), roles: 'active' };
+  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = decodeURIComponent(String(input instanceof Request ? input.url : input));
     if (url.includes('/applicationconsents')) return ms.consent();
-    if (url.includes('/accessAssignments')) return json({ value: [{ id: 'a', status: 'active', accessContainer: { accessContainerId: 'g1' } }] });
+    if (url.includes('/accessAssignments')) return init?.method === 'POST' ? (ms.assign?.(), json({}, 201)) : json({ value: ms.roles === 'assente' ? [] : [{ id: 'a', status: ms.roles, accessContainer: { accessContainerId: 'g1' } }] });
     if (url.includes('/delegatedAdminRelationships/')) {
       const tenantId = url.includes('rel-home') ? HOME : OTHER;
       return json({ id: tenantId === HOME ? 'rel-home' : 'rel-other', displayName: 'prova-wintech', status: 'active', customer: { tenantId, displayName: 'Prova' }, accessDetails: { unifiedRoles: GDAP_ROLES.map((r) => ({ roleDefinitionId: r.id })) } });
@@ -66,6 +66,7 @@ function portal(pwsh = '/nessuno', emit: Emit = () => {}) {
         if (ms.exo) throw ms.exo;
         return jwt('Exchange.Manage');
       }
+      if (ms.entry) throw ms.entry;
       return jwt(force ? ms.fresh : ms.cached);
     },
   } as unknown as ServiceAccount;
@@ -95,6 +96,42 @@ test('consenso creato da Partner Center: si aspetta che Microsoft lo attivi, poi
   await vi.advanceTimersByTimeAsync(20_000);
   expect(await linked).toMatchObject({ status: 'collegato', tenantDomain: 'prova.onmicrosoft.com', upn: 'servizio@csp.test' });
   expect(log.map((l) => l[0])).toEqual(['consenso via Partner Center', 'relazione GDAP collegata']);
+});
+
+test('primo «Collega»: dà i ruoli al gruppo, aspetta che Microsoft li attivi e collega senza un secondo clic', async () => {
+  vi.useFakeTimers();
+  let assigned = 0;
+  ms.roles = 'assente';
+  ms.entry = new AuthError('L’account di servizio non entra nel tenant del cliente', 'login-required');
+  ms.assign = () => {
+    assigned++;
+    ms.roles = 'pending';
+    setTimeout(() => (ms.roles = 'active'), 60_000);
+    setTimeout(() => (ms.entry = null), 72_000); // attivi, ma l'accesso arriva qualche secondo dopo
+  };
+  const { handlers } = portal();
+  const linked = handlers.partner.link(ctx, 'rel-other');
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(await linked).toMatchObject({ status: 'collegato', tenantDomain: 'prova.onmicrosoft.com' });
+  expect((await linked).lastError).toBeFalsy();
+  expect(assigned).toBe(1);
+  expect(log.map((l) => l[0])).toEqual(['relazione GDAP collegata']);
+});
+
+test('ruoli mai attivati: dopo due minuti lo dice e il motivo resta sul cliente', async () => {
+  vi.useFakeTimers();
+  ms.roles = 'pending';
+  const { handlers } = portal();
+  const failed = expect(handlers.partner.link(ctx, 'rel-other')).rejects.toThrow('più del solito');
+  await vi.advanceTimersByTimeAsync(130_000);
+  await failed;
+  expect(data.listClients().find((c) => c.tenantId === OTHER)?.lastError).toContain('più del solito');
+});
+
+test('ruoli già attivi e accesso rifiutato: errore subito, senza attese', async () => {
+  ms.entry = new AuthError('L’account di servizio non entra nel tenant del cliente', 'login-required');
+  const { handlers } = portal();
+  await expect(handlers.partner.link(ctx, 'rel-other')).rejects.toThrow('non entra nel tenant');
 });
 
 test('manca solo il consenso per Exchange: il cliente non risulta collegato', async () => {
@@ -185,4 +222,91 @@ test('un aggiornamento si annuncia a tutti, all’inizio e alla fine, e lo spegn
     { kind: 'start', sync: mine },
     { kind: 'end', sync: mine, ok: false },
   ]);
+});
+
+// ---------- amministratore globale su un cliente GDAP, con l'accesso temporaneo di un suo amministratore ----------
+const adminJwt = (tid: string, scp = 'User.ReadWrite.All RoleManagement.ReadWrite.Directory Directory.Read.All') => `x.${Buffer.from(JSON.stringify({ tid, scp })).toString('base64url')}.x`;
+const GA = '62e90394-69f5-4237-9190-012177145e10';
+const NEW_ADMIN = { alias: 'wintech.admin', domain: 'prova.onmicrosoft.com', displayName: 'WinTech' };
+
+/** Graph nel tenant del cliente: i ruoli di chi è entrato e la creazione dell'utente. */
+function graphAdmin(opts: { role?: string; exists?: () => boolean } = {}) {
+  const posts: { url: string; auth: string }[] = [];
+  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = decodeURIComponent(String(input));
+    const auth = String(new Headers(init?.headers).get('authorization'));
+    if (url.includes('/me/transitiveMemberOf')) return json({ value: [{ '@odata.type': '#microsoft.graph.directoryRole', roleTemplateId: opts.role ?? GA }] });
+    if (url.includes('/organization')) return json({ value: [{ countryLetterCode: 'IT' }] });
+    if (url.includes('/roleAssignments') && init?.method !== 'POST') return json({ value: [] });
+    posts.push({ url, auth });
+    if (url.endsWith('/users') && opts.exists?.()) return json({ error: { code: 'Request_BadRequest', message: 'Another object with the same value already exists' } }, 400);
+    return json({ id: 'u1', userPrincipalName: 'wintech.admin@prova.onmicrosoft.com' }, 201);
+  });
+  return posts;
+}
+function gdapClient() {
+  const c = data.addClient('Prova');
+  return data.updateClient(c.id, { tenantId: OTHER, gdapId: 'rel-other', status: 'collegato' });
+}
+
+test('amministratore su GDAP: un operatore lo crea con l’accesso di un amministratore del cliente, una volta sola', async () => {
+  const { handlers, adminSignedIn } = portal();
+  ctx.role = 'operator';
+  const c = gdapClient();
+  const posts = graphAdmin();
+  await expect(handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN)).rejects.toThrow('scaduto');
+  const token = adminJwt(OTHER);
+  expect(await adminSignedIn(ctx, c.id, token, 'titolare@prova.it')).toBe('ok');
+  expect(handlers.clients.adminAccess(ctx, c.id)).toMatchObject({ upn: 'titolare@prova.it' });
+  expect(JSON.stringify(handlers.clients.adminAccess(ctx, c.id))).not.toContain(token);
+  // un altro utente del portale non lo vede né lo usa
+  const other: Ctx = { ...ctx, user: { ...ctx.user, oid: 'altro' } };
+  expect(handlers.clients.adminAccess(other, c.id)).toBeNull();
+  await expect(handlers.clients.createAdmin(other, c.id, NEW_ADMIN)).rejects.toThrow('scaduto');
+
+  const r = await handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN);
+  expect(r.upn).toBe('wintech.admin@prova.onmicrosoft.com');
+  expect(posts.every((p) => p.auth === `Bearer ${token}`)).toBe(true); // mai con l'account di servizio
+  expect(handlers.clients.adminAccess(ctx, c.id)).toBeNull();
+  await expect(handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN)).rejects.toThrow('scaduto');
+  // nei registri chi, dove e con quale account; mai password o token
+  const written = JSON.stringify([data.consoleLog(c.id), log]);
+  expect(written).toContain('titolare@prova.it');
+  expect(written).not.toContain(r.password);
+  expect(written).not.toContain(token);
+  expect(data.getClient(c.id)).toMatchObject({ gdapId: 'rel-other', status: 'collegato' });
+});
+
+test('amministratore su GDAP: rifiutati un altro tenant, i permessi mancanti e chi non è Amministratore globale', async () => {
+  const { adminSignedIn, handlers } = portal();
+  const c = gdapClient();
+  graphAdmin();
+  expect(await adminSignedIn(ctx, c.id, adminJwt(HOME), 'x@y.it')).toBe('tenant');
+  expect(await adminSignedIn(ctx, c.id, adminJwt(OTHER, 'User.Read'), 'x@y.it')).toBe('permessi');
+  graphAdmin({ role: 'fe930be7-5e62-47db-91af-98c3a49a38b1' });
+  expect(await adminSignedIn(ctx, c.id, adminJwt(OTHER), 'x@y.it')).toBe('ruolo');
+  expect(handlers.clients.adminAccess(ctx, c.id)).toBeNull();
+});
+
+test('amministratore su GDAP: un nome già usato si corregge senza rientrare; dopo 10 minuti o all’uscita si rientra', async () => {
+  const { adminSignedIn, handlers, forgetAdminAccess } = portal();
+  const c = gdapClient();
+  let taken = true;
+  graphAdmin({ exists: () => taken });
+  await adminSignedIn(ctx, c.id, adminJwt(OTHER), 'titolare@prova.it');
+  await expect(handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN)).rejects.toThrow('Esiste già');
+  taken = false;
+  expect((await handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN)).userId).toBe('u1');
+  await adminSignedIn(ctx, c.id, adminJwt(OTHER), 'titolare@prova.it');
+  forgetAdminAccess(ctx.user.oid);
+  expect(handlers.clients.adminAccess(ctx, c.id)).toBeNull();
+  await adminSignedIn(ctx, c.id, adminJwt(OTHER), 'titolare@prova.it');
+  vi.useFakeTimers({ now: Date.now() + 10 * 60_000 + 1 });
+  expect(handlers.clients.adminAccess(ctx, c.id)).toBeNull();
+});
+
+test('sul tenant WinTech, senza GDAP, un operatore non crea amministratori', async () => {
+  const { handlers } = portal();
+  ctx.role = 'operator';
+  await expect(handlers.clients.createAdmin(ctx, home().id, NEW_ADMIN)).rejects.toThrow('Solo gli amministratori');
 });

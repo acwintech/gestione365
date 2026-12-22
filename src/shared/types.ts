@@ -6,8 +6,8 @@ export type { LicenseReport, LicenseSummary, LicensedUser, SkuRow, SubscriptionV
 export type { CellStatus, DnsCell, DomainDns } from '@core/dns';
 export type { Check, CheckGroup, DomainRow, Person, SecureScore, TenantData, TenantReport, TenantSummary } from '@core/tenant';
 export type { Trend } from '@core/trend';
-export type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
-import type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
+export type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, AdminAccess, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
+import type { CreateAdminInput, CreateAdminResult, CreateSharedInput, CreateSharedResult, CreateUserInput, CreateUserResult, InviteAdminInput, InviteAdminResult, AdminAccess, LicenseChange, RemoveUserInput, RemoveUserResult } from '@core/admins';
 export type { RawAdmin } from '@core/raw';
 export type { Change, ChangeSet } from '@core/changes';
 export type { Accepted } from '@core/accept';
@@ -237,6 +237,12 @@ export interface Api {
     inviteAdmin(id: string, input: InviteAdminInput): Promise<Result<InviteAdminResult>>;
     /** Crea un account interno con il ruolo di Amministratore globale; la password torna una volta sola. */
     createAdmin(id: string, input: CreateAdminInput): Promise<Result<CreateAdminResult>>;
+    /** Portale, cliente GDAP: accesso temporaneo con un amministratore del cliente (pagina Microsoft), per createAdmin. */
+    adminLogin(id: string): Promise<Result<true>>;
+    /** L'accesso temporaneo ancora valido, o null. */
+    adminAccess(id: string): Promise<Result<AdminAccess | null>>;
+    /** Dimentica l'accesso temporaneo (chi chiude senza creare). */
+    adminAccessEnd(id: string): Promise<Result<true>>;
   };
   /** «Accettato con nota»: la segnalazione resta visibile ma non conta più negli stati e nel semaforo. */
   issues: {

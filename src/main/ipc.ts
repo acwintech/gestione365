@@ -17,7 +17,7 @@ import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
 import { findGdapGroup, groupMembers, PARTNER_SCOPES } from './graph-partner';
 import { onboardingCheck, onboardingImport, onboardingUpdate } from './onboarding';
 import type { OnboardingList, OnboardingPatch, OnboardingRow } from '@core/onboarding';
-import { gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
+import { firstAccess, gdapOverview, gdapPrepareLink, gdapRequest } from './gdap-flow';
 import { mailboxesCsv } from '@core/csv';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
@@ -342,10 +342,10 @@ export function registerIpc(store: Store, dataDir: string) {
    * nuovo): ruoli al gruppo se mancano, poi l'accesso con l'account partner.
    */
   async function gdapLink(relationshipId: string): Promise<Client> {
-    const { client, group } = await gdapPrepareLink(await partnerGraph(), store, relationshipId, partnerStatus().group);
+    const { client, group, activated } = await gdapPrepareLink(await partnerGraph(), store, relationshipId, partnerStatus().group);
     store.setSetting('partnerGroupId', group.id);
     store.setSetting('partnerGroupName', group.name);
-    return gdapConnect(client, false);
+    return firstAccess(activated, () => gdapConnect(client, false));
   }
   // ---------- Clienti da portare su GDAP: nell'app Mac c'è un utente solo ----------
   const onboardingMe = () => (partnerStatus().upn ?? 'io').toLowerCase();
@@ -430,6 +430,13 @@ export function registerIpc(store: Store, dataDir: string) {
       (r) => `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Account creato, ruolo assegnato'} · ${r.upn}`,
     );
   });
+
+  // l'accesso temporaneo con un amministratore del cliente è del portale: qui un cliente si può collegare direttamente
+  handle('clients:adminLogin', () => {
+    throw new Error(GDAP_NO_GLOBAL_ADMIN);
+  });
+  handle('clients:adminAccess', () => null);
+  handle('clients:adminAccessEnd', () => true as const);
 
   // Aggiunge e toglie licenze a un utente.
   handle('tenant:setLicenses', async (id: string, change: LicenseChange) => {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CircleAlert, FileUp, Link2, LoaderCircle, LogIn, Plus, RefreshCw, Search, Send, ShieldCheck } from 'lucide-react';
 import type { Client, GdapRow, PartnerStatus } from '@shared/types';
-import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, type RelationGroup } from '@core/gdap';
+import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, requestExpiry, type RelationGroup } from '@core/gdap';
 import { onboardingStage, type OnboardingList } from '@core/onboarding';
 import { api } from '@/lib/api';
 import { CopyTextButton, Modal, Monogram } from '@/components/ui';
@@ -11,7 +11,7 @@ import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
 import { navigate, settleUrl } from '@/lib/route';
 import { isPortal, useCan, OPEN_ADMIN } from '@/lib/portal';
-import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
+import { connectPartner, disconnectPartner, LINK_WAIT, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
 import { Stat } from './Mailboxes';
 import { BulkErrors, ImportDialog, OnboardingTab, type Bulk, type OnboardingEntry } from './Onboarding';
 
@@ -34,10 +34,12 @@ type Group = RelationGroup<GdapRow>;
 
 const unknown = (g: Group) => ![g.main, ...g.old, ...g.closed].some((r) => r.clientName || r.customerName);
 
+const UNACCEPTED = 'Richiesta non ancora accettata';
+
 /** Il nome con cui il cliente compare: dall'app, da Partner Center, o da una sua relazione più vecchia. */
 function nameOf(g: Group): string {
   const all = [g.main, ...g.old, ...g.closed];
-  return all.find((r) => r.clientName)?.clientName ?? all.find((r) => r.customerName)?.customerName ?? (g.main.phase === 'in-attesa' ? 'cliente non ancora noto' : g.main.name);
+  return all.find((r) => r.clientName)?.clientName ?? all.find((r) => r.customerName)?.customerName ?? (g.main.phase === 'in-attesa' ? UNACCEPTED : g.main.name);
 }
 type Filter = 'da-fare' | 'in-attesa' | 'collegati' | 'chiusi' | 'tutti';
 const FILTERS: [Filter, string][] = [
@@ -420,6 +422,8 @@ function RelationRow({
   // relazioni vecchie ancora aperte: con la nuova attiva vanno chiuse, con la nuova in attesa si aspetta
   const oldNames = old.map((x) => `«${x.name}»`).join(', ');
   const oldNote = !old.length ? null : active(r) ? `Da chiudere in Partner Center: ${oldNames}` : `Sostituisce ${oldNames}: chiudila in Partner Center quando questa è collegata`;
+  // richiesta senza cliente: Microsoft dice di chi è solo quando qualcuno la accetta
+  const expiry = who === UNACCEPTED ? requestExpiry(r) : null;
   const tone = r.problem && r.phase !== 'chiusa' ? 'crit' : r.phase === 'chiusa' ? 'muted' : r.phase === 'attiva' || r.phase === 'in-scadenza' ? (linked ? 'ok' : 'warn') : 'idle';
   return (
     <tr style={{ '--i': i } as React.CSSProperties} className={r.phase === 'chiusa' ? 'gdap__closed' : undefined}>
@@ -440,6 +444,11 @@ function RelationRow({
               <span className="mono">{r.name}</span>
               {r.problem ? ` · ${r.problem}` : r.extraRoles.length ? ` · anche ${r.extraRoles.join(', ')}` : ''}
             </div>
+            {expiry && (
+              <div className="who__sub gdap__old ellipsis" title="Non si può annullare: se nessuno la accetta scade da sola 90 giorni dopo la creazione. Il cliente si saprà quando la accetta.">
+                Creata il {day(r.createdAt!)}, scade da sola il {day(expiry)}
+              </div>
+            )}
             {(oldNote || closed.length > 0) && (
               <div className="who__sub gdap__old ellipsis" title={[oldNote, closed.length ? `Chiuse: ${closed.map((x) => x.name).join(', ')}` : null].filter(Boolean).join(' · ')}>
                 {oldNote && <span className={active(r) ? 'txt-warn' : undefined}>{oldNote}</span>}
@@ -468,8 +477,8 @@ function RelationRow({
             </button>
           )}
           {onLink && (r.phase === 'attiva' || r.phase === 'in-scadenza') && !linked && !r.missingAppRoles.length && (
-            <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking}>
-              {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} Collega
+            <button className="btn btn--sm btn--primary" onClick={onLink} disabled={linking} title={linking ? LINK_WAIT : undefined}>
+              {linking ? <LoaderCircle size={13} className="spin" /> : <Link2 size={13} />} {linking ? 'Collego…' : 'Collega'}
             </button>
           )}
           {onRenew && (

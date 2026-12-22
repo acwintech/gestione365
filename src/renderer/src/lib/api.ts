@@ -1,5 +1,6 @@
 import type { Api, AppInfo, Client, ClientSummary, GdapRow, PartnerStatus, ConsoleLogEntry, ConsoleStatus, ConsoleTable, MailboxReport, Portal, PortalKey, Result, SyncProgress, TenantData, TenantProgress, TenantSummary, Theme } from '@shared/types';
 import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
+import type { AdminAccess } from '@core/admins';
 import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
@@ -35,6 +36,7 @@ function createMockApi(): Api {
     { id: 'd', name: 'Cantina Valdera', status: 'nuovo', createdAt: iso(3) },
     { id: 'e', name: 'Geom. Lupi', status: 'collegato', createdAt: iso(12000), tenantId: 'aa12bb34-cc56-4d78-9e90-f1a2b3c4d5e6', tenantName: 'Studio Tecnico Lupi', tenantDomain: 'studiolupi.onmicrosoft.com', upn: 'admin@studiolupi.onmicrosoft.com', loggedAt: iso(60 * 26), consentAt: iso(11000) },
   ];
+  const adminAccess = new Map<string, AdminAccess>();
   const info = (): AppInfo => ({ version: '0.0.1', clientId, pwshAvailable: true, encryptionAvailable: true, dataDir: '~/Library/Application Support/Gestione 365' });
   const find = (id: string) => clients.find((c) => c.id === id)!;
   const connect = async (id: string, consent: boolean) => {
@@ -126,6 +128,8 @@ function createMockApi(): Api {
     { id: relId(2), displayName: 'farmaciacentrale-wintech', status: 'active', autoExtendDuration: 'P180D', endDateTime: iso(-60 * 24 * 700), createdDateTime: iso(60 * 24 * 3), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: allRoles } },
     { id: relId(3), displayName: 'studiobianchi-wintech', status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: iso(60 * 5), customer: null, accessDetails: { unifiedRoles: allRoles } },
     { id: relId(4), displayName: 'wintechadmin', status: 'active', autoExtendDuration: 'PT0S', endDateTime: iso(-60 * 24 * 20), createdDateTime: iso(60 * 24 * 345), customer: { tenantId: '4a5b6c7d-0000-4000-8000-0000000000aa', displayName: 'Notaio Verdi' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
+    // fatta a mano in Partner Center, con Amministratore globale: niente invito, scade da sola
+    { id: relId(6), displayName: 'prova-partner', status: 'approvalPending', autoExtendDuration: 'P180D', createdDateTime: iso(60 * 24 * 5), customer: null, accessDetails: { unifiedRoles: [...allRoles, { roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
     // la prova di prima con Farmacia Centrale, chiusa: nella pagina è una nota sotto la relazione buona
     { id: relId(5), displayName: 'farmaciacentrale-prova', status: 'terminated', autoExtendDuration: 'PT0S', endDateTime: iso(60 * 24 * 40), createdDateTime: iso(60 * 24 * 400), customer: { tenantId: '9d3e7a11-5b2c-4f60-8e4d-2a1b3c4d5e6f', displayName: 'Farmacia Centrale' }, accessDetails: { unifiedRoles: [{ roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } },
   ];
@@ -208,10 +212,18 @@ function createMockApi(): Api {
         const upn = `${input.email.replace('@', '_')}#EXT#@esempio.onmicrosoft.com`;
         return ok({ userId: crypto.randomUUID(), upn, status: 'PendingAcceptance', redeemUrl: 'https://login.microsoftonline.com/redeem?rd=esempio', alreadyAdmin: false });
       },
-      createAdmin: async (_id, input) => {
+      createAdmin: async (id, input) => {
         await wait(900);
+        adminAccess.delete(id);
         return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Esempio#Password-2026', alreadyAdmin: false });
       },
+      adminLogin: async (id) => {
+        await wait(900);
+        adminAccess.set(id, { upn: `titolare@${find(id).tenantDomain ?? 'cliente.it'}`, expiresAt: iso(-10) });
+        return ok(true as const);
+      },
+      adminAccess: async (id) => ok(adminAccess.get(id) ?? null),
+      adminAccessEnd: async (id) => (adminAccess.delete(id), ok(true as const)),
       setThresholds: async (id, values) => {
         const c = find(id);
         try {

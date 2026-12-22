@@ -91,7 +91,9 @@ describe('ruoli del portale', () => {
     assert.equal(rpcNeeds('console', 'status'), 'reader');
     assert.equal(rpcNeeds('console', 'log'), 'reader');
     assert.equal(rpcNeeds('console', 'run'), 'operator');
-    assert.equal(rpcNeeds('clients', 'createAdmin'), 'admin');
+    assert.equal(rpcNeeds('clients', 'createAdmin'), 'operator');
+    assert.equal(rpcNeeds('clients', 'adminAccess'), 'operator');
+    assert.equal(rpcNeeds('clients', 'inviteAdmin'), 'admin');
     assert.equal(rpcNeeds('tenant', 'exportPdf'), 'reader');
     assert.equal(rpcNeeds('constructor', 'x'), 'reader');
     assert.ok(allowed('admin', 'operator'));

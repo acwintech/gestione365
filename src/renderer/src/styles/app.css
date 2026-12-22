@@ -4209,6 +4209,26 @@ a.btn--icon {
 }
 
 /* clienti GDAP: niente Amministratore globale, lo si dice al posto del bottone */
+.admins__as {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.admins__as svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+/* sul telefono l'etichetta sta sopra: l'account intero ci sta su una riga */
+.r-phone .modal .defs {
+  grid-template-columns: minmax(0, 1fr);
+}
+.r-phone .modal .defs dd {
+  margin-bottom: 6px;
+}
 .admins__gdap {
   display: flex;
   gap: 7px;

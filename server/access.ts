@@ -31,7 +31,11 @@ export const RPC_NEEDS: Readonly<Record<string, UserRole>> = {
   'clients.setThresholds': 'operator',
   // un Amministratore globale nel tenant del cliente: solo gli amministratori del portale
   'clients.inviteAdmin': 'admin',
-  'clients.createAdmin': 'admin',
+  // operatori: solo sui clienti GDAP, con l'accesso temporaneo di un amministratore del cliente; sul tenant WinTech, dove si
+  // usano i poteri di chi è entrato, resta agli amministratori (handlers.ts)
+  'clients.createAdmin': 'operator',
+  'clients.adminAccess': 'operator',
+  'clients.adminAccessEnd': 'operator',
   'issues.accept': 'operator',
   'issues.unaccept': 'operator',
   'tenant.setPrice': 'operator',

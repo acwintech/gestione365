@@ -16,6 +16,8 @@ export interface LoginFlow {
   partnerConsent?: boolean;
   /** Collegamento dell'account di servizio (/partner/collega): il codice si riscatta per lui, non per una sessione. */
   partner?: boolean;
+  /** Accesso temporaneo con un amministratore di questo cliente (/accesso-cliente): il token serve solo a creare un account. */
+  adminFor?: string;
   /** Pagina dell'interfaccia a cui tornare dopo l'accesso (paths.ts). */
   next?: string;
 }

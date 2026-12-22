@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { ArrowUpRight, CircleCheck, Info, LoaderCircle, TriangleAlert, UserPlus } from 'lucide-react';
-import type { Client, CreateAdminResult, InviteAdminResult, RawAdmin } from '@shared/types';
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, CircleCheck, Info, LoaderCircle, LogIn, TriangleAlert, UserPlus } from 'lucide-react';
+import type { AdminAccess, Client, CreateAdminResult, InviteAdminResult, RawAdmin } from '@shared/types';
 import { isAccount, validAlias, validEmail } from '@core/admins';
 import { GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
-import { useCan } from '@/lib/portal';
-import { api } from '@/lib/api';
+import { isPortal, useCan } from '@/lib/portal';
+import { api, isMock } from '@/lib/api';
 import { relative } from '@/lib/format';
 import { syncTenant, useTenant } from '@/lib/tenant';
 import { CopyButton, Modal } from '@/components/ui';
@@ -22,6 +22,19 @@ export function AdminsPanel({ client }: { client: Client }) {
   const [open, setOpen] = useState(false);
   // un Amministratore globale nel tenant del cliente: nel portale solo gli amministratori
   const canAdd = useCan('admin');
+  // portale, cliente GDAP: si entra un momento con un amministratore del cliente e si crea l'account interno
+  const canBorrow = useCan('operator') && !!client.gdapId && (isPortal || isMock);
+  const [signIn, setSignIn] = useState(false);
+  const [access, setAccess] = useState<AdminAccess | null>(null);
+  useEffect(() => {
+    if (!canBorrow) return;
+    let live = true;
+    void api.clients.adminAccess(client.id).then((r) => live && r.ok && setAccess(r.data)); // al ritorno da Microsoft
+    return () => {
+      live = false;
+      setAccess(null);
+    };
+  }, [canBorrow, client.id]);
   const me = localStorage.getItem(EMAIL_KEY) ?? '';
   const admins = d?.admins ?? null;
   const active = admins?.filter((a) => a.enabled) ?? [];
@@ -75,9 +88,15 @@ export function AdminsPanel({ client }: { client: Client }) {
         </p>
       )}
 
-      {client.gdapId ? (
+      {canBorrow ? (
+        <div className="panel__actions">
+          <button className="btn btn--sm" disabled={client.status !== 'collegato'} title={client.status !== 'collegato' ? 'Prima collega il cliente' : undefined} onClick={() => setSignIn(true)}>
+            <UserPlus size={13} /> Aggiungi amministratore…
+          </button>
+        </div>
+      ) : client.gdapId ? (
         <p className="muted admins__gdap">
-          <Info size={13} /> {GDAP_NO_GLOBAL_ADMIN}
+          <Info size={13} /> {isPortal ? 'Un altro Amministratore globale lo aggiunge un operatore del portale.' : GDAP_NO_GLOBAL_ADMIN}
         </p>
       ) : (
         canAdd && (
@@ -89,7 +108,81 @@ export function AdminsPanel({ client }: { client: Client }) {
         )
       )}
       {open && <InviteAdminDialog client={client} onClose={() => setOpen(false)} />}
+      {signIn && (
+        <SignInDialog
+          client={client}
+          onClose={() => setSignIn(false)}
+          onDone={(a) => {
+            setSignIn(false);
+            setAccess(a);
+          }}
+        />
+      )}
+      {access && (
+        <InviteAdminDialog
+          client={client}
+          access={access}
+          onClose={() => {
+            setAccess(null);
+            void api.clients.adminAccessEnd(client.id);
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+/** Cliente GDAP, primo passo: l'accesso Microsoft con un suo amministratore. Nel portale si lascia la pagina e si torna. */
+function SignInDialog({ client, onClose, onDone }: { client: Client; onClose: () => void; onDone: (a: AdminAccess | null) => void }) {
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setWorking(true);
+    const r = await api.clients.adminLogin(client.id);
+    if (!r.ok) {
+      setWorking(false);
+      return setError(r.error);
+    }
+    const a = await api.clients.adminAccess(client.id);
+    onDone(a.ok ? a.data : null);
+  };
+  return (
+    <Modal
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn btn--primary" autoFocus onClick={() => void go()} disabled={working}>
+            {working ? <LoaderCircle size={14} className="spin" /> : <LogIn size={14} />} Entra con Microsoft
+          </button>
+        </>
+      }
+    >
+      <h2 className="modal__title">Aggiungi amministratore</h2>
+      <p className="modal__text">
+        Con GDAP non si nominano Amministratori globali: serve l’accesso di uno che c’è già in <b>{client.tenantName ?? client.name}</b>.
+      </p>
+      <ol className="steps">
+        <li>
+          <b>Entra con un Amministratore globale del cliente</b>
+          <p>Con la sua password e la sua 2FA, nella pagina di Microsoft.</p>
+        </li>
+        <li>
+          <b>Crea l’account nuovo</b>
+          <p>Torni qui e scegli il nome. La password la vedi una volta sola.</p>
+        </li>
+      </ol>
+      <p className="field__hint" style={{ margin: '12px 0' }}>
+        Il portale usa l’accesso solo per creare l’account: non lo salva e dopo 10 minuti lo dimentica. Il cliente resta collegato via GDAP.
+      </p>
+      {error && (
+        <p className="field__error" role="alert">
+          {error}
+        </p>
+      )}
+    </Modal>
   );
 }
 
@@ -99,7 +192,8 @@ type Kind = 'internal' | 'guest';
 const ALIAS_KEY = 'g365.adminAlias';
 const DISPLAY_KEY = 'g365.adminDisplayName';
 
-function InviteAdminDialog({ client, onClose }: { client: Client; onClose: () => void }) {
+/** `access`: accesso temporaneo con un amministratore del cliente (GDAP). Allora si crea solo l'account interno. */
+function InviteAdminDialog({ client, access, onClose }: { client: Client; access?: AdminAccess; onClose: () => void }) {
   const toast = useToast();
   const domains = useTenant().data[client.id]?.tenant.domains.filter((d) => d.verified) ?? [];
   const initial = domains.find((d) => d.isInitial)?.name ?? client.tenantDomain ?? '';
@@ -142,7 +236,7 @@ function InviteAdminDialog({ client, onClose }: { client: Client; onClose: () =>
     void syncTenant(client.id); // l'elenco del pannello si aggiorna da solo
   };
 
-  if (created) return <CreatedDialog result={created} onClose={onClose} />;
+  if (created) return <CreatedDialog result={created} borrowed={access?.upn} onClose={onClose} />;
   if (invited) return <InvitedDialog client={client} email={email.trim()} result={invited} onClose={onClose} />;
 
   return (
@@ -163,14 +257,23 @@ function InviteAdminDialog({ client, onClose }: { client: Client; onClose: () =>
       <p className="modal__text">
         In <b>{client.tenantName ?? client.name}</b>, con il ruolo di <b>Amministratore globale</b>.
       </p>
-      <div className="segmented segmented--block" role="group" aria-label="Tipo di account" style={{ marginBottom: 12 }}>
-        <button aria-pressed={kind === 'internal'} onClick={() => (setKind('internal'), setError(null))}>
-          Account interno
-        </button>
-        <button aria-pressed={kind === 'guest'} onClick={() => (setKind('guest'), setError(null))}>
-          Ospite (il tuo account)
-        </button>
-      </div>
+      {access ? (
+        <p className="admins__as">
+          <CircleCheck size={13} className="ok" />
+          <span>
+            Con l’accesso di <span className="mono">{access.upn}</span>, valido fino alle {new Date(access.expiresAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}
+          </span>
+        </p>
+      ) : (
+        <div className="segmented segmented--block" role="group" aria-label="Tipo di account" style={{ marginBottom: 12 }}>
+          <button aria-pressed={kind === 'internal'} onClick={() => (setKind('internal'), setError(null))}>
+            Account interno
+          </button>
+          <button aria-pressed={kind === 'guest'} onClick={() => (setKind('guest'), setError(null))}>
+            Ospite (il tuo account)
+          </button>
+        </div>
+      )}
       <p className="field__hint" style={{ margin: '0 0 14px' }}>
         {kind === 'internal'
           ? 'Un utente del tenant del cliente, senza licenza: funziona ovunque, Admin Center di Microsoft 365 compreso. La password la genera l’app e la vedi una volta sola.'
@@ -236,7 +339,7 @@ function InviteAdminDialog({ client, onClose }: { client: Client; onClose: () =>
   );
 }
 
-function CreatedDialog({ result, onClose }: { result: CreateAdminResult; onClose: () => void }) {
+function CreatedDialog({ result, borrowed, onClose }: { result: CreateAdminResult; borrowed?: string; onClose: () => void }) {
   return (
     <Modal
       onClose={onClose}
@@ -278,6 +381,12 @@ function CreatedDialog({ result, onClose }: { result: CreateAdminResult; onClose
       </p>
       <p className="field__hint" style={{ marginBottom: 12 }}>
         Al primo accesso Microsoft chiede di registrare l’MFA. Usa una finestra privata o un altro profilo del browser, così non si mescola con il tuo account.
+        {borrowed && (
+          <>
+            {' '}
+            Nel browser può essere rimasto aperto <span className="mono">{borrowed}</span>: esci da quell’account su myaccount.microsoft.com.
+          </>
+        )}
       </p>
     </Modal>
   );

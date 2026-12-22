@@ -23,6 +23,9 @@ const api: Api = {
     renewAll: call('clients:renewAll') as Api['clients']['renewAll'],
     inviteAdmin: call('clients:inviteAdmin') as Api['clients']['inviteAdmin'],
     createAdmin: call('clients:createAdmin') as Api['clients']['createAdmin'],
+    adminLogin: call('clients:adminLogin') as Api['clients']['adminLogin'],
+    adminAccess: call('clients:adminAccess') as Api['clients']['adminAccess'],
+    adminAccessEnd: call('clients:adminAccessEnd') as Api['clients']['adminAccessEnd'],
     setThresholds: call('clients:setThresholds') as Api['clients']['setThresholds'],
   },
   issues: {

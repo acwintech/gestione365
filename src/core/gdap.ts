@@ -1,6 +1,7 @@
 // GDAP (accesso partner ai clienti): il modello di ruoli unico, il nome delle relazioni, gli stati e cosa manca
 // per collegare un cliente. TypeScript puro: le chiamate a Graph sono in main/graph-partner.ts.
 // Le decisioni dietro (ruoli, durata, nome, gruppo) sono in PIANO.md, «Prossimi sviluppi: accesso partner (GDAP)».
+import { GLOBAL_ADMIN_ROLE } from './admins';
 
 /** Un ruolo del modello: roleTemplateId (uguale in ogni tenant) e nome come lo mostra Partner Center in italiano. */
 export interface GdapRole {
@@ -172,6 +173,11 @@ export interface GdapRelationship {
   daysLeft: number | null;
 }
 
+/** Una richiesta che nessuno accetta scade da sola dopo 90 giorni (FAQ GDAP); fino ad allora il partner non la può annullare. */
+export function requestExpiry(r: Pick<GdapRelationship, 'phase' | 'createdAt'>): string | null {
+  return r.phase === 'in-attesa' && r.createdAt ? new Date(Date.parse(r.createdAt) + 90 * 86_400_000).toISOString() : null;
+}
+
 export function toRelationship(r: RawRelationship, now = Date.now()): GdapRelationship {
   const phase = PHASES[r.status] ?? 'chiusa';
   const roles = (r.accessDetails?.unifiedRoles ?? []).map((x) => x.roleDefinitionId.toLowerCase());
@@ -193,7 +199,8 @@ export function toRelationship(r: RawRelationship, now = Date.now()): GdapRelati
     missingAppRoles: GDAP_ROLES.filter((x) => x.app && !have.has(x.id)).map((x) => x.name),
     extraRoles: roles.filter((id) => !GDAP_ROLES.some((x) => x.id === id)).map(roleName),
     // una bozza il cliente non la può accettare: il link vale solo dopo il blocco per l'approvazione
-    inviteUrl: phase === 'in-attesa' ? inviteUrl(r.id) : null,
+    // con Amministratore globale dentro (fatta a mano in Partner Center) il link non si propone: non va accettata
+    inviteUrl: phase === 'in-attesa' && !have.has(GLOBAL_ADMIN_ROLE) ? inviteUrl(r.id) : null,
     daysLeft: Number.isFinite(end) && !autoExtend ? Math.ceil((end - now) / 86_400_000) : null,
   };
 }

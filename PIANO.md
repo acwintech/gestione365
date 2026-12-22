@@ -420,7 +420,8 @@ distributore.)*
      servirebbe una relazione nuova, da far riaccettare al cliente. Meglio scegliere bene adesso che rifare 100
      richieste.
    - Con questo modello **non funziona** *Aggiungi amministratore globale* (invito ospite + ruolo, vuole Privileged
-     Role Administrator): con GDAP non serve più. L'app deve dirlo sui clienti GDAP invece di tentare.
+     Role Administrator): nel portale si crea un account interno con l'accesso
+     temporaneo di un amministratore del cliente (vedi «Amministratore globale su un cliente GDAP»).
 3. **Dopo che il cliente accetta**: Partner Center → la relazione → *Security groups* → assegnare i ruoli ai
    gruppi di sicurezza del tenant WinTech (senza questo passaggio nessuno ha accesso). Chi usa il consenso in
    blocco deve stare anche nel gruppo *AdminAgents*.
@@ -601,6 +602,24 @@ lista di lavoro condivisa, perché la 2FA degli `admin@…` è in parte sua, in 
   tengono: GDAP non dà Amministratore globale.
 - **Prova**: 3 clienti scelti da Andrea (2FA sua, di un collega, da configurare) prima di creare le altre richieste.
 
+**«Collega» al primo clic (22/12/2026)**. I ruoli si danno al gruppo quando si preme «Collega», non quando il cliente
+accetta: il primo clic li assegnava e si fermava sempre, anche a distanza di ore. Ora `gdapPrepareLink` aspetta che Microsoft
+li attivi (fino a due minuti) e `firstAccess` riprova l'accesso se è rifiutato perché sono appena attivi. App Mac e portale.
+
+**Richieste mai accettate (22/12/2026)**. Una relazione in attesa non si può annullare né cancellare: scade da sola dopo 90
+giorni (FAQ GDAP di Microsoft). `wintechadmin1`, che comprende Amministratore globale e non risulta creata dal portale, si
+lascia scadere. La riga dice «Richiesta non ancora accettata» con le date, e il link non si propone quando la richiesta
+comprende Amministratore globale (`inviteUrl` in `src/core/gdap.ts`).
+
+**Amministratore globale su un cliente GDAP (22/12/2026, da provare su un tenant reale)**. Solo portale, per operatori e
+amministratori (non sola lettura). GDAP non può assegnare quel ruolo, per scelta: «Aggiungi amministratore…» apre l'accesso
+Microsoft nel tenant del cliente (`/accesso-cliente`), si entra con un suo Amministratore globale e la sua 2FA, e al ritorno
+si crea un **account interno**. L'accesso vale se il tenant è quello, i permessi ci sono e il ruolo è attivo; resta solo
+nella memoria del server, legato a chi l'ha aperto, al massimo 10 minuti, e si butta dopo la creazione, chiudendo la
+finestra o uscendo. Il cliente resta collegato via GDAP. Nei registri chi l'ha fatto e con quale account, mai la password.
+L'invito di un ospite sui clienti GDAP resta escluso; sul tenant WinTech senza GDAP creano solo gli amministratori.
+L'app Mac spiega il limite e basta.
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come
@@ -609,8 +628,6 @@ lista di lavoro condivisa, perché la 2FA degli `admin@…` è in parte sua, in 
   commit e40fa99, da mettere online con il deploy).
 - **Consenso in blocco** via API di Partner Center (`applicationconsents`): non serve per ora, il consenso via GDAP
   è un clic per cliente ed è automatico in «Collega».
-- ~~Sui clienti GDAP *Aggiungi amministratore globale* va nascosto o spiegato~~: fatto il 18/12/2026, l'interfaccia
-  lo spiega al posto del bottone e il server rifiuta.
 - Chiudere `wintechadmin` su notaioluini dopo `notaioluini-wintech`; togliere l'ospite su Steca (decide Andrea).
 - Con GDAP l'account interno «supporto.it» e l'invito ospite diventano superflui per i clienti collegati.
 

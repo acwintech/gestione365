@@ -6,7 +6,7 @@
 //   licenze dopo che Exchange ha reso la sua casella condivisa).
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GLOBAL_ADMIN_ROLE, generatePassword, type CreateAdminInput, type CreateAdminResult, type CreateUserInput, type CreateUserResult, type InviteAdminInput, type InviteAdminResult } from '@core/admins';
-import { GraphError, graphFetch, graphGet } from './graph';
+import { GraphError, graphAll, graphFetch, graphGet } from './graph';
 
 /** Errore di un passo: il messaggio dice già cosa è andato storto e cosa fare. */
 export class WriteError extends Error {}
@@ -79,6 +79,15 @@ export async function createInternalAdmin(token: string, input: CreateAdminInput
   }
   const alreadyAdmin = await assignGlobalAdmin(token, user.id, signedInAs, `Account ${upn} creato`);
   return { userId: user.id, upn: user.userPrincipalName, password, alreadyAdmin };
+}
+
+/**
+ * Chi ha dato il token è Amministratore globale (attivo) nel suo tenant? Si guarda prima di creare un account: se il
+ * ruolo non si può assegnare, resterebbe un utente a metà.
+ */
+export async function isGlobalAdmin(token: string): Promise<boolean> {
+  const all = await graphAll<{ '@odata.type'?: string; roleTemplateId?: string }>(token, '/me/transitiveMemberOf');
+  return all.some((m) => m['@odata.type'] === '#microsoft.graph.directoryRole' && m.roleTemplateId?.toLowerCase() === GLOBAL_ADMIN_ROLE);
 }
 
 /** Assegna il ruolo; true se c'era già. `done` apre il messaggio d'errore: cosa è riuscito prima. */

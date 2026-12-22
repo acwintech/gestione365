@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GDAP_ROLES, inviteUrl, relationGroups, relationshipBody, relationshipName, relationshipProblem, toRelationship, type RawRelationship } from './gdap';
+import { GDAP_ROLES, inviteUrl, relationGroups, relationshipBody, relationshipName, relationshipProblem, requestExpiry, toRelationship, type RawRelationship } from './gdap';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const ALL = GDAP_ROLES.map((r) => ({ roleDefinitionId: r.id }));
@@ -57,6 +57,12 @@ describe('relazione letta da Graph', () => {
     expect(r.phase).toBe('in-attesa');
     expect(r.inviteUrl).toBe(inviteUrl(r.id));
     expect(r.customerTenantId).toBeNull();
+  });
+  it('in attesa con Amministratore globale dentro: il link non si propone; la richiesta scade dopo 90 giorni', () => {
+    const r = toRelationship(raw({ status: 'approvalPending', customer: null, createdDateTime: '2026-12-17T10:00:00Z', accessDetails: { unifiedRoles: [...ALL, { roleDefinitionId: '62e90394-69f5-4237-9190-012177145e10' }] } }), NOW);
+    expect(r.inviteUrl).toBeNull();
+    expect(requestExpiry(r)).toBe('2027-03-17T10:00:00.000Z');
+    expect(requestExpiry(toRelationship(raw(), NOW))).toBeNull();
   });
   it('bozza: niente link (il cliente non la può accettare), si dice come completarla', () => {
     const r = toRelationship(raw({ status: 'created', customer: null }), NOW);

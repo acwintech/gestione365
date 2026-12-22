@@ -14,11 +14,12 @@ import { assetCache, packAssets, pickEncoding } from './assets.ts';
 import { PAGE_PATHS, returnPath } from './paths.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
-import { LOGIN_SCOPES, Tokens } from './tokens.ts';
+import { GRAPH_SCOPES, LOGIN_SCOPES, Tokens } from './tokens.ts';
 import { dispatch, type HandlerTable } from './rpc.ts';
 import { createHandlers, type Ctx, type Emit } from './handlers.ts';
 import { pdfPrinter } from './pdf.ts';
 import { Store as DataStore } from '../src/main/db';
+import type { AdminAccessOutcome } from '@core/admins';
 
 const cfg = loadConfig();
 const store = new Store(path.join(cfg.dataDir, 'portale.db'));
@@ -71,7 +72,7 @@ const emit: Emit = (event, data, only = {}) => {
 
 // PowerShell nel container (deploy/Dockerfile); in sviluppo quello di `npm run fetch-pwsh` (vedi .env.example).
 const data = new DataStore(cfg.dataDir);
-const { handlers, consentGiven, consentFailed, running, stopUpdates, closeConsoles } = createHandlers({
+const { handlers, consentGiven, consentFailed, adminSignedIn, forgetAdminAccess, running, stopUpdates, closeConsoles } = createHandlers({
   data,
   tokens,
   service,
@@ -461,6 +462,37 @@ app.get('/auth/callback', async (req, res, next) => {
     }
     return;
   }
+
+  // ritorno dall'accesso temporaneo con un amministratore del cliente: il token resta in memoria per creare l'account,
+  // la sessione del portale non cambia
+  if (flow?.adminFor) {
+    const a = authOf(req);
+    const id = flow.adminFor;
+    const c = data.listClients().find((x) => x.id === id);
+    if (!a || !allowed(a.role, 'operator') || !c?.tenantId || q.state !== flow.state) {
+      log('admin_access_bad_state');
+      res.redirect('/');
+      return;
+    }
+    let outcome: AdminAccessOutcome = 'errore';
+    if (q.error || !q.code) {
+      if (q.error === 'access_denied') outcome = 'annullato';
+      log('admin_access_error', { upn: a.user.upn, code: q.error, description: q.error_description?.slice(0, 200) });
+    } else {
+      try {
+        // un client nuovo con la cache solo in memoria: finita la richiesta, il refresh token non c'è più
+        const authority = `https://login.microsoftonline.com/${c.tenantId}`;
+        const result = await tokens.client().acquireTokenByCode({ code: q.code, scopes: GRAPH_SCOPES, redirectUri: REDIRECT_URI, codeVerifier: flow.verifier, nonce: flow.nonce, authority });
+        const ctx: Ctx = { user: a.user, role: a.role, log: (action, detail = '') => store.log(a.user.upn, action, detail) };
+        outcome = await adminSignedIn(ctx, id, result.accessToken, result.account?.username ?? '');
+      } catch (e) {
+        log('admin_access_error', { upn: a.user.upn, message: (e as Error).message.slice(0, 200) });
+      }
+    }
+    if (outcome === 'errore') store.log(a.user.upn, 'accesso con un amministratore del cliente non riuscito', `${c.name} · ${q.error ?? 'vedi log del server'}`);
+    res.redirect(`/?cliente=${encodeURIComponent(id)}&accesso=${outcome}`);
+    return;
+  }
   if (q.error) {
     log('login_error', { code: q.error, description: q.error_description?.slice(0, 200) });
     res.status(401).type('html').send(login({ kind: 'err', text: microsoftError(q.error, q.error_description ?? '') }));
@@ -541,6 +573,34 @@ app.get('/consenso', (req, res) => {
   res.redirect(url.toString());
 });
 
+// Accesso temporaneo con un amministratore di un cliente GDAP, per crearvi un Amministratore globale (con GDAP non si può).
+// Si entra nel tenant del cliente e si richiedono le credenziali: l'account già aperto nel browser è quello di WinTech.
+app.get('/accesso-cliente', async (req, res, next) => {
+  const a = authOf(req);
+  const id = typeof req.query.cliente === 'string' ? req.query.cliente : '';
+  const c = data.listClients().find((x) => x.id === id);
+  if (!a || !allowed(a.role, 'operator') || !c?.tenantId) return void res.redirect('/');
+  try {
+    const { verifier, challenge } = await crypto.generatePkceCodes();
+    const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: crypto.createNewGuid(), verifier, adminFor: c.id };
+    const url = await tokens.client().getAuthCodeUrl({
+      scopes: GRAPH_SCOPES,
+      authority: `https://login.microsoftonline.com/${c.tenantId}`,
+      redirectUri: REDIRECT_URI,
+      codeChallenge: challenge,
+      codeChallengeMethod: 'S256',
+      state: flow.state,
+      nonce: flow.nonce,
+      prompt: 'login',
+    });
+    res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
+    log('admin_access_start', { upn: a.user.upn, cliente: c.id });
+    res.redirect(url);
+  } catch (e) {
+    next(e);
+  }
+});
+
 // Consenso partner (solo amministratori): il permesso per le relazioni GDAP nel tenant CSP, che non sta nella
 // registrazione dell'app (altrimenti lo chiederebbe a ogni cliente). Endpoint v2 con lo scope esplicito; lo accetta
 // un Amministratore globale del tenant CSP. Vale per tutto il tenant, quindi anche per l'account di servizio.
@@ -586,6 +646,7 @@ app.get('/logout', (req, res) => {
   const s = sessionOf(req);
   if (s) log('logout', { upn: s.user.upn });
   if (s) tokens.forget(s.user.oid); // all'uscita via anche i token Microsoft
+  if (s) forgetAdminAccess(s.user.oid);
   res.set('Set-Cookie', cookie(SESSION_COOKIE, '', { secure, maxAgeSec: 0 }));
   res.redirect('/?uscito=1');
 });
