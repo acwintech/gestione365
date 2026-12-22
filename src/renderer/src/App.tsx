@@ -6,6 +6,7 @@ import { isPortal, OPEN_ADMIN, usePortalUser } from '@/lib/portal';
 import { Ticker } from '@/components/Ticker';
 import { Overview } from '@/views/Overview';
 import { Gdap, RequestDialog } from '@/views/Gdap';
+import { useToast } from '@/components/toasts';
 import { AdminPage } from '@/views/PortalUsers';
 import { loadPartner } from '@/lib/partner';
 import { ClientView, type TabKey } from '@/views/ClientView';
@@ -19,14 +20,24 @@ type Dialog = { kind: 'new' } | { kind: 'gdap'; id: string } | { kind: 'rename';
 
 export function App() {
   const state = useAppState();
-  const [selected, setSelected] = useState<string | null>(null);
+  // nel portale, al ritorno dal consenso Microsoft (?cliente=…&consenso=…) si riapre la scheda del cliente
+  const [selected, setSelected] = useState<string | null>(() => (isPortal ? new URLSearchParams(window.location.search).get('cliente') : null));
   const [tab, setTab] = useState<TabKey>('panoramica');
   const [dialog, setDialog] = useState<Dialog>(null);
   /** La pagina al posto di «Tutti i clienti»: accesso partner (GDAP) o, nel portale, Amministrazione. Un cliente selezionato ha la precedenza. */
   // nel portale, al ritorno dalle pagine Microsoft dell'accesso partner (?partner=…) si riapre la pagina GDAP
   const [page, setPage] = useState<'tutti' | 'gdap' | 'admin'>(() => (isPortal && new URLSearchParams(window.location.search).has('partner') ? 'gdap' : 'tutti'));
   const me = usePortalUser();
+  const toast = useToast();
   useThemeAttr(state.theme);
+  useEffect(() => {
+    const outcome = isPortal ? new URLSearchParams(window.location.search).get('consenso') : null;
+    if (!outcome) return;
+    // l'esito dell'accesso sta sulla scheda: qui solo quello del consenso
+    if (outcome === 'ok') toast('ok', 'Consenso amministratore concesso');
+    else toast('err', 'Microsoft non ha dato il consenso: il motivo è nel registro del portale');
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [toast]);
   useEffect(() => {
     void refreshSummaries();
     void refreshTenantSummaries();

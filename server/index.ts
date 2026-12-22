@@ -340,6 +340,12 @@ function microsoftError(code: string, description: string): string {
   return `Microsoft ha rifiutato l’accesso (${code}).`;
 }
 
+/** Dopo il consenso si torna sulla scheda del cliente, con l'esito (App.tsx). */
+function backToClient(tenant: string, outcome: 'ok' | 'errore'): string {
+  const c = data.listClients().find((x) => x.tenantId?.toLowerCase() === tenant);
+  return c ? `/?cliente=${encodeURIComponent(c.id)}&consenso=${outcome}` : '/';
+}
+
 app.get('/auth/callback', async (req, res, next) => {
   const clearLogin = cookie(LOGIN_COOKIE, '', { secure, maxAgeSec: 0 });
   const flow = verify<LoginFlow>(cfg.sessionSecret, parseCookies(req.headers.cookie)[LOGIN_COOKIE]);
@@ -361,7 +367,7 @@ app.get('/auth/callback', async (req, res, next) => {
       log('consent_failed', { upn: a.user.upn, tenant, code: q.error, description: q.error_description?.slice(0, 200) });
       store.log(a.user.upn, 'consenso amministratore non concesso', `${tenant} · ${q.error ?? ''}`);
       if (!flow.partnerConsent) consentFailed(tenant, why);
-      res.redirect(flow.partnerConsent ? '/?partner=errore' : '/');
+      res.redirect(flow.partnerConsent ? '/?partner=errore' : backToClient(tenant, 'errore'));
       return;
     }
     if (flow.partnerConsent) {
@@ -370,10 +376,10 @@ app.get('/auth/callback', async (req, res, next) => {
       res.redirect('/?partner=consenso');
       return;
     }
-    consentGiven(tenant);
     store.log(a.user.upn, 'consenso amministratore', flow.tenant ? `tenant ${tenant} (GDAP)` : 'tenant WinTech');
     log('consent_ok', { upn: a.user.upn, tenant });
-    res.redirect('/');
+    await consentGiven({ user: a.user, role: a.role, log: (action, detail = '') => store.log(a.user.upn, action, detail) }, tenant);
+    res.redirect(backToClient(tenant, 'ok'));
     return;
   }
 
@@ -462,6 +468,7 @@ app.get('/consenso', (req, res) => {
   if (!a || !allowed(a.role, 'operator')) return void res.redirect('/');
   const id = typeof req.query.cliente === 'string' ? req.query.cliente : '';
   let tenant: string | undefined;
+  let gdap = false;
   if (id) {
     const c = data.listClients().find((x) => x.id === id);
     // un cliente che non c'è o senza tenant (richiesta GDAP non ancora accettata) non ripiega sul tenant WinTech
@@ -470,6 +477,7 @@ app.get('/consenso', (req, res) => {
       return void res.redirect('/');
     }
     if (c.tenantId.toLowerCase() !== cfg.tenantId.toLowerCase()) tenant = c.tenantId;
+    gdap = !!tenant || !!c.gdapId; // anche WinTech, se si apre via GDAP
   }
   const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: '', verifier: '', consent: true, ...(tenant ? { tenant } : {}) };
   res.set('Set-Cookie', cookie(LOGIN_COOKIE, sign(cfg.sessionSecret, flow, LOGIN_TTL), { secure, maxAgeSec: LOGIN_TTL / 1000 }));
@@ -477,7 +485,9 @@ app.get('/consenso', (req, res) => {
   url.searchParams.set('client_id', cfg.clientId);
   url.searchParams.set('redirect_uri', REDIRECT_URI);
   url.searchParams.set('state', flow.state);
-  if (tenant) url.searchParams.set('prompt', 'select_account'); // si entra con un account del tenant CSP nel gruppo GDAP
+  // si entra con un account del tenant CSP nel gruppo GDAP: senza la scelta Microsoft usa quello già aperto nel browser,
+  // che di solito è l'operatore wintechsrl.it, senza il ruolo
+  if (gdap) url.searchParams.set('prompt', 'select_account');
   log('consent_start', { upn: a.user.upn, tenant: tenant ?? 'wintech' });
   res.redirect(url.toString());
 });

@@ -1,0 +1,153 @@
+// Il flusso «Collega» dei clienti GDAP (handlers.ts) con Microsoft finto: token, Partner Center e relazioni.
+// Gira con vitest dalla radice (npm test): handlers.ts importa da src/ con gli alias, node --test non li conosce.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { GDAP_ROLES } from '@core/gdap';
+import { Store as DataStore } from '../src/main/db';
+import { CONSENT_PARTIAL, createHandlers, type Ctx } from './handlers';
+import type { ServiceAccount } from './partner';
+import { AuthError, type Tokens } from './tokens';
+
+const HOME = '11111111-0000-4000-8000-000000000001'; // il tenant del portale (WinTech)
+const CSP = '22222222-0000-4000-8000-000000000002';
+const OTHER = '33333333-0000-4000-8000-000000000003';
+const jwt = (scp: string) => `x.${Buffer.from(JSON.stringify({ scp })).toString('base64url')}.x`;
+const FULL = 'User.Read User.Read.All Directory.Read.All';
+
+let dir: string;
+let data: DataStore;
+let log: [string, string | undefined][];
+let ctx: Ctx;
+/** Cosa risponde Microsoft: permessi Graph nel tenant del cliente (in cache e nuovi), Exchange, Partner Center. */
+let ms: { cached: string; fresh: string; exo: Error | null; consent: () => Response };
+let calls: { scope: string; force: boolean }[];
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'g365-'));
+  data = new DataStore(dir);
+  log = [];
+  calls = [];
+  ctx = { user: { oid: 'o', tid: HOME, upn: 'op@wintech.test', name: 'Op' } as Ctx['user'], role: 'admin', log: (a, d) => void log.push([a, d]) };
+  ms = { cached: FULL, fresh: FULL, exo: null, consent: () => json({}, 201) };
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    const url = decodeURIComponent(String(input instanceof Request ? input.url : input));
+    if (url.includes('/applicationconsents')) return ms.consent();
+    if (url.includes('/accessAssignments')) return json({ value: [{ id: 'a', status: 'active', accessContainer: { accessContainerId: 'g1' } }] });
+    if (url.includes('/delegatedAdminRelationships/')) {
+      const tenantId = url.includes('rel-home') ? HOME : OTHER;
+      return json({ id: tenantId === HOME ? 'rel-home' : 'rel-other', displayName: 'prova-wintech', status: 'active', customer: { tenantId, displayName: 'Prova' }, accessDetails: { unifiedRoles: GDAP_ROLES.map((r) => ({ roleDefinitionId: r.id })) } });
+    }
+    if (url.includes('/groups')) return json({ value: [{ id: 'g1', displayName: 'GDAP-Gestione365', securityEnabled: true }] });
+    if (url.includes('/organization')) return json({ value: [{ id: 'x', displayName: 'Prova', verifiedDomains: [{ name: 'prova.onmicrosoft.com', isInitial: true }] }] });
+    throw new Error(`fetch non previsto: ${url}`);
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function portal(pwsh = '/nessuno') {
+  const service = {
+    tenantId: CSP,
+    status: () => ({ upn: 'servizio@csp.test', tenantId: CSP, linkedBy: '', linkedAt: '', renewedAt: '' }),
+    relink: () => null,
+    token: async (tenant: string, scopes: string[], force = false) => {
+      if (tenant === CSP) return jwt('DelegatedAdminRelationship.ReadWrite.All Directory.Read.All');
+      calls.push({ scope: scopes[0]!, force });
+      if (scopes[0]!.includes('outlook')) {
+        if (ms.exo) throw ms.exo;
+        return jwt('Exchange.Manage');
+      }
+      return jwt(force ? ms.fresh : ms.cached);
+    },
+  } as unknown as ServiceAccount;
+  const tokens = { token: async () => jwt(FULL) } as unknown as Tokens;
+  return createHandlers({ data, tokens, service, tenantId: HOME, clientId: 'app', pwsh: { pwsh, modules: '', scripts: '' }, emit: () => {}, pdf: {} as never });
+}
+const home = () => data.listClients().find((c) => c.tenantId === HOME)!;
+
+test('app già nel tenant con meno permessi: lo dice subito, senza attese né «riprova tra un minuto»', async () => {
+  ms.cached = ms.fresh = 'User.Read';
+  ms.consent = () => json({ description: 'Permission entry already exists.' }, 409);
+  const { handlers } = portal();
+  const started = Date.now();
+  await expect(handlers.partner.link(ctx, 'rel-home')).rejects.toMatchObject({ message: CONSENT_PARTIAL, code: 'consent-required' });
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(home()).toMatchObject({ status: 'da-ricollegare', lastError: CONSENT_PARTIAL });
+  // nel registro non risulta collegata
+  expect(log.map((l) => l[0])).toEqual(['consenso via Partner Center', 'collegamento GDAP non riuscito']);
+});
+
+test('consenso creato da Partner Center: si aspetta che Microsoft lo attivi, poi collegato', async () => {
+  vi.useFakeTimers();
+  ms.cached = ms.fresh = 'User.Read';
+  ms.consent = () => (setTimeout(() => (ms.fresh = FULL), 7000), json({}, 201));
+  const { handlers } = portal();
+  const linked = handlers.partner.link(ctx, 'rel-other');
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await linked).toMatchObject({ status: 'collegato', tenantDomain: 'prova.onmicrosoft.com', upn: 'servizio@csp.test' });
+  expect(log.map((l) => l[0])).toEqual(['consenso via Partner Center', 'relazione GDAP collegata']);
+});
+
+test('manca solo il consenso per Exchange: il cliente non risulta collegato', async () => {
+  ms.exo = new AuthError('manca', 'consent-required');
+  ms.consent = () => json({ description: 'already exists' }, 409);
+  const { handlers } = portal();
+  await expect(handlers.partner.link(ctx, 'rel-other')).rejects.toThrow(CONSENT_PARTIAL);
+  expect(data.listClients().find((c) => c.tenantId === OTHER)?.status).toBe('da-ricollegare');
+});
+
+test('un altro errore di Exchange (tenant senza Exchange Online) non ferma il collegamento', async () => {
+  ms.exo = new Error('AADSTS650052');
+  const { handlers } = portal();
+  expect(await handlers.partner.link(ctx, 'rel-other')).toMatchObject({ status: 'collegato' });
+});
+
+test('consenso dato in Entra: il token vecchio in cache non tiene il cliente fermo', async () => {
+  const { handlers } = portal();
+  data.updateClient(home().id, { gdapId: 'rel-home', status: 'da-ricollegare', lastError: 'x' });
+  ms.cached = 'User.Read';
+  const list = await handlers.clients.renewAll(ctx);
+  expect(list.find((c) => c.tenantId === HOME)).toMatchObject({ status: 'collegato' });
+  expect(calls.map((c) => c.force)).toEqual([false, true]);
+});
+
+test('ritorno dal consenso: collegato solo se l’account di servizio entra davvero', async () => {
+  const p = portal();
+  data.updateClient(home().id, { gdapId: 'rel-home', status: 'da-ricollegare' });
+  ms.cached = ms.fresh = 'User.Read';
+  await p.consentGiven(ctx, HOME);
+  expect(home()).toMatchObject({ status: 'da-ricollegare', lastError: expect.stringContaining('Consenso dato') });
+  ms.fresh = FULL;
+  await p.consentGiven(ctx, HOME);
+  expect(home()).toMatchObject({ status: 'collegato', upn: 'servizio@csp.test' });
+  expect(home().lastError).toBeFalsy();
+});
+
+test('consenso annullato: chi era collegato resta collegato', () => {
+  const p = portal();
+  data.updateClient(home().id, { status: 'collegato' });
+  p.consentFailed(HOME, 'Annullato.');
+  expect(home().status).toBe('collegato');
+  data.updateClient(home().id, { status: 'da-ricollegare' });
+  p.consentFailed(HOME, 'Annullato.');
+  expect(home().lastError).toContain('Annullato.');
+});
+
+test('Exchange su WinTech via GDAP: la sessione va sul tenant del cliente, non su quello partner', async () => {
+  const out = path.join(dir, 'org.txt');
+  const fake = path.join(dir, 'pwsh.sh'); // al posto di PowerShell: scrive il tenant ricevuto
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s' "$EXO_ORG" > '${out}.tmp' && mv '${out}.tmp' '${out}'\nexit 1\n`, { mode: 0o755 });
+  const { handlers } = portal(fake);
+  data.updateClient(home().id, { gdapId: 'rel-home', status: 'collegato', tenantDomain: 'wintech.onmicrosoft.com' });
+  await expect(handlers.mailboxes.sync(ctx, home().id)).rejects.toThrow();
+  await vi.waitFor(() => expect(existsSync(out)).toBe(true), 3000);
+  expect(readFileSync(out, 'utf8')).toBe('wintech.onmicrosoft.com');
+});

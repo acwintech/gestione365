@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { InteractionRequiredAuthError } from '@azure/msal-node';
 import { loadPartnerConfig } from './config.ts';
 import { Store } from './db.ts';
-import { partnerKey, relinkNotice } from './partner.ts';
+import { partnerKey, relinkNotice, serviceTokenError } from './partner.ts';
 import { cacheKey, decrypt, encrypt } from './tokens.ts';
 
 const T = '0b7e1f00-0000-4000-8000-00000000c5b0';
@@ -44,4 +45,13 @@ test('account di servizio: quando va ricollegato', () => {
   // un rinnovo fallito vale subito, anche se il rinnovo precedente è recente
   assert.match(relinkNotice(ago(1), { at: ago(0), message: 'AADSTS50173' }, now)!, /va ricollegato.*AADSTS50173/);
   assert.equal(relinkNotice(null, null, now), null);
+});
+
+test('rifiuti di Microsoft al token: ognuno con il suo rimedio', () => {
+  const err = (m: string) => Object.assign(new Error(m), { errorCode: 'invalid_grant', errorMessage: m });
+  assert.equal(serviceTokenError(err('AADSTS65001: no consent'))?.code, 'consent-required');
+  assert.match(serviceTokenError(err('AADSTS50105: not assigned'))!.message, /assegnazione obbligatoria/);
+  assert.match(serviceTokenError(err('AADSTS50020: user account'))!.message, /relazione GDAP/);
+  assert.match(serviceTokenError(new InteractionRequiredAuthError('interaction_required', 'c', 'AADSTS50173: revoked'))!.message, /ricollegare.*AADSTS50173/);
+  assert.equal(serviceTokenError(new Error('getaddrinfo ENOTFOUND')), null);
 });

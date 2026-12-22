@@ -542,6 +542,21 @@ obbligatoria tolta** (Entra › Applicazioni aziendali › Gestione 365 › Prop
 l'elenco degli utenti ammessi (`ADMIN_USERS` + pagina Amministrazione); si perde solo il secondo controllo, e solo per
 gli account di `wintechsrl.it`. Per rimetterla: stessa pagina, «Sì» (ma WinTech via GDAP smette di collegarsi).
 
+**«Collega» fermo sul consenso (22/12/2026)**: tolta l'assegnazione obbligatoria, WinTech restava fermo: Microsoft dà il
+token ma senza i permessi di lettura e Partner Center risponde «consenso già presente». L'app in `wintechsrl.it` c'è già
+(serve al login del portale), con meno permessi, e Partner Center non li aggiunge: **serve il consenso di un
+amministratore** in Entra o dal pulsante «Consenso amministratore». Corretto nel codice (**da pubblicare**):
+- «già presente» con permessi mancanti si dice subito, senza 20 secondi di attesa né «riprova tra un minuto»;
+- il consenso di WinTech via GDAP fa scegliere l'account; il pulsante sta anche nell'avviso della scheda; al ritorno da
+  Microsoft si riapre la scheda del cliente con l'esito;
+- WinTech via GDAP: Exchange si collega al tenant del cliente (`EXO_ORG`), prima finiva sul tenant partner;
+- dopo un consenso «collegato» solo se l'account di servizio entra davvero; un consenso annullato non scollega chi era
+  collegato; un token in cache di prima del consenso si rinnova da solo; «Collega» controlla anche il consenso Exchange;
+- registro: «relazione GDAP collegata» solo a collegamento riuscito, se no «collegamento GDAP non riuscito» col motivo;
+  AADSTS50105 spiegato (assegnazione obbligatoria) invece di «account di servizio da ricollegare».
+Test del flusso in `server/handlers.spec.ts` (vitest, con `npm test` dalla radice). Da provare su Microsoft vero: la
+scelta dell'account nella pagina di consenso (`prompt=select_account`, non documentato per `adminconsent`).
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come

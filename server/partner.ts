@@ -57,6 +57,27 @@ export function relinkNotice(renewedAt: string | null, failure: { at: string; me
     : `L’accesso dell’account di servizio non si rinnova da ${days} giorni ed è probabilmente scaduto: ricollegalo.`;
 }
 
+/**
+ * Il rifiuto di Microsoft al token dell'account di servizio, spiegato. null se non è un problema di accesso (rete…).
+ * I codici AADSTS si guardano su ogni errore: non tutti arrivano da MSAL come InteractionRequiredAuthError.
+ */
+export function serviceTokenError(e: unknown): AuthError | null {
+  const msg = String((e as { errorMessage?: unknown } | null)?.errorMessage ?? (e as Error | null)?.message ?? '');
+  if ((e as { errorCode?: unknown } | null)?.errorCode === 'consent_required' || msg.includes('AADSTS65001'))
+    return new AuthError('Nel tenant del cliente manca il consenso dell’app: «Consenso amministratore» sulla scheda del cliente', 'consent-required');
+  // l'account di servizio non sta nella directory del cliente, quindi non gli si può assegnare l'app
+  if (msg.includes('AADSTS50105'))
+    return new AuthError(
+      'Nel tenant del cliente l’app «Gestione 365» ha l’assegnazione obbligatoria, che blocca l’accesso partner: va messa su «No» in Entra › Applicazioni aziendali › Gestione 365 › Proprietà',
+      'login-required',
+    );
+  if (msg.includes('AADSTS50020') || msg.includes('AADSTS50177'))
+    return new AuthError('L’account di servizio non entra nel tenant del cliente: la relazione GDAP è attiva e il gruppo ha i ruoli?', 'login-required');
+  if (e instanceof InteractionRequiredAuthError)
+    return new AuthError(`Account di servizio da ricollegare (pagina «Accesso partner»): ${msg.split('\n')[0]!.slice(0, 160)}`, 'login-required');
+  return null;
+}
+
 export class ServiceAccount {
   private readonly cfg: Config;
   private readonly partner: PartnerConfig;
@@ -166,14 +187,7 @@ export class ServiceAccount {
       if (other(r.accessToken)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega l’account di servizio', 'login-required');
       return r.accessToken;
     } catch (e) {
-      if (e instanceof InteractionRequiredAuthError) {
-        const msg = String(e.errorMessage);
-        if (e.errorCode === 'consent_required' || msg.includes('AADSTS65001')) throw new AuthError('Nel tenant del cliente manca il consenso dell’app: «Consenso» sulla scheda del cliente', 'consent-required');
-        if (msg.includes('AADSTS50020') || msg.includes('AADSTS50177'))
-          throw new AuthError('L’account di servizio non entra nel tenant del cliente: la relazione GDAP è attiva e il gruppo ha i ruoli?', 'login-required');
-        throw new AuthError(`Account di servizio da ricollegare (pagina «Accesso partner»): ${msg.split('\n')[0]!.slice(0, 160)}`, 'login-required');
-      }
-      throw e;
+      throw (e instanceof AuthError ? null : serviceTokenError(e)) ?? e;
     }
   }
 }

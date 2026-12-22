@@ -162,6 +162,7 @@ function ConnectButton({ client, busy, state }: { client: Client; busy?: Busy; s
 
 // ───────────── Panoramica ─────────────
 function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; state: AppState; onTab: (t: TabKey) => void }) {
+  const canWork = useCan('operator');
   const { reports } = useMailboxes();
   const report = reports[client.id];
   useEffect(() => {
@@ -204,7 +205,20 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
             <b>{needsConsent(client) ? 'Serve il consenso amministratore' : 'Il collegamento va rinnovato'}</b>
             {client.lastError ?? 'L’accesso non è più valido.'}
           </div>
-          <ConnectButton client={client} busy={busy} state={state} />
+          <div className="panel__actions" style={{ margin: 0 }}>
+            {/* GDAP: «Ricollega» prova in silenzio; se l'app è già nel tenant con meno permessi serve la pagina Microsoft */}
+            {isPortal && client.gdapId && canWork && (
+              <button
+                className="btn"
+                onClick={() => state.consent(client.id)}
+                disabled={!!busy}
+                title="Su Microsoft entra con il tuo account partner (gruppo GDAP) o con un amministratore del cliente"
+              >
+                <ShieldCheck size={15} /> Consenso amministratore
+              </button>
+            )}
+            <ConnectButton client={client} busy={busy} state={state} />
+          </div>
         </div>
       )}
 

@@ -18,7 +18,7 @@ amministratori. Tutto in **italiano**: interfaccia, documenti, messaggi di commi
 ```bash
 npm run dev          # app in sviluppo
 npm run typecheck    # tsc su tutto il progetto
-npm test             # vitest (src/core e src/main, *.test.ts)
+npm test             # vitest (src/core e src/main, *.test.ts; server/*.spec.ts)
 npm run build        # electron-vite build → out/
 npm run dist         # build + electron-builder → dist/Gestione 365-<versione>-arm64.dmg (pesante: solo per le release)
 npm run fetch-pwsh   # scarica PowerShell portatile e il modulo Exchange in resources/ (non versionati)

@@ -19,7 +19,7 @@ import { Store as DataStore, toPublic, type ClientRecord } from '../src/main/db'
 import { collectGraph, getOrganization, resolveTenantId } from '../src/main/graph';
 import { gdapOverview, gdapPrepareLink, gdapRequest, loggedWrite } from '../src/main/gdap-flow';
 import { findGdapGroup, groupMembers } from '../src/main/graph-partner';
-import { grantAppConsent, PARTNER_CENTER_SCOPES } from '../src/main/partner-center';
+import { grantAppConsent, PARTNER_CENTER_SCOPES, type ConsentOutcome } from '../src/main/partner-center';
 import type { ServiceAccount } from './partner.ts';
 import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
@@ -51,6 +51,11 @@ type Handler = (ctx: Ctx, ...args: never[]) => unknown;
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Partner Center dice che il consenso c'è già, ma i permessi mancano: lo può completare solo un amministratore. */
+export const CONSENT_PARTIAL =
+  'L’app Gestione 365 è già nel tenant, ma senza tutti i permessi, e Partner Center non li può aggiungere. Serve il consenso ' +
+  'di un amministratore: pulsante «Consenso amministratore» sulla scheda del cliente, oppure Entra › Applicazioni aziendali › ' +
+  'Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore». Se è appena stato dato, riprova tra un minuto.';
 export const CONSENT_MISSING =
   'Nel tenant l’app Gestione 365 non ha ancora il consenso amministratore, quindi Microsoft non dà i permessi di lettura. ' +
   'Lo concede un Amministratore globale (o Amministratore applicazioni cloud) del tenant: dal pulsante qui accanto, ' +
@@ -88,16 +93,24 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
 
   /** L'account con cui PowerShell si collega a Exchange: quello dei token. */
   const exoUpn = (ctx: Ctx, c: ClientRecord) => (viaService(c) ? (needService().status()?.upn ?? '') : ctx.user.upn);
-  /** Per PowerShell: sui clienti GDAP anche il tenant del cliente, se no Exchange instrada sul tenant partner (ExoAccount). */
+  /**
+   * Per PowerShell: con l'account di servizio anche il tenant del cliente, se no Exchange instrada sul tenant partner
+   * (ExoAccount). Vale pure per WinTech quando si apre via GDAP: l'account è comunque di un altro tenant.
+   */
   const exoAccount = (ctx: Ctx, c: ClientRecord): ExoAccount => ({
     upn: exoUpn(ctx, c),
-    ...(viaService(c) && !homeTenant(c) ? { org: c.tenantDomain || c.tenantId } : {}),
+    ...(viaService(c) ? { org: c.tenantDomain || c.tenantId } : {}),
   });
 
   async function graphToken(ctx: Ctx, c: ClientRecord, force = false): Promise<string> {
-    const token = await tokenFor(ctx, c, GRAPH_SCOPES, force);
-    const have = new Set((tokenScopes(token) ?? GRAPH_PROBE).map((s) => s.toLowerCase()));
-    if (!GRAPH_PROBE.some((s) => have.has(s.toLowerCase())))
+    const canRead = (t: string) => {
+      const have = new Set((tokenScopes(t) ?? GRAPH_PROBE).map((s) => s.toLowerCase()));
+      return GRAPH_PROBE.some((s) => have.has(s.toLowerCase()));
+    };
+    let token = await tokenFor(ctx, c, GRAPH_SCOPES, force);
+    // quello in cache può essere di prima del consenso (dura circa un'ora): se ne chiede uno nuovo prima di dire che manca
+    if (!force && !canRead(token)) token = await tokenFor(ctx, c, GRAPH_SCOPES, true);
+    if (!canRead(token))
       throw new AuthError(CONSENT_MISSING, 'consent-required');
     return token;
   }
@@ -316,7 +329,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       if (missingScopes(token, kind).length) token = await graphToken(ctx, c, true);
       const missing = missingScopes(token, kind);
       if (missing.length)
-        throw new Error(`Il consenso di questo cliente non comprende ancora ${missing.join(' e ')}: un amministratore del portale lo ricollega (⋯ → Accedi di nuovo) perché il consenso si aggiorni.`);
+        throw new Error(`Il consenso di questo cliente non comprende ancora ${missing.join(' e ')}: va ridato da un amministratore del tenant (⋯ → Ripeti consenso admin).`);
       return token;
     });
   }
@@ -804,13 +817,40 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   async function linkGdap(ctx: Ctx, relationshipId: string): Promise<Client> {
     const { client: c, group: g } = await gdapPrepareLink(await partnerGraph(), data, relationshipId, savedGroup(), ctx.user.upn);
     saveGroup(g);
-    ctx.log('relazione GDAP collegata', c.name);
-    return connectGdap(ctx, c);
+    // nel registro l'esito vero: la relazione può essere a posto e l'accesso no (di solito manca il consenso)
+    try {
+      const linked = await connectGdap(ctx, c);
+      ctx.log('relazione GDAP collegata', c.name);
+      return linked;
+    } catch (e) {
+      ctx.log('collegamento GDAP non riuscito', `${c.name} · ${(e as Error).message.slice(0, 200)}`);
+      throw e;
+    }
+  }
+
+  /** Accesso di prova con l'account di servizio: Graph, poi Exchange (il suo consenso può mancare anche se Graph c'è). */
+  function openGdap(ctx: Ctx, c: ClientRecord): Promise<Client> {
+    return withAuth(c, async () => {
+      const linked = await verify(ctx, c, true);
+      try {
+        await tokenFor(ctx, c, EXO_SCOPES, true);
+      } catch (e) {
+        // solo il consenso: un tenant senza Exchange Online si collega lo stesso, lo dirà l'aggiornamento
+        if (e instanceof AuthError && e.code === 'consent-required') throw e;
+      }
+      return linked;
+    });
+  }
+
+  /** Collegamento fermo sul consenso: il motivo resta anche sulla scheda del cliente. */
+  function consentStuck(c: ClientRecord, message: string): AuthError {
+    data.updateClient(c.id, { status: 'da-ricollegare', lastError: message });
+    return new AuthError(message, 'consent-required');
   }
 
   async function connectGdap(ctx: Ctx, c: ClientRecord): Promise<Client> {
     try {
-      return await verify(ctx, c, true);
+      return await openGdap(ctx, c);
     } catch (e) {
       if (!(e instanceof AuthError && e.code === 'consent-required')) throw e;
       const s = needService();
@@ -822,8 +862,9 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log('consenso via Partner Center non provato', `${c.name} · ${why(err)}`);
         throw e;
       }
+      let outcome: ConsentOutcome;
       try {
-        const outcome = await loggedWrite(
+        outcome = await loggedWrite(
           data,
           c.id,
           `Partner Center: consenso dell’app nel tenant ${c.tenantId} senza finestre (prova) · ${ctx.user.upn}`,
@@ -834,18 +875,21 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         ctx.log('consenso via Partner Center', `${c.name} · ${outcome}`);
       } catch (err) {
         ctx.log('consenso via Partner Center non riuscito', `${c.name} · ${why(err)}`);
-        throw new AuthError(`${e.message} (Prova senza finestre non riuscita: ${why(err)})`, 'consent-required');
+        throw consentStuck(c, `${e.message} (Prova senza finestre non riuscita: ${why(err)})`);
       }
+      // L'app c'è già nel tenant, con meno permessi (es. WinTech, dove serve al login del portale): Partner Center non
+      // li aggiunge, e aspettare non cambia nulla.
+      if (outcome === 'esisteva') throw consentStuck(c, CONSENT_PARTIAL);
       // Microsoft rende attivi i permessi in qualche secondo
       for (let i = 0; i < 4; i++) {
         await new Promise((r) => setTimeout(r, 5000));
         try {
-          return await verify(ctx, c, true);
+          return await openGdap(ctx, c);
         } catch (err) {
           if (!(err instanceof AuthError && err.code === 'consent-required')) throw err;
         }
       }
-      throw new AuthError('Consenso dato via Partner Center, ma Microsoft non dà ancora i permessi: riprova tra un minuto con «Verifica»', 'consent-required');
+      throw consentStuck(c, 'Consenso dato via Partner Center, ma Microsoft non dà ancora i permessi: riprova tra un minuto con «Ricollega»');
     }
   }
 
@@ -873,19 +917,45 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     return id;
   }
 
-  /** Dopo un consenso amministratore riuscito: il cliente del tenant risulta collegato col consenso dato. */
-  function consentGiven(tenantId: string): void {
-    for (const c of data.listClients()) if (c.tenantId?.toLowerCase() === tenantId.toLowerCase()) data.updateClient(c.id, { consentAt: new Date().toISOString(), status: 'collegato', lastError: undefined });
+  const clientsOf = (tenantId: string) => data.listClients().filter((c) => c.tenantId?.toLowerCase() === tenantId.toLowerCase());
+
+  /**
+   * Dopo un consenso amministratore riuscito. Dove entra l'account di servizio si prova subito l'accesso: il consenso da
+   * solo non basta (relazione non accettata, ruoli non ancora attivi), e «collegato» va detto solo se è vero.
+   */
+  async function consentGiven(ctx: Ctx, tenantId: string): Promise<void> {
+    for (const c of clientsOf(tenantId)) {
+      const consentAt = new Date().toISOString();
+      if (!viaService(c)) {
+        data.updateClient(c.id, { consentAt, status: 'collegato', lastError: undefined });
+        continue;
+      }
+      const before = data.updateClient(c.id, { consentAt });
+      try {
+        await openGdap(ctx, before);
+      } catch (e) {
+        const lag = e instanceof AuthError && e.code === 'consent-required';
+        data.updateClient(c.id, {
+          // richiesta GDAP non ancora collegata: resta la sua guida
+          status: before.status === 'nuovo' && before.gdapId ? 'nuovo' : 'da-ricollegare',
+          lastError: lag ? 'Consenso dato: Microsoft lo rende attivo in qualche minuto, poi «Ricollega».' : (e as Error).message,
+        });
+      }
+    }
   }
 
-  /** Consenso rifiutato da Microsoft (di solito: chi l'ha chiesto non è amministratore del tenant): il motivo sul cliente. */
+  /**
+   * Consenso rifiutato da Microsoft o annullato: il motivo sul cliente. Uno già collegato resta collegato: il consenso di
+   * prima vale ancora.
+   */
   function consentFailed(tenantId: string, reason: string): void {
-    for (const c of data.listClients())
-      if (c.tenantId?.toLowerCase() === tenantId.toLowerCase())
-        data.updateClient(c.id, {
-          status: 'da-ricollegare',
-          lastError: `Consenso non concesso: ${reason} Un amministratore del tenant può darlo anche in Entra › Applicazioni aziendali › Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore».`,
-        });
+    for (const c of clientsOf(tenantId)) {
+      if (c.status === 'collegato') continue;
+      data.updateClient(c.id, {
+        status: 'da-ricollegare',
+        lastError: `Consenso non concesso: ${reason} Un amministratore del tenant può darlo anche in Entra › Applicazioni aziendali › Gestione 365 › Autorizzazioni › «Concedi il consenso amministratore».`,
+      });
+    }
   }
 
   return { handlers, consentGiven, consentFailed };
