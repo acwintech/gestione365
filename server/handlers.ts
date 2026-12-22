@@ -24,7 +24,7 @@ import type { ServiceAccount } from './partner.ts';
 import type { UserRole } from './db.ts';
 import { collectTenantGraph } from '../src/main/graph-tenant';
 import { checkDomains } from '../src/main/dns';
-import { runScript, type ExoAccount, type PwshPaths } from '../src/main/exchange';
+import { runScript, withFreshToken, type ExoAccount, type PwshPaths } from '../src/main/exchange';
 import { ConsoleError, ConsoleSession } from '../src/main/console';
 import { mailboxReportHtml } from '@core/report-html';
 import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
@@ -93,6 +93,9 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   function tokenFor(ctx: Ctx, c: ClientRecord, scopes: string[], force = false): Promise<string> {
     return viaService(c) ? needService().token(c.tenantId!, scopes, force) : tokens.token(ctx.user, c.tenantId!, scopes, force);
   }
+
+  /** Il token Exchange nuovo, chiesto quando Exchange rifiuta quello in uso (withFreshToken). */
+  const renewExo = (ctx: Ctx, c: ClientRecord) => () => withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES, true));
 
   /** L'account con cui PowerShell si collega a Exchange: quello dei token. */
   const exoUpn = (ctx: Ctx, c: ClientRecord) => (viaService(c) ? (needService().status()?.upn ?? '') : ctx.user.upn);
@@ -242,17 +245,21 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     makeRoom();
     const p = (async () => {
       const token = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
-      const s = new ConsoleSession(
-        pwsh,
-        token,
-        exoAccount(ctx, c),
-        (by) => {
-          if (consoles.get(k) === s) consoles.delete(k);
-          if (by) sayClosed(k, by);
-        },
-        CONSOLE_IDLE_MS,
-      );
-      await s.ready;
+      const open = async (t: string) => {
+        const s = new ConsoleSession(
+          pwsh,
+          t,
+          exoAccount(ctx, c),
+          (by) => {
+            if (consoles.get(k) === s) consoles.delete(k);
+            if (by) sayClosed(k, by);
+          },
+          CONSOLE_IDLE_MS,
+        );
+        await s.ready;
+        return s;
+      };
+      const s = await withFreshToken(token, renewExo(ctx, c), open, c.consentAt);
       consoles.set(k, s);
       consoleSeen.set(k, { clientId: c.id, ...(viaService(c) ? {} : { to: ctx.user.upn }) });
       consoleUsed.set(k, Date.now());
@@ -541,7 +548,12 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
             send({ phase: 'token', done: 0, total: 0, current: '' });
             const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokenFor(ctx, c, EXO_SCOPES), graphToken(ctx, c)]));
             const [exo, graph] = await Promise.all([
-              withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoAccount(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
+              withFreshToken(
+                exoToken,
+                renewExo(ctx, c),
+                (t) => withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', t, exoAccount(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
+                c.consentAt,
+              ),
               collectGraph(graphTok, ac.signal),
             ]);
             send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
@@ -597,7 +609,14 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
             // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
             const exoRun = existsSync(pwsh.pwsh)
               ? tokenFor(ctx, c, EXO_SCOPES)
-                  .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoAccount(ctx, c), () => {}, ac.signal)))
+                  .then((token) =>
+                    withFreshToken(
+                      token,
+                      renewExo(ctx, c),
+                      (t) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', t, exoAccount(ctx, c), () => {}, ac.signal)),
+                      c.consentAt,
+                    ),
+                  )
                   .then(
                     (exo) => ({ exo, error: null }),
                     (e: Error) => ({ exo: null, error: e.message }),

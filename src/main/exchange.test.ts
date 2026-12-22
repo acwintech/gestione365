@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ExoRaw } from '@core/raw';
 import { ConsoleSession } from './console';
-import { pwshPaths, runScript } from './exchange';
+import { EXO_ROLES_PENDING, pwshPaths, runScript, withFreshToken } from './exchange';
 
 const paths = pwshPaths(process.cwd());
 // a: utente con archivio; b: condivisa con licenza; c: condivisa, GUID del database non più valido; d: statistiche illeggibili
@@ -31,6 +31,34 @@ function Get-EXOMailboxStatistics { [CmdletBinding()] param($Identity, $Exchange
   $n = if ($Archive) { 100 } elseif ($ExchangeGuid) { 10 } else { 20 }
   [pscustomobject]@{ ItemCount = $n; TotalItemSize = "1 KB ($n bytes)"; TotalDeletedItemSize = '0 B (0 bytes)' } }
 `;
+
+describe('withFreshToken', () => {
+  const refusal = new Error('Exchange: UnAuthorized');
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  /** Exchange finto: rifiuta i token di `bad`. Torna l'esito e i token provati. */
+  const go = async (bad: string[], consentAt?: string, error = refusal) => {
+    const tried: string[] = [];
+    const run = async (t: string) => (tried.push(t), bad.includes(t) ? Promise.reject(error) : t);
+    const result = await withFreshToken('vecchio', async () => 'nuovo', run, consentAt).catch((e: Error) => e.message);
+    return { result, tried };
+  };
+
+  it('token accettato: nessun rinnovo', async () => {
+    expect(await go([])).toEqual({ result: 'vecchio', tried: ['vecchio'] });
+  });
+  it('rifiutato: riprova una volta con un token nuovo', async () => {
+    expect(await go(['vecchio'], hoursAgo(1))).toEqual({ result: 'nuovo', tried: ['vecchio', 'nuovo'] });
+  });
+  it('rifiutato anche il nuovo: i ruoli si stanno attivando solo se il consenso è recente', async () => {
+    const both = ['vecchio', 'nuovo'];
+    expect(await go(both, hoursAgo(1))).toEqual({ result: EXO_ROLES_PENDING, tried: both });
+    expect((await go(both, hoursAgo(25))).result).toBe(refusal.message);
+    expect((await go(both)).result).toBe(refusal.message);
+  });
+  it('un altro errore non si ripete', async () => {
+    expect(await go(['vecchio'], hoursAgo(1), new Error('Aggiornamento annullato'))).toEqual({ result: 'Aggiornamento annullato', tried: ['vecchio'] });
+  });
+});
 
 describe.skipIf(!existsSync(paths.pwsh))('script Exchange', () => {
   let dir: string;

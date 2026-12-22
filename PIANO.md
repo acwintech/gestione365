@@ -577,6 +577,13 @@ su una condivisa senza traffico, poi ripristinato); letture provate anche su Win
   `-Identity`, stessi numeri (misurato su WinTech, 43 caselle, prima 266 s). Se i GUID non rispondono torna a `-Identity`.
   Le licenze delle condivise si leggono in una chiamata sola.
 
+**Exchange subito dopo «Collega» (22/12/2026, da pubblicare)**: su Reschigna, collegato 6 minuti dopo l'assegnazione dei
+ruoli, le caselle davano `UnAuthorized` mentre Graph leggeva tutto; un'ora dopo funzionava. I ruoli GDAP arrivano a Exchange
+più tardi che a Graph, e il token porta i ruoli di quando è emesso e si riusa per circa un'ora. Ora, se Exchange rifiuta
+l'account, caselle, licenze/tenant e apertura della Console riprovano una volta con un token nuovo (`withFreshToken` in
+`src/main/exchange.ts`, portale e app Mac); se rifiuta ancora ed è passato meno di un giorno dal consenso, il messaggio dice
+che i ruoli si stanno attivando. Gli script che scrivono (casella condivisa nuova, utente che se ne va) non si ripetono.
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come

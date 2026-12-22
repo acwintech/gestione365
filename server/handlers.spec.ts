@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GDAP_ROLES } from '@core/gdap';
 import { Store as DataStore } from '../src/main/db';
 import { CONSENT_PARTIAL, createHandlers, type Ctx, type Emit } from './handlers';
+import { EXO_ROLES_PENDING } from '../src/main/exchange';
 import type { ServiceAccount } from './partner';
 import { AuthError, type Tokens } from './tokens';
 
@@ -150,6 +151,18 @@ test('Exchange su WinTech via GDAP: la sessione va sul tenant del cliente, non s
   await expect(handlers.mailboxes.sync(ctx, home().id)).rejects.toThrow();
   await vi.waitFor(() => expect(existsSync(out)).toBe(true), 3000);
   expect(readFileSync(out, 'utf8')).toBe('wintech.onmicrosoft.com');
+});
+
+test('cliente appena collegato e rifiutato da Exchange: token nuovo, una sola ripetizione, poi lo si spiega', async () => {
+  const runs = path.join(dir, 'runs.txt');
+  const fake = path.join(dir, 'pwsh.sh'); // al posto di PowerShell: Exchange che rifiuta sempre
+  writeFileSync(fake, `#!/bin/sh\nread t\necho x >> '${runs}'\necho '@@result {"ok":false,"error":"UnAuthorized"}'\n`, { mode: 0o755 });
+  const { handlers } = portal(fake);
+  vi.stubGlobal('fetch', async () => json({ value: [] }));
+  data.updateClient(home().id, { gdapId: 'rel-home', status: 'collegato', consentAt: new Date().toISOString() });
+  await expect(handlers.mailboxes.sync(ctx, home().id)).rejects.toThrow(EXO_ROLES_PENDING);
+  expect(calls.filter((c) => c.scope.includes('outlook')).map((c) => c.force)).toEqual([false, true]);
+  expect(readFileSync(runs, 'utf8')).toBe('x\nx\n');
 });
 
 test('un aggiornamento si annuncia a tutti, all’inizio e alla fine, e lo spegnimento lo annulla', async () => {

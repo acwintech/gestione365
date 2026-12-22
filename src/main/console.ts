@@ -3,7 +3,7 @@
 // Protocollo: una richiesta JSON per riga su stdin, una risposta «@@r {json}» per riga su stdout.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { exoEnv, startPwsh, type ExoAccount, type PwshPaths } from './exchange';
+import { exoEnv, explain, startPwsh, type ExoAccount, type PwshPaths } from './exchange';
 import type { ConsoleTable } from '@shared/types';
 
 const CONNECT_TIMEOUT_MS = 3 * 60_000;
@@ -98,7 +98,7 @@ export class ConsoleSession {
             if (r.ok) {
               this.connected = true;
               resolve();
-            } else reject(new ConsoleError(`Connessione a Exchange non riuscita: ${r.error ?? 'errore sconosciuto'}`));
+            } else reject(new ConsoleError(`Connessione a Exchange non riuscita: ${explain(r.error ?? 'errore sconosciuto')}`));
           } else if (l.startsWith('@@r ')) {
             let r: Record<string, unknown>;
             try {

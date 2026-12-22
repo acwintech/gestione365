@@ -25,7 +25,7 @@ import { Auth, AuthError, EXO_SCOPES, GRAPH_SCOPES, type LoginResult } from './a
 import { collectGraph, getOrganization, resolveTenantId } from './graph';
 import { collectTenantGraph } from './graph-tenant';
 import { checkDomains } from './dns';
-import { runScript, type ExoAccount } from './exchange';
+import { runScript, withFreshToken, type ExoAccount } from './exchange';
 import { appPwshPaths } from './paths';
 import { openPortal, openPortalUrl, portalsFor } from './portals';
 import { ConsoleError, ConsoleSession } from './console';
@@ -225,6 +225,8 @@ export function registerIpc(store: Store, dataDir: string) {
   const viaGdap = (c: ClientRecord) => !!c.gdapId && !!c.tenantId && !!setting('partnerHomeAccountId') && (c.homeAccountId === setting('partnerHomeAccountId') || !c.homeAccountId);
   /** Per PowerShell: con l'account partner anche il tenant del cliente, se no Exchange instrada sul tenant partner (ExoAccount). */
   const exoAccount = (c: ClientRecord): ExoAccount => ({ upn: c.upn ?? '', ...(viaGdap(c) ? { org: c.tenantDomain || c.tenantId } : {}) });
+  /** Il token Exchange nuovo, chiesto quando Exchange rifiuta quello in uso (withFreshToken). */
+  const renewExo = (c: ClientRecord) => () => withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES, true));
 
   /**
    * Accesso a un cliente con l'account partner: token silenzioso nel suo tenant; se manca il consenso dell'app lo dà
@@ -544,7 +546,12 @@ export function registerIpc(store: Store, dataDir: string) {
       send({ phase: 'token', done: 0, total: 0, current: '' });
       const [exoToken, graphToken] = await withAuthErrors(c, () => Promise.all([getAuth().token(c, EXO_SCOPES), getAuth().token(c, GRAPH_SCOPES)]));
       const [exo, graph] = await Promise.all([
-        runScript<ExoRaw>(paths, 'mailboxes.ps1', exoToken, exoAccount(c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
+        withFreshToken(
+          exoToken,
+          renewExo(c),
+          (t) => runScript<ExoRaw>(paths, 'mailboxes.ps1', t, exoAccount(c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal),
+          c.consentAt,
+        ),
         collectGraph(graphToken, ac.signal),
       ]);
       send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
@@ -641,7 +648,7 @@ export function registerIpc(store: Store, dataDir: string) {
       // Exchange è facoltativo: se non risponde (PowerShell mancante, ruolo insufficiente) restano Graph e DNS.
       const exoRun = getAuth()
         .token(c, EXO_SCOPES)
-        .then((token) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', token, exoAccount(c), () => {}, ac.signal))
+        .then((token) => withFreshToken(token, renewExo(c), (t) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', t, exoAccount(c), () => {}, ac.signal), c.consentAt))
         .then(
           (exo) => ({ exo, error: null }),
           (e: Error) => ({ exo: null, error: e.message }),
@@ -773,12 +780,16 @@ export function registerIpc(store: Store, dataDir: string) {
       const c = store.getClient(id);
       if (!c.upn || !c.tenantId) throw new Error('Cliente non ancora collegato');
       const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-      const s = new ConsoleSession(paths, token, exoAccount(c), (by) => {
-        if (sessions.get(id) === s) sessions.delete(id);
-        // chiusa da sola: la vista lo dice, perché le variabili della sessione sono perse
-        if (by && !sender.isDestroyed()) sender.send('console:closed', { clientId: id, by } satisfies ConsoleClosed);
-      });
-      await s.ready;
+      const open = async (t: string) => {
+        const s = new ConsoleSession(paths, t, exoAccount(c), (by) => {
+          if (sessions.get(id) === s) sessions.delete(id);
+          // chiusa da sola: la vista lo dice, perché le variabili della sessione sono perse
+          if (by && !sender.isDestroyed()) sender.send('console:closed', { clientId: id, by } satisfies ConsoleClosed);
+        });
+        await s.ready;
+        return s;
+      };
+      const s = await withFreshToken(token, renewExo(c), open, c.consentAt);
       sessions.set(id, s);
       return s;
     })();

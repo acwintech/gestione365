@@ -164,9 +164,40 @@ export function runScript<T>(
   });
 }
 
+const UNAUTHORIZED = /UnAuthorized|\b401\b/i;
+
 /** Messaggi di Exchange più frequenti, con cosa fare. */
-function explain(msg: string): string {
-  if (/UnAuthorized|401/i.test(msg)) return `${msg} — l'account non ha i permessi Exchange o manca il consenso a Exchange.ManageV2: ripeti il consenso amministratore.`;
+export function explain(msg: string): string {
+  if (UNAUTHORIZED.test(msg))
+    return `${msg} — l'account non ha i permessi Exchange o manca il consenso dell'app. Se i ruoli sono stati assegnati da poco riprova più tardi, altrimenti controlla i ruoli e ripeti il consenso amministratore.`;
   if (/not a well formed JWT|expired/i.test(msg)) return `${msg} — accedi di nuovo al cliente.`;
   return msg;
+}
+
+/** I ruoli nuovi possono arrivare a Exchange anche dopo ore: per un giorno dal consenso un rifiuto si spiega così. */
+const ROLES_LAG_MS = 24 * 3_600_000;
+export const EXO_ROLES_PENDING =
+  'Exchange: cliente collegato da poco, Microsoft sta ancora attivando i ruoli (UnAuthorized). Di solito bastano pochi minuti, ' +
+  'a volte un’ora o più: riprova più tardi. Se domani succede ancora, controlla i ruoli dell’account e il consenso.';
+
+/**
+ * Una lettura di Exchange (o l'apertura della Console) che, se Exchange rifiuta l'account, si ripete una volta con un
+ * token nuovo. Il token porta i ruoli di quando è stato emesso e si riusa per circa un'ora: preso appena collegato un
+ * cliente GDAP può essere senza ruoli, e resterebbe rifiutato anche dopo che Microsoft li ha attivati.
+ * Non per gli script che scrivono: ripeterli da soli non è sicuro.
+ */
+export async function withFreshToken<T>(token: string, renew: () => Promise<string>, run: (token: string) => Promise<T>, consentAt?: string): Promise<T> {
+  const refused = (e: unknown) => UNAUTHORIZED.test((e as Error | null)?.message ?? '');
+  try {
+    return await run(token);
+  } catch (e) {
+    if (!refused(e)) throw e;
+  }
+  const fresh = await renew();
+  try {
+    return await run(fresh);
+  } catch (e) {
+    if (refused(e) && consentAt && Date.now() - Date.parse(consentAt) < ROLES_LAG_MS) throw new Error(EXO_ROLES_PENDING);
+    throw e;
+  }
 }
