@@ -42,6 +42,15 @@ export interface ExoAccount {
 
 export const exoEnv = (a: ExoAccount): Record<string, string> => ({ EXO_UPN: a.upn, ...(a.org ? { EXO_ORG: a.org } : {}) });
 
+/**
+ * L'ambiente per PowerShell: solo ciò che gli serve per partire. Quello del server ha i segreti del portale
+ * (CLIENT_SECRET, SESSION_SECRET, PARTNER_KEY), e dalla Console chiunque leggerebbe `$env:…`.
+ */
+export function childEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const ok = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|SSL_CERT_\w+|(HTTPS?|ALL|NO)_PROXY|DOTNET_\w+|__CF_USER_TEXT_ENCODING)$/i;
+  return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && ok.test(e[0])));
+}
+
 /** Lancia `pwsh/<script>` e restituisce il suo risultato (senza `ok`). */
 export function runScript<T>(
   paths: PwshPaths,
@@ -58,7 +67,7 @@ export function runScript<T>(
 
     const child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, script)], {
       env: {
-        ...process.env,
+        ...childEnv(),
         ...extraEnv,
         ...exoEnv(account),
         // solo i moduli del progetto + quelli di base del pwsh portatile

@@ -235,9 +235,9 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     const k = consoleKey(ctx, c);
     const s = await openConsole(ctx, c);
     if (s.busy) throw new Error('Un comando è già in esecuzione su questo cliente: aspetta o interrompi');
-    // il token Exchange dura circa un'ora: se ce n'è uno nuovo, la sessione si ricollega
+    // il token Exchange dura circa un'ora: quando sta per scadere la sessione si ricollega
     const token = await withAuth(c, () => tokenFor(ctx, c, EXO_SCOPES));
-    if (token !== s.token) await s.reconnect(token);
+    await s.refreshToken(token);
     consoleUsed.set(k, Date.now());
     const a = await s.analyze(command);
     if (!a.ok) return { kind: 'invalid', error: a.error ?? 'Comando non valido' };

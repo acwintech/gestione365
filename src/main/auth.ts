@@ -159,18 +159,34 @@ export class Auth {
   }
 
   /**
+   * I token ancora validi, per account, tenant e permessi. MSAL cerca in cache col tenant di casa dell'account, quindi
+   * con GDAP quello del cliente non lo ritrova e ne chiederebbe uno nuovo a ogni chiamata (come server/partner.ts).
+   */
+  private readonly recent = new Map<string, { token: string; until: number }>();
+  private known(home: string, tenantId: string, scopes: string[]): string | null {
+    const k = this.recent.get([home, tenantId.toLowerCase(), ...scopes].join('|'));
+    return k && k.until > Date.now() ? k.token : null;
+  }
+  private remember(home: string, tenantId: string, scopes: string[], r: { accessToken: string; expiresOn: Date | null }): void {
+    this.recent.set([home, tenantId.toLowerCase(), ...scopes].join('|'), { token: r.accessToken, until: (r.expiresOn?.getTime() ?? 0) - 5 * 60_000 });
+  }
+
+  /**
    * Token silenzioso dell'account partner per un tenant: il suo (CSP) per le relazioni, quello di un cliente per
    * lavorarci via GDAP. È il primo accesso a un cliente GDAP: nessuna finestra, basta la relazione attiva.
    */
   async partnerToken(homeAccountId: string, tenantId: string, scopes: string[], forceRefresh = false): Promise<string> {
     const account = await this.pca.getTokenCache().getAccountByHomeId(homeAccountId);
     if (!account) throw new AuthError('Account partner non più presente: ricollegalo dalle Impostazioni', 'login-required');
+    const known = this.known(homeAccountId, tenantId, scopes);
+    if (known && !forceRefresh) return known;
     try {
       const req = { account, scopes, authority: `https://login.microsoftonline.com/${tenantId}` };
       let r = await this.pca.acquireTokenSilent({ ...req, forceRefresh });
       // dalla cache può arrivare il token del tenant CSP invece di quello del cliente: allora uno nuovo
       if (!tokenForTenant(r.accessToken, tenantId)) r = await this.pca.acquireTokenSilent({ ...req, forceRefresh: true });
       if (!tokenForTenant(r.accessToken, tenantId)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega l’account partner', 'login-required');
+      this.remember(homeAccountId, tenantId, scopes, r);
       return r.accessToken;
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {
@@ -216,12 +232,15 @@ export class Auth {
    */
   async token(client: ClientRecord, scopes: string[], forceRefresh = false): Promise<string> {
     const account = await this.account(client);
+    const known = client.tenantId ? this.known(account.homeAccountId, client.tenantId, scopes) : null;
+    if (known && !forceRefresh) return known;
     try {
       const req = { account, scopes, authority: `https://login.microsoftonline.com/${client.tenantId}` };
       let r = await this.pca.acquireTokenSilent({ ...req, forceRefresh });
       // GDAP: dalla cache può arrivare il token del tenant di casa dell'account, non quello del cliente
       if (client.tenantId && !tokenForTenant(r.accessToken, client.tenantId)) r = await this.pca.acquireTokenSilent({ ...req, forceRefresh: true });
       if (client.tenantId && !tokenForTenant(r.accessToken, client.tenantId)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega il cliente', 'login-required');
+      if (client.tenantId) this.remember(account.homeAccountId, client.tenantId, scopes, r);
       return r.accessToken;
     } catch (e) {
       if (e instanceof InteractionRequiredAuthError) {

@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { ACTIONS, buildCommand, initialParams } from '@core/actions';
-import { ConsoleSession } from './console';
-import { pwshPaths } from './exchange';
+import { ConsoleSession, expiresSoon } from './console';
+import { childEnv, pwshPaths } from './exchange';
 
 const paths = pwshPaths(process.cwd());
 const FAKE_EXCHANGE = `
@@ -16,6 +16,47 @@ function Set-Mailbox { param($Identity, $Type) }
 # come gli oggetti veri di Get-EXOMailbox: nessuna vista, e le prime proprietà sono identificativi
 function Get-EXOMailbox { [pscustomobject][ordered]@{ ExternalDirectoryObjectId = '1'; UserPrincipalName = 'anna@studio.it'; Alias = 'anna'; DisplayName = 'Anna Rossi'; EmailAddresses = 'SMTP:anna@studio.it'; PrimarySmtpAddress = 'anna@studio.it'; RecipientType = 'UserMailbox'; RecipientTypeDetails = 'UserMailbox'; Identity = 'anna'; Id = 'anna'; ExchangeVersion = '1'; Name = '0f1e'; DistinguishedName = 'CN=0f1e'; OrganizationId = 'o'; Guid = '2' } }
 `;
+
+const tokenExp = (minutes: number, id = 'a') => `${id}.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + minutes * 60 })).toString('base64url')}.x`;
+
+it('scadenza del token: si rinnova solo negli ultimi minuti', () => {
+  expect(expiresSoon(tokenExp(60))).toBe(false);
+  expect(expiresSoon(tokenExp(3))).toBe(true);
+  expect(expiresSoon('token-finto')).toBe(true);
+});
+
+it('i segreti del server non arrivano a PowerShell', () => {
+  const env = childEnv({ PATH: '/bin', HOME: '/h', LANG: 'it', CLIENT_SECRET: 'x', SESSION_SECRET: 'x', PARTNER_KEY: 'x', PARTNER_TENANT_ID: 'x', ADMIN_USERS: 'x', DATA_DIR: 'x' });
+  expect(env).toEqual({ PATH: '/bin', HOME: '/h', LANG: 'it' });
+});
+
+describe.skipIf(!existsSync(paths.pwsh))('token della sessione', () => {
+  it('un token nuovo non ricollega se quello in uso è valido; se il rinnovo fallisce la sessione si chiude', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'g365-token-'));
+    mkdirSync(path.join(dir, 'ExchangeOnlineManagement'));
+    writeFileSync(
+      path.join(dir, 'ExchangeOnlineManagement', 'ExchangeOnlineManagement.psm1'),
+      "$script:n = 0\nfunction Connect-ExchangeOnline { param($AccessToken, $UserPrincipalName, [switch]$ShowBanner) $script:n++; if ($AccessToken -like 'rotto*') { throw 'memoria' } }\nfunction Get-Conto { $script:n }",
+    );
+    const open = async (token: string) => {
+      const s = new ConsoleSession({ ...paths, modules: dir }, token, { upn: 'a@b.it' }, () => {});
+      await s.ready;
+      return s;
+    };
+    try {
+      const [valid, old] = await Promise.all([open(tokenExp(60)), open(tokenExp(1))]);
+      await valid.refreshToken(tokenExp(70, 'b'));
+      expect((await valid.run('Get-Conto')).output.trim()).toBe('1');
+      await old.refreshToken(tokenExp(1, 'b'));
+      expect((await old.run('Get-Conto')).output.trim()).toBe('2');
+      await expect(old.refreshToken('rotto')).rejects.toThrow(/ripeti il comando/);
+      expect(old.closed).toBe(true);
+      valid.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
 
 describe.skipIf(!existsSync(paths.pwsh))('console.ps1', () => {
   let dir: string;

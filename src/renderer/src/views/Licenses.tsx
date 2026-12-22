@@ -228,7 +228,7 @@ export function Licenses({ client }: { client: Client }) {
               Dall’ultimo aggiornamento delle caselle
             </span>
           </div>
-          <div className="ledger-wrap">
+          <div className="ledger-wrap ledger-wrap--scroll">
             <table className="ledger ledger--fixed ledger--static mbx lic">
               <colgroup>
                 <col style={{ width: 42 }} />

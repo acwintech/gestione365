@@ -805,7 +805,7 @@ export function registerIpc(store: Store, dataDir: string) {
     if (s.busy) throw new Error('Un comando è già in esecuzione: aspetta o interrompi');
     const c = store.getClient(id);
     const token = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
-    if (token !== s.token) await s.reconnect(token);
+    await s.refreshToken(token);
     return s;
   }
 

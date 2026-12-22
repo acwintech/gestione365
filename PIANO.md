@@ -557,6 +557,17 @@ amministratore** in Entra o dal pulsante «Consenso amministratore». Corretto n
 Test del flusso in `server/handlers.spec.ts` (vitest, con `npm test` dalla radice). Da provare su Microsoft vero: la
 scelta dell'account nella pagina di consenso (`prompt=select_account`, non documentato per `adminconsent`).
 
+**Console sui clienti GDAP (22/12/2026, prove su Luini)**: sessione sul tenant del cliente e scrittura riuscita (attributo
+su una condivisa senza traffico, poi ripristinato); letture provate anche su WinTech. Trovati e corretti:
+- **memoria esaurita dopo una decina di comandi**: MSAL cerca il token col tenant di casa dell'account, non lo trovava e
+  ne chiedeva uno nuovo a ogni comando; la Console si ricollegava ogni volta (~100 MB l'una). Ora i token si ricordano
+  per cliente (`server/partner.ts`, `src/main/auth.ts`) e ci si ricollega solo negli ultimi 5 minuti di validità; se il
+  rinnovo fallisce la sessione si chiude e il comando dopo ne apre una nuova;
+- **segreti del portale leggibili dalla Console** (`$env:…`, anche in sola lettura): PowerShell ora riceve solo le
+  variabili che gli servono (`childEnv`). Resta da isolare il processo: gira con lo stesso utente del server, quindi un
+  operatore può ancora leggerne i file e `/proc`. Va fatto con un utente separato nel container;
+- «Policy di conservazione e tag» è una tabella sola (su finestre strette perdeva colonne); sbordo in Licenze corretto.
+
 **Ancora da fare**
 - **WinTech nel portale** (tenant aziendale `wintechsrl.it`, non è «WINTECH SRL (SAAS)» di Partner Center): mancava
   il consenso dell'app e Andrea non è Amministratore globale. Deciso il 18/12/2026: anche WinTech passa da GDAP, come

@@ -83,6 +83,12 @@ export class ServiceAccount {
   private readonly partner: PartnerConfig;
   private readonly store: Store;
   private readonly key: Buffer;
+  /**
+   * I token ancora validi, per tenant e permessi. MSAL cerca in cache col tenant di casa dell'account (il CSP), quindi
+   * quello di un cliente non lo ritrova e ne chiederebbe uno nuovo a ogni chiamata: la Console si ricollegava a ogni
+   * comando, fino a finire la memoria.
+   */
+  private readonly recent = new Map<string, { token: string; until: number }>();
   /** Ultimo rinnovo non riuscito (in memoria: dopo un riavvio il primo rinnovo lo ritrova). */
   private failure: { at: string; message: string } | null = null;
 
@@ -163,15 +169,20 @@ export class ServiceAccount {
       linkedBy: by,
     });
     this.failure = null;
+    this.recent.clear();
   }
 
   unlink(): void {
+    this.recent.clear();
     this.store.unlinkServiceAccount();
   }
 
   /** Token silenzioso dell'account di servizio per un tenant (il CSP o un cliente via GDAP). */
   async token(tenantId: string, scopes: string[], forceRefresh = false): Promise<string> {
     const a = this.store.serviceAccount();
+    const key = [a?.homeAccountId, tenantId.toLowerCase(), ...scopes].join('|');
+    const known = this.recent.get(key);
+    if (a && known && !forceRefresh && known.until > Date.now()) return known.token;
     if (!a) throw new AuthError('L’account di servizio GDAP non è collegato: lo collega un amministratore del portale dalla pagina «Accesso partner»', 'login-required');
     const app = this.client(true);
     const account = await app.getTokenCache().getAccountByHomeId(a.homeAccountId);
@@ -185,6 +196,7 @@ export class ServiceAccount {
       if (r?.accessToken && other(r.accessToken)) r = await app.acquireTokenSilent({ ...req, forceRefresh: true });
       if (!r?.accessToken) throw new AuthError('Microsoft non ha dato il token dell’account di servizio', 'login-required');
       if (other(r.accessToken)) throw new AuthError('Microsoft ha dato un token di un altro tenant: ricollega l’account di servizio', 'login-required');
+      this.recent.set(key, { token: r.accessToken, until: (r.expiresOn?.getTime() ?? 0) - 5 * 60_000 });
       return r.accessToken;
     } catch (e) {
       throw (e instanceof AuthError ? null : serviceTokenError(e)) ?? e;

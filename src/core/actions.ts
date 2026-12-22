@@ -367,13 +367,14 @@ export const ACTIONS: ActionDef[] = [
     id: 'retention-policies',
     group: 'diagnosi',
     title: 'Policy di conservazione e tag',
-    description: 'Tutte le policy del tenant con i loro tag, e i tag con azione e giorni.',
+    description: 'I tag di conservazione con azione e giorni, e le policy che li usano.',
     params: [],
     writes: false,
+    // una tabella sola: con Format-Table su una finestra stretta le colonne in fondo sparivano o andavano a capo per lettera
     build: () =>
       [
-        'Get-RetentionPolicy | Format-Table Name, IsDefault, RetentionPolicyTagLinks -AutoSize -Wrap',
-        'Get-RetentionPolicyTag | Format-Table Name, Type, RetentionAction, AgeLimitForRetention, RetentionEnabled -AutoSize',
+        '$pol = Get-RetentionPolicy',
+        "Get-RetentionPolicyTag | Select-Object Name, Type, RetentionAction, AgeLimitForRetention, RetentionEnabled, @{ N = 'Policy'; E = { $tag = $_.Name; @($pol | Where-Object { @($_.RetentionPolicyTagLinks | ForEach-Object { [string]$_ }) -contains $tag } | ForEach-Object { $_.Name }) -join ', ' } }",
       ].join('\n'),
   },
 ];

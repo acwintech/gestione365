@@ -4,7 +4,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { exoEnv, type ExoAccount, type PwshPaths } from './exchange';
+import { childEnv, exoEnv, type ExoAccount, type PwshPaths } from './exchange';
 import type { ConsoleTable } from '@shared/types';
 
 const CONNECT_TIMEOUT_MS = 3 * 60_000;
@@ -25,6 +25,16 @@ export interface RunOutput {
   warnings: string[];
   truncated: boolean;
   ms: number;
+}
+
+/** Il token scade entro `marginMs`? Se la scadenza non si legge, sì. */
+export function expiresSoon(token: string, now = Date.now(), marginMs = 5 * 60_000): boolean {
+  try {
+    const { exp } = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { exp?: unknown };
+    return typeof exp !== 'number' || exp * 1000 - now < marginMs;
+  } catch {
+    return true;
+  }
 }
 
 /** Errore del protocollo o della sessione (processo chiuso, connessione fallita). */
@@ -68,7 +78,7 @@ export class ConsoleSession {
     this.token = token;
     this.child = spawn(paths.pwsh, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(paths.scripts, 'console.ps1')], {
       env: {
-        ...process.env,
+        ...childEnv(),
         ...exoEnv(account),
         PSModulePath: paths.modules + path.delimiter + path.join(path.dirname(paths.pwsh), 'Modules'),
         POWERSHELL_TELEMETRY_OPTOUT: '1',
@@ -166,7 +176,22 @@ export class ConsoleSession {
     }
   }
 
-  async reconnect(token: string) {
+  /**
+   * Il token per il prossimo comando. Ci si ricollega solo se quello in uso sta per scadere: ogni collegamento carica di
+   * nuovo il modulo Exchange (~100 MB che PowerShell non libera). Se non riesce la sessione si chiude: resterebbe
+   * «connessa» ma ferma, invece così il comando dopo ne apre una nuova.
+   */
+  async refreshToken(token: string) {
+    if (token === this.token || !expiresSoon(this.token)) return;
+    try {
+      await this.reconnect(token);
+    } catch (e) {
+      this.close();
+      throw new ConsoleError(`${(e as Error).message} La sessione è stata chiusa: ripeti il comando per riaprirla.`);
+    }
+  }
+
+  private async reconnect(token: string) {
     const r = await this.request('reconnect', { token });
     if (!r.ok) throw new ConsoleError(`Rinnovo della connessione non riuscito: ${String(r.error)}`);
     this.token = token;
