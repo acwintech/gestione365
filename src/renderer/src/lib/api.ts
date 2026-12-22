@@ -3,6 +3,7 @@ import type { MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import type { AdminAccess } from '@core/admins';
 import { NOTE_MAX, type Acceptance } from '@core/accept';
 import { evaluate, resolveThresholds } from '@core/mailboxes';
+import { applyPending, PendingChanges, type PendingChange } from '@core/pending';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
 import { inviteText, relationshipName, relationshipProblem, toRelationship, GDAP_ROLES, type RawRelationship } from '@core/gdap';
 import { buildCandidates, parseClientList, type OnboardingItem } from '@core/onboarding';
@@ -104,6 +105,17 @@ function createMockApi(): Api {
   tenantPrevious.set('a', sampleTenantFor(find('a'), 80, samplePreviousTenantSnapshot));
   tenantSnaps.set('c', sampleTenantFor(find('c'), 60 * 30));
   tenantPrevious.set('c', sampleTenantFor(find('c'), 60 * 30, samplePreviousTenantSnapshot));
+  // modifiche: «Microsoft» (finto) le mostra dopo 20 secondi, come succede davvero
+  const pending = new PendingChanges();
+  const done = new Map<string, PendingChange[]>();
+  const justDone = (id: string, change: Pick<PendingChange, 'userId' | 'label' | 'action'>) => {
+    pending.add(id, { ...change, by: '' });
+    done.set(id, [...(done.get(id) ?? []), { ...change, by: '', id: crypto.randomUUID(), at: new Date().toISOString() }]);
+  };
+  const microsoft = (id: string, s: TenantSnapshot): TenantSnapshot => {
+    const seen = (done.get(id) ?? []).filter((c) => Date.now() - Date.parse(c.at) > 20_000);
+    return { ...s, graph: seen.reduce((g, c) => applyPending(g, [c]), s.graph) };
+  };
   const prices: Record<string, number> = { O365_BUSINESS_PREMIUM: 11.7, EXCHANGEENTERPRISE: 7.5 };
   const tenantOf = (id: string): TenantData | null => {
     const snap = tenantSnaps.get(id);
@@ -114,6 +126,7 @@ function createMockApi(): Api {
       accepted: accepted.get(id),
       previous: tenantPrevious.get(id),
       inactiveDays: clients.find((c) => c.id === id)?.thresholds?.inactiveDays,
+      pending: pending.list(id),
     });
   };
   const tenantListeners = new Set<(p: TenantProgress) => void>();
@@ -207,15 +220,20 @@ function createMockApi(): Api {
       login: (id) => connect(id, false),
       verify: async (id) => (await wait(600), ok({ ...find(id) })),
       renewAll: async () => (await wait(400), ok(clients.map((c) => ({ ...c })))),
-      inviteAdmin: async (_id, input) => {
+      inviteAdmin: async (id, input) => {
         await wait(900);
         const upn = `${input.email.replace('@', '_')}#EXT#@esempio.onmicrosoft.com`;
-        return ok({ userId: crypto.randomUUID(), upn, status: 'PendingAcceptance', redeemUrl: 'https://login.microsoftonline.com/redeem?rd=esempio', alreadyAdmin: false });
+        const userId = crypto.randomUUID();
+        justDone(id, { userId, label: `${input.email} come Amministratore globale`, action: { kind: 'admin', name: input.displayName ?? input.email, upn, guest: true } });
+        return ok({ userId, upn, status: 'PendingAcceptance', redeemUrl: 'https://login.microsoftonline.com/redeem?rd=esempio', alreadyAdmin: false });
       },
       createAdmin: async (id, input) => {
         await wait(900);
         adminAccess.delete(id);
-        return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Esempio#Password-2026', alreadyAdmin: false });
+        const userId = crypto.randomUUID();
+        const upn = `${input.alias}@${input.domain}`;
+        justDone(id, { userId, label: `${upn} come Amministratore globale`, action: { kind: 'admin', name: input.displayName, upn, guest: false } });
+        return ok({ userId, upn, password: 'Esempio#Password-2026', alreadyAdmin: false });
       },
       adminLogin: async (id) => {
         await wait(900);
@@ -290,17 +308,21 @@ function createMockApi(): Api {
     tenant: {
       exportPdf: async (_id, report) => (await wait(900), ok(`~/Downloads/esempio — report ${report}.pdf`)),
       get: async (id) => (await wait(150), ok(tenantOf(id))),
-      sync: async (id) => {
+      sync: async (id, quick) => {
         const c = find(id);
         if (c.status !== 'collegato') return { ok: false, error: 'Cliente non ancora collegato' };
-        tenantRunning.add(id);
+        if (quick) await wait(1500);
+        else tenantRunning.add(id);
         for (const [phase, ms] of [['token', 500], ['lettura', 1800], ['dns', 1000], ['salvataggio', 300]] as const) {
+          if (quick) break;
           if (!tenantRunning.has(id)) return { ok: false, error: 'Aggiornamento annullato' };
           tenantListeners.forEach((l) => l({ clientId: id, phase }));
           await wait(ms);
         }
-        if (!tenantRunning.delete(id)) return { ok: false, error: 'Aggiornamento annullato' };
-        tenantSnaps.set(id, { ...sampleTenantFor(c, 0), durationMs: 3600 });
+        if (!quick && !tenantRunning.delete(id)) return { ok: false, error: 'Aggiornamento annullato' };
+        const snap = microsoft(id, sampleTenantFor(c, 0));
+        pending.settle(id, snap.graph);
+        tenantSnaps.set(id, { ...snap, durationMs: 3600 });
         return ok(tenantOf(id)!);
       },
       cancel: async (id) => (tenantRunning.delete(id), ok(true as const)),
@@ -317,13 +339,25 @@ function createMockApi(): Api {
         else prices[part] = price;
         return ok(true as const);
       },
-      setLicenses: async () => (await wait(700), ok(true as const)),
-      createUser: async (_id, input) => {
+      setLicenses: async (id, change) => {
+        await wait(700);
+        justDone(id, { userId: change.userId, label: `licenze di ${change.upn ?? change.userId}`, action: { kind: 'licenses', add: change.add, remove: change.remove } });
+        return ok(true as const);
+      },
+      createUser: async (id, input) => {
         await wait(1200);
-        return ok({ userId: crypto.randomUUID(), upn: `${input.alias}@${input.domain}`, password: 'Prova-7xK#mQ2vR9tLp4Wz', licenseError: null });
+        const userId = crypto.randomUUID();
+        const upn = `${input.alias}@${input.domain}`;
+        justDone(id, { userId, label: `utente nuovo ${upn}`, action: { kind: 'user', name: input.displayName, upn, skuIds: input.skuIds } });
+        return ok({ userId, upn, password: 'Prova-7xK#mQ2vR9tLp4Wz', licenseError: null });
       },
       createShared: async (_id, input) => (await wait(1500), ok({ address: `${input.alias}@${input.domain}`, granted: input.members, failed: [], signInBlocked: true })),
-      removeUser: async (_id, input) => (await wait(1500), ok({ mode: input.mode, licensesRemoved: input.mode === 'condivisa' ? 1 : 0, keptBecause: null })),
+      removeUser: async (id, input) => {
+        await wait(1500);
+        const gone = input.mode === 'cancella';
+        justDone(id, { userId: input.userId, label: gone ? `${input.upn} cancellato` : `casella di ${input.upn} condivisa`, action: gone ? { kind: 'deleted' } : { kind: 'shared', keepLicenses: false } });
+        return ok({ mode: input.mode, licensesRemoved: gone ? 0 : 1, keptBecause: null });
+      },
     },
     partner: {
       status: async () => (await wait(), ok({ ...partner })),

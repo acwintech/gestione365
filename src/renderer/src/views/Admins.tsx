@@ -6,7 +6,7 @@ import { GDAP_NO_GLOBAL_ADMIN } from '@core/gdap';
 import { isPortal, useCan } from '@/lib/portal';
 import { api, isMock } from '@/lib/api';
 import { relative } from '@/lib/format';
-import { syncTenant, useTenant } from '@/lib/tenant';
+import { changeDone, useTenant } from '@/lib/tenant';
 import { CopyButton, Modal } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 
@@ -37,6 +37,7 @@ export function AdminsPanel({ client }: { client: Client }) {
   }, [canBorrow, client.id]);
   const me = localStorage.getItem(EMAIL_KEY) ?? '';
   const admins = d?.admins ?? null;
+  const unconfirmed = new Set(d?.pending.filter((c) => c.action.kind === 'admin' && !c.late).map((c) => c.userId));
   const active = admins?.filter((a) => a.enabled) ?? [];
   const sorted = admins ? [...admins].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.name || a.upn).localeCompare(b.name || b.upn, 'it')) : [];
 
@@ -69,6 +70,11 @@ export function AdminsPanel({ client }: { client: Client }) {
               <div className="admins__tags">
                 {client.upn && a.upn.toLowerCase() === client.upn.toLowerCase() && <span className="tag tag--accent">collegato</span>}
                 {me && isAccount(a, me) && <span className="tag tag--accent">tu</span>}
+                {unconfirmed.has(a.id) && (
+                  <span className="tag tag--wait" title="Fatto. Microsoft non lo mostra ancora: di solito bastano pochi minuti, il controllo è automatico">
+                    in conferma
+                  </span>
+                )}
                 {isGuest(a) && <span className="tag">ospite</span>}
                 {a.synced && <span className="tag">da AD</span>}
                 {a.viaGroup && (
@@ -233,7 +239,7 @@ function InviteAdminDialog({ client, access, onClose }: { client: Client; access
       setCreated(r.data);
       toast('ok', `${r.data.upn} creato, Amministratore globale di ${client.name}`);
     }
-    void syncTenant(client.id); // l'elenco del pannello si aggiorna da solo
+    void changeDone(client.id); // nell'elenco compare subito
   };
 
   if (created) return <CreatedDialog result={created} borrowed={access?.upn} onClose={onClose} />;

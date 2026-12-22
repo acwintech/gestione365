@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { KeyRound, LoaderCircle, UserMinus } from 'lucide-react';
 import type { Client, Person, TenantData } from '@shared/types';
 import { api } from '@/lib/api';
-import { syncTenant } from '@/lib/tenant';
+import { changeDone } from '@/lib/tenant';
 import { Modal } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { useCan } from '@/lib/portal';
@@ -47,8 +47,8 @@ export function LicenseDialog({ client, data, userId, onClose }: { client: Clien
     const r = await api.tenant.setLicenses(client.id, { userId: person.id, upn: person.upn, add, remove, names });
     setWorking(false);
     if (!r.ok) return setError(r.error);
-    toast('ok', `Licenze di ${person.name} aggiornate: rileggo il tenant`);
-    void syncTenant(client.id);
+    toast('ok', `Licenze di ${person.name} aggiornate`);
+    void changeDone(client.id);
     onClose();
   };
 

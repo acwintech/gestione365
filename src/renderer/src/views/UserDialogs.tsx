@@ -18,9 +18,9 @@ import type {
 } from "@shared/types";
 import { aliasFrom, SHARED_FREE_LIMIT_BYTES, validAlias } from "@core/admins";
 import { api } from "@/lib/api";
-import { loadTenant, syncTenant, useTenant } from "@/lib/tenant";
+import { changeDone, loadTenant, syncTenant, useTenant } from "@/lib/tenant";
 import { useCan } from "@/lib/portal";
-import { useMailboxes } from "@/lib/mailboxes";
+import { useMailboxes, syncMailboxesSoon } from "@/lib/mailboxes";
 import { CopyButton, Modal } from "@/components/ui";
 import { useToast } from "@/components/toasts";
 
@@ -121,6 +121,7 @@ export function NewUserDialog({
           .join(" · "),
       );
       void syncTenant(client.id);
+      syncMailboxesSoon(client.id, 5);
       return onClose();
     }
     const names = Object.fromEntries(
@@ -142,7 +143,9 @@ export function NewUserDialog({
         ? `${r.data.upn} creato, ma senza licenza`
         : `${r.data.upn} creato`,
     );
-    void syncTenant(client.id);
+    void changeDone(client.id);
+    // la casella la crea Exchange da solo, qualche minuto dopo la licenza
+    if (picked.size && !r.data.licenseError) syncMailboxesSoon(client.id, 180);
   };
 
   if (created) return <UserCreated result={created} onClose={onClose} />;
@@ -480,7 +483,8 @@ export function RemoveUserDialog({
           ? `Casella di ${person.name} condivisa; licenza lasciata perché ${r.data.keptBecause}`
           : `Casella di ${person.name} condivisa, licenza liberata`,
     );
-    void syncTenant(client.id);
+    void changeDone(client.id);
+    syncMailboxesSoon(client.id, 15);
     onClose();
   };
 

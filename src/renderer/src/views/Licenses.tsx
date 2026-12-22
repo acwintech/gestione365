@@ -403,6 +403,7 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
     return needle ? list.filter((u) => u.name.toLowerCase().includes(needle) || u.upn.toLowerCase().includes(needle)) : list;
   }, [report, flagged, showFlagged, q]);
   const seen = report.activity !== 'none';
+  const unconfirmed = new Set(data.pending.filter((c) => !c.late).map((c) => c.userId));
 
   return (
     <section style={{ marginTop: 40 }}>
@@ -479,6 +480,11 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
                         {u.name}
                       </span>
                       {!u.enabled && <span className="tag">{u.shared ? 'accesso diretto disattivato' : 'account disattivato'}</span>}
+                      {unconfirmed.has(u.id) && (
+                        <span className="tag tag--wait" title="Fatto. Microsoft non lo mostra ancora: di solito bastano pochi minuti, il controllo è automatico">
+                          in conferma
+                        </span>
+                      )}
                       {u.guest && <span className="tag">ospite</span>}
                       {u.shared && <span className="tag">condivisa</span>}
                     </div>

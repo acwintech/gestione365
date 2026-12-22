@@ -64,6 +64,21 @@ export async function syncMailboxes(id: string): Promise<Result<MailboxReport>> 
   }
 }
 
+const planned = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * Le caselle si rileggono da sole dopo una modifica. Ogni modifica nuova rimanda: più modifiche di fila, una lettura
+ * sola alla fine. `busy`: non ancora (la Console sta lavorando).
+ */
+export function syncMailboxesSoon(id: string, seconds: number, busy: () => boolean = () => false, done?: (r: Result<MailboxReport>) => void) {
+  clearTimeout(planned.get(id));
+  const go = () => {
+    if (busy() || state.syncing[id] || state.remote[id]) return void planned.set(id, setTimeout(go, 5000));
+    planned.delete(id);
+    void syncMailboxes(id).then((r) => done?.(r));
+  };
+  planned.set(id, setTimeout(go, seconds * 1000));
+}
+
 export const cancelSync = (id: string) => api.mailboxes.cancel(id);
 
 export const forgetClient = (id: string) =>

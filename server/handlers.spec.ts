@@ -10,6 +10,7 @@ import { CONSENT_PARTIAL, createHandlers, type Ctx, type Emit } from './handlers
 import { EXO_ROLES_PENDING } from '../src/main/exchange';
 import type { ServiceAccount } from './partner';
 import { AuthError, type Tokens } from './tokens';
+import { sampleTenantSnapshot } from '../src/core/sample';
 
 const HOME = '11111111-0000-4000-8000-000000000001'; // il tenant del portale (WinTech)
 const CSP = '22222222-0000-4000-8000-000000000002';
@@ -309,4 +310,39 @@ test('sul tenant WinTech, senza GDAP, un operatore non crea amministratori', asy
   const { handlers } = portal();
   ctx.role = 'operator';
   await expect(handlers.clients.createAdmin(ctx, home().id, NEW_ADMIN)).rejects.toThrow('Solo gli amministratori');
+});
+
+test('modifica appena fatta: si vede subito, resta dopo una lettura vecchia e la rilettura non usa Exchange', async () => {
+  const events: unknown[] = [];
+  const { handlers, adminSignedIn } = portal('/nessuno', (_e, d) => void events.push(d));
+  const c = gdapClient();
+  const before = sampleTenantSnapshot(Date.now() - 60_000, 'prova.it');
+  data.addSnapshot(c.id, 'tenant', before.takenAt, 1, before);
+  graphAdmin();
+  await adminSignedIn(ctx, c.id, adminJwt(OTHER), 'titolare@prova.it');
+  await handlers.clients.createAdmin(ctx, c.id, NEW_ADMIN);
+  const seen = () => handlers.tenant.get(ctx, c.id)!;
+  expect(seen().admins!.map((a) => a.id)).toContain('u1');
+  expect(events).toContainEqual({ kind: 'changed', what: 'client', clientId: c.id }); // anche ai colleghi
+
+  // Microsoft risponde ancora con l'elenco di prima
+  let admins: unknown[] = [];
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    const url = decodeURIComponent(String(input));
+    if (url.includes('/organization')) return json({ value: [{ displayName: 'Prova' }] });
+    if (url.includes('/directoryRoles')) return json({ value: admins });
+    return json({ error: { code: 'x', message: 'non letto' } }, 400);
+  });
+  log.length = 0;
+  const stale = await handlers.tenant.sync(ctx, c.id, true);
+  expect(stale.pending).toHaveLength(1);
+  const saved = data.latestSnapshot<typeof before>(c.id, 'tenant')!.data;
+  expect(saved).toMatchObject({ exoError: null, dns: before.dns });
+  expect(saved.exo).toEqual(before.exo);
+  expect(log).toEqual([]);
+
+  admins = [{ '@odata.type': '#microsoft.graph.user', id: 'u1', userPrincipalName: 'wintech.admin@prova.onmicrosoft.com', displayName: 'WinTech', accountEnabled: true }];
+  const fresh = await handlers.tenant.sync(ctx, c.id, true);
+  expect(fresh.pending).toEqual([]);
+  expect(fresh.admins!.map((a) => a.id)).toEqual(['u1']);
 });

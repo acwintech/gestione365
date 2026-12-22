@@ -12,6 +12,9 @@ import { day, relative } from '@/lib/format';
 import { navigate, settleUrl } from '@/lib/route';
 import { isPortal, useCan, OPEN_ADMIN } from '@/lib/portal';
 import { connectPartner, disconnectPartner, LINK_WAIT, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
+import { isSyncingMailboxes } from '@/lib/mailboxes';
+import { syncAll } from '@/lib/sync-all';
+import { firstRead, isSyncingTenant } from '@/lib/tenant';
 import { Stat } from './Mailboxes';
 import { BulkErrors, ImportDialog, OnboardingTab, type Bulk, type OnboardingEntry } from './Onboarding';
 
@@ -163,21 +166,27 @@ export function Gdap({ clients, onOpen, tab }: Props) {
 
   const link = async (r: GdapRow) => {
     const res = await linkRelationship(r.id);
-    if (res.ok) toast('ok', `${res.data.name} collegato via GDAP`);
-    else toast('err', res.error);
+    if (res.ok) {
+      toast('ok', `${res.data.name} collegato via GDAP: leggo caselle, licenze e tenant`);
+      void firstRead(res.data.id).then((err) => err && toast('err', `${res.data.name}, prima lettura: ${err}`));
+    } else toast('err', res.error);
     void loadRelationships();
   };
 
   const linkAll = async (toDo: GdapRow[]) => {
     const list = [...toDo];
     const errors: string[] = [];
+    const linked: Client[] = [];
     setBulk({ done: 0, total: list.length, errors });
     for (const [i, r] of list.entries()) {
       const res = await linkRelationship(r.id);
-      if (!res.ok) errors.push(`${r.customerName ?? r.name}: ${res.error}`);
+      if (res.ok) linked.push(res.data);
+      else errors.push(`${r.customerName ?? r.name}: ${res.error}`);
       setBulk({ done: i + 1, total: list.length, errors: [...errors] });
     }
     void loadRelationships();
+    // la prima lettura di tutti, due clienti alla volta
+    if (linked.length) void syncAll(linked, (id) => isSyncingMailboxes(id) || isSyncingTenant(id));
     toast(errors.length ? 'err' : 'ok', errors.length ? `${list.length - errors.length} collegati, ${errors.length} da riprovare` : `${list.length} clienti collegati via GDAP`);
   };
 

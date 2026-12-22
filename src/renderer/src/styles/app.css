@@ -3095,6 +3095,35 @@ a.linkish {
   color: var(--ink-2);
   animation: drop 0.25s var(--ease);
 }
+/* modifiche fatte che Microsoft non mostra ancora */
+.pending {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: -6px 0 22px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.pending svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.pending b {
+  color: var(--ink);
+}
+.pending--late {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.pending--late svg {
+  color: var(--warn);
+}
 .syncall--warn {
   box-shadow: inset 3px 0 0 var(--warn);
 }
@@ -4452,4 +4481,17 @@ a.btn--icon {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tag--wait {
+  margin: 0;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+/* sul telefono l'etichetta va sotto: accanto taglierebbe l'email */
+.r-phone .admins li:has(.tag--wait) {
+  flex-wrap: wrap;
+}
+.r-phone .admins li:has(.tag--wait) .admins__who {
+  flex-basis: 100%;
 }

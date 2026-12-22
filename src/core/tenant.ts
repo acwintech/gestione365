@@ -1,5 +1,6 @@
 // Regole della sezione Tenant: un controllo per impostazione, con verdetto e cosa fare.
 // TypeScript puro: niente Electron, niente rete. Testato in tenant.test.ts.
+import { applyPending, isConfirmed, type PendingChange } from './pending';
 import type { RawAdmin, RawDomain, TenantSnapshot } from './raw';
 import { SEVERITY_RANK, type Severity } from './mailboxes';
 import { evaluateDns, type CellStatus, type DomainDns } from './dns';
@@ -395,6 +396,8 @@ export interface TenantData {
   admins: RawAdmin[] | null;
   /** Tutti gli utenti (anche senza licenza), per assegnare le licenze. null = non letti. */
   people: Person[] | null;
+  /** Modifiche fatte da qui che Microsoft non mostra ancora: già comprese nei dati, salvo quelle `late`. */
+  pending: PendingChange[];
 }
 
 export interface Person {
@@ -432,12 +435,17 @@ export interface TenantSummary {
 }
 
 export interface TenantOptions extends LicenseOptions, Pick<TenantCheckOptions, 'ownAppId'> {
+  /** Modifiche appena fatte, da mostrare anche se l'ultima lettura non le ha (core/pending.ts). */
+  pending?: readonly PendingChange[];
   /** Aggiornamento con cui confrontare per «cosa è cambiato». */
   previous?: TenantSnapshot | null;
 }
 
-export function evaluateTenantData(snap: TenantSnapshot, opts: TenantOptions = {}): TenantData {
+export function evaluateTenantData(read: TenantSnapshot, opts: TenantOptions = {}): TenantData {
+  const pending = (opts.pending ?? []).filter((c) => !isConfirmed(c, read.graph));
+  const snap = pending.length ? { ...read, graph: applyPending(read.graph, pending) } : read;
   return {
+    pending,
     takenAt: snap.takenAt,
     durationMs: snap.durationMs,
     licenses: evaluateLicenses(snap, opts),

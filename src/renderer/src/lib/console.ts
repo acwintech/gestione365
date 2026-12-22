@@ -2,7 +2,9 @@
 // sessione e l'azione guidata da aprire (dal pulsante «Sistema»). Cambiando scheda o cliente resta tutto.
 import { useSyncExternalStore } from 'react';
 import type { ConsoleClosed, ConsoleRunResult, ConsoleStatus, ConsoleTable } from '@shared/types';
+import { actionById } from '@core/actions';
 import { api } from './api';
+import { syncMailboxesSoon } from './mailboxes';
 import { isPortal } from './portal';
 
 export type LineKind = 'cmd' | 'out' | 'err' | 'info' | 'warn' | 'ok' | 'table';
@@ -139,7 +141,21 @@ export async function runCommand(id: string, text: string, opts: { confirmed?: b
     return null;
   }
   show(id, r.data, command, opts.action);
+  if (r.data.kind === 'done' && r.data.ok && r.data.writes.length) rereadMailboxes(id, r.data.writes, opts.action);
   return r.data;
+}
+
+/**
+ * Dopo una modifica alle caselle la scheda Caselle si rilegge da sola, quando la Console è ferma da un po'. Le azioni
+ * guidate dicono cosa rileggere; per i comandi scritti a mano decide il nome.
+ */
+function rereadMailboxes(id: string, writes: string[], action?: string) {
+  const def = action ? actionById(action) : undefined;
+  if (def ? def.refresh !== 'mailboxes' : !writes.some((w) => /mailbox|recipient/i.test(w))) return;
+  print(id, 'info', 'Le caselle si rileggono da sole quando hai finito con le modifiche.');
+  syncMailboxesSoon(id, 15, () => ['busy', 'starting'].includes(get(id).status.state) || !!get(id).confirm, (r) =>
+    print(id, r.ok ? 'info' : 'warn', r.ok ? 'Caselle aggiornate.' : `Caselle non rilette: ${r.error}`),
+  );
 }
 
 export async function confirmPending(id: string): Promise<ConsoleRunResult | null> {

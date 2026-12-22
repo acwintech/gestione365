@@ -6,11 +6,11 @@ import { isPortal, useCan } from '@/lib/portal';
 import type { AppState, Busy } from '@/lib/store';
 import { bytes, dateTime, day, growth, onDay, relative } from '@/lib/format';
 import { loadReport, useMailboxes } from '@/lib/mailboxes';
-import { loadTenant, refreshTenantSummaries, useTenant } from '@/lib/tenant';
+import { firstRead, loadTenant, refreshTenantSummaries, useTenant } from '@/lib/tenant';
 import type { TabKey } from '@/lib/route';
 import { askMailbox } from '@/lib/view-state';
 import { Mailboxes, SEV_LABEL, SevIcon } from './Mailboxes';
-import { ClientSyncButton, ClientSyncStrip } from '@/components/ClientSync';
+import { ClientSyncButton, ClientSyncStrip, PendingStrip } from '@/components/ClientSync';
 import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
 import { Console } from './Console';
@@ -56,6 +56,14 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
     if (tabs.current && on) tabs.current.scrollLeft = on.offsetLeft - (tabs.current.clientWidth - on.offsetWidth) / 2;
   }, [tab]);
   const linked = client.status === 'collegato';
+  // collegato e mai letto (appena collegato, o dopo il consenso): la prima lettura parte da sola
+  const toast = useToast();
+  const report = useMailboxes().reports[client.id];
+  const tenant = useTenant().data[client.id];
+  const never = linked && report === null && tenant === null;
+  useEffect(() => {
+    if (never) void firstRead(client.id).then((err) => err && toast('err', err));
+  }, [never, client.id, toast]);
 
   return (
     <div className="page" key={client.id}>
@@ -150,6 +158,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
       </div>
 
       <ClientSyncStrip client={client} />
+      <PendingStrip client={client} />
 
       <div key={tab} style={{ animation: 'fade .3s var(--ease) both' }}>
         {tab === 'panoramica' && <Summary client={client} busy={busy} state={state} onTab={onTab} />}

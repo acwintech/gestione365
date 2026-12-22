@@ -3,11 +3,32 @@
 // il token Graph con i permessi di scrittura e, per la casella condivisa, il modo di lanciare lo script Exchange.
 // Niente Electron: lo usa anche il portale.
 import { SHARED_FREE_LIMIT_BYTES, validAlias, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type RemoveUserInput, type RemoveUserResult } from '@core/admins';
+import { REUSE_EXO_MS, type PendingChange } from '@core/pending';
+import type { TenantSnapshot } from '@core/raw';
 import type { Store } from './db';
 import { loggedWrite } from './gdap-flow';
 import { adminRolesOf, blockSignIn, createUser, deleteUser, disableAndUnlicense, tenantCountry } from './graph-admin';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type NewChange = Pick<PendingChange, 'userId' | 'label' | 'action'>;
+/** Le modifiche appena fatte, da mostrare prima che Microsoft le faccia vedere (core/pending.ts). */
+export const createdChange = (input: CreateUserInput, r: CreateUserResult): NewChange => ({
+  userId: r.userId,
+  label: `utente nuovo ${r.upn}`,
+  action: { kind: 'user', name: String(input.displayName ?? '').trim(), upn: r.upn, skuIds: r.licenseError ? [] : cleanCreateUser(input).skuIds },
+});
+export const removedChange = (input: RemoveUserInput, r: RemoveUserResult): NewChange => ({
+  userId: input.userId,
+  label: r.mode === 'cancella' ? `${input.upn} cancellato` : `casella di ${input.upn} condivisa`,
+  action: r.mode === 'cancella' ? { kind: 'deleted' } : { kind: 'shared', keepLicenses: !!r.keptBecause },
+});
+
+/** Impostazioni di Exchange e DNS dell'ultimo aggiornamento, se abbastanza recenti da non rileggerle per una conferma. */
+export function recentExo(store: Store, clientId: string): Pick<TenantSnapshot, 'exo' | 'dns'> | null {
+  const last = store.latestSnapshot<TenantSnapshot>(clientId, 'tenant')?.data;
+  return last?.exo && Date.now() - Date.parse(last.takenAt) < REUSE_EXO_MS ? last : null;
+}
 
 /** Quello che restituisce pwsh/shared-mailbox.ps1. */
 export interface SharedMailboxRaw {

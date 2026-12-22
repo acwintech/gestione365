@@ -5,11 +5,12 @@ import path from 'node:path';
 import type { AppInfo, Client, ClientSummary, GdapOverview, GdapRequestResult, PartnerStatus, ConsoleClosed, ConsoleMode, ConsoleRunResult, ConsoleStatus, MailboxReport, Result, SyncProgress, TenantData, TenantProgress, TenantReportKind, TenantSummary, Theme, Thresholds, PortalKey } from '@shared/types';
 import { DEFAULT_TEXT_SIZE, TEXT_SIZES } from '@shared/types';
 import { missingScopes, tokenScopes, validAlias, validEmail, type CreateAdminInput, type CreateSharedInput, type CreateUserInput, type InviteAdminInput, type LicenseChange, type RemoveUserInput, type WriteKind } from '@core/admins';
-import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from './user-flow';
+import { createdChange, recentExo, removedChange, userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from './user-flow';
 import { createInternalAdmin, inviteGlobalAdmin, setUserLicenses, tenantCountry } from './graph-admin';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { PendingChanges, type PendingChange } from '@core/pending';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { parseTenantInput, tenantConflict } from '@core/clients';
@@ -392,6 +393,10 @@ export function registerIpc(store: Store, dataDir: string) {
     return c as ClientRecord & { tenantId: string; upn: string };
   };
 
+  /** Modifiche appena fatte che Microsoft non mostra ancora: si vedono subito (core/pending.ts). */
+  const pending = new PendingChanges();
+  const justDone = <T>(id: string, r: T, change: Pick<PendingChange, 'userId' | 'label' | 'action'>): T => (pending.add(id, { ...change, by: '' }), r);
+
   // Un account esterno (es. il nostro) come ospite con il ruolo di Amministratore globale.
   handle('clients:inviteAdmin', async (id: string, input: InviteAdminInput) => {
     const c = linked(id);
@@ -400,13 +405,14 @@ export function registerIpc(store: Store, dataDir: string) {
     if (!validEmail(email)) throw new Error('Indirizzo email non valido');
     const clean: InviteAdminInput = { email, displayName: String(input.displayName ?? '').trim() || undefined, sendMail: !!input.sendMail };
     const token = await writeToken(c, 'invite');
-    return logged(
+    const r = await logged(
       id,
       `Graph: invita ${email} come ospite e assegna il ruolo Amministratore globale${clean.sendMail ? ' (con email d’invito)' : ''}`,
       ['POST /invitations', 'POST /roleManagement/directory/roleAssignments'],
       () => inviteGlobalAdmin(token, c.tenantId, clean, c.upn),
       (r) => `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${r.upn ?? r.userId} · invito ${r.status}`,
     );
+    return justDone(id, r, { userId: r.userId, label: `${email} come Amministratore globale`, action: { kind: 'admin', name: clean.displayName ?? email, upn: r.upn ?? email, guest: true } });
   });
 
   // Un account interno dedicato con il ruolo di Amministratore globale: entra anche nell'Admin Center di 365.
@@ -422,13 +428,14 @@ export function registerIpc(store: Store, dataDir: string) {
     const token = await writeToken(c, 'createAdmin');
     const country = await tenantCountry(token);
     // la password non entra nel registro
-    return logged(
+    const r = await logged(
       id,
       `Graph: crea l’account ${alias}@${domain} e assegna il ruolo Amministratore globale`,
       ['POST /users', 'POST /roleManagement/directory/roleAssignments'],
       () => createInternalAdmin(token, { alias, domain, displayName }, country, c.upn),
       (r) => `${r.alreadyAdmin ? 'Era già Amministratore globale' : 'Account creato, ruolo assegnato'} · ${r.upn}`,
     );
+    return justDone(id, r, { userId: r.userId, label: `${r.upn} come Amministratore globale`, action: { kind: 'admin', name: displayName, upn: r.upn, guest: false } });
   });
 
   // l'accesso temporaneo con un amministratore del cliente è del portale: qui un cliente si può collegare direttamente
@@ -450,20 +457,22 @@ export function registerIpc(store: Store, dataDir: string) {
     const country = add.length ? await tenantCountry(token) : null;
     const names = (ids: string[]) => ids.map((x) => change.names?.[x] ?? x).join(', ');
     const what = [add.length ? `aggiunge ${names(add)}` : '', remove.length ? `toglie ${names(remove)}` : ''].filter(Boolean).join(', ');
-    return logged(
+    const r = await logged(
       id,
       `Graph: licenze di ${change.upn ?? change.userId}: ${what}`,
       [`POST /users/${change.userId}/assignLicense`],
       async () => (await setUserLicenses(token, change.userId, add, remove, country), true as const),
       () => 'Licenze aggiornate',
     );
+    return justDone(id, r, { userId: change.userId, label: `licenze di ${change.upn ?? change.userId}`, action: { kind: 'licenses', add, remove } });
   });
 
   // Casella nuova e utente che se ne va (logica comune con il portale in user-flow.ts).
   handle('tenant:createUser', async (id: string, input: CreateUserInput) => {
     const c = linked(id);
     const token = await writeToken(c, 'createUser');
-    return userCreate(store, id, token, input, c.upn ?? '');
+    const r = await userCreate(store, id, token, input, c.upn ?? '');
+    return justDone(id, r, createdChange(input, r));
   });
   handle('tenant:createShared', async (id: string, input: CreateSharedInput) => {
     const c = linked(id);
@@ -480,7 +489,8 @@ export function registerIpc(store: Store, dataDir: string) {
       const exo = await withAuthErrors(c, () => getAuth().token(c, EXO_SCOPES));
       return runScript<SharedMailboxRaw>(paths, 'shared-mailbox.ps1', exo, exoAccount(c), () => {}, new AbortController().signal, { TARGET_UPN: upn });
     };
-    return userRemove(store, id, token, input, c.upn ?? '', toShared);
+    const r = await userRemove(store, id, token, input, c.upn ?? '', toShared);
+    return justDone(id, r, removedChange(input, r));
   });
 
   handle('clients:verify', async (id: string) => {
@@ -643,12 +653,13 @@ export function registerIpc(store: Store, dataDir: string) {
       accepted: store.accepted(clientId),
       previous: store.baselineSnapshot<TenantSnapshot>(clientId, 'tenant', { id: snap.id, takenAt: snap.data.takenAt }),
       ownAppId: store.getSetting('clientId'),
+      pending: pending.list(clientId),
     });
   }
 
   handle('tenant:get', (id: string) => tenantData(id));
 
-  handle('tenant:sync', async function (id: string) {
+  handle('tenant:sync', async function (id: string, quick?: boolean) {
     if (runningTenant.has(id)) throw new Error('Aggiornamento già in corso per questo cliente');
     const c = store.getClient(id);
     const { upn } = c;
@@ -665,7 +676,10 @@ export function registerIpc(store: Store, dataDir: string) {
       const graphToken = await withAuthErrors(c, () => getAuth().token(c, GRAPH_SCOPES));
       send('lettura');
       // Exchange è facoltativo: se non risponde (PowerShell mancante, ruolo insufficiente) restano Graph e DNS.
-      const exoRun = getAuth()
+      const before = quick === true ? recentExo(store, id) : null;
+      const exoRun = before
+        ? Promise.resolve({ exo: before.exo, error: null })
+        : getAuth()
         .token(c, EXO_SCOPES)
         .then((token) => withFreshToken(token, renewExo(c), (t) => runScript<ExoTenantRaw>(paths, 'tenant.ps1', t, exoAccount(c), () => {}, ac.signal), c.consentAt))
         .then(
@@ -680,12 +694,13 @@ export function registerIpc(store: Store, dataDir: string) {
       send('dns');
       const technical = /\.onmicrosoft\.com$/i;
       const domains = graph.domains ? graph.domains.filter((d) => d.verified && d.email).map((d) => d.name) : (exo?.acceptedDomains ?? []);
-      const dns = await checkDomains(domains.filter((d) => !technical.test(d)));
+      const dns = before?.dns ?? await checkDomains(domains.filter((d) => !technical.test(d)));
       if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
 
       send('salvataggio');
       const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
       store.addSnapshot(id, 'tenant', snap.takenAt, snap.durationMs, snap);
+      pending.settle(id, graph);
       if (c.status !== 'collegato') store.updateClient(id, { status: 'collegato', lastError: undefined });
       return tenantData(id)!;
     } finally {

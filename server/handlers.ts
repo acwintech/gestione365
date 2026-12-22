@@ -12,6 +12,7 @@ import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN, memberProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
 import { DEFAULT_THRESHOLDS, evaluate, resolveThresholds } from '@core/mailboxes';
 import { evaluateTenantData, summarizeTenant } from '@core/tenant';
+import { PendingChanges, type PendingChange } from '@core/pending';
 import { TREND_WINDOW_DAYS } from '@core/trend';
 import { NOTE_MAX } from '@core/accept';
 import { portalsFor } from '@core/portals';
@@ -33,7 +34,7 @@ import { licensesReportHtml, tenantReportHtml } from '@core/report-tenant';
 import type { PdfPrinter } from './pdf.ts';
 import { missingScopes, validAlias, validEmail, type AdminAccess, type AdminAccessOutcome, type CreateAdminInput, type InviteAdminInput, type CreateSharedInput, type CreateSharedResult, type CreateUserInput, type CreateUserResult, type LicenseChange, type RemoveUserInput, type RemoveUserResult, type WriteKind } from '@core/admins';
 import { createInternalAdmin, inviteGlobalAdmin, isGlobalAdmin, setUserLicenses, tenantCountry } from '../src/main/graph-admin';
-import { userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from '../src/main/user-flow';
+import { createdChange, recentExo, removedChange, userCreate, userRemove, type SharedMailboxRaw, sharedCreate, type NewSharedRaw } from '../src/main/user-flow';
 import { AuthError, EXO_SCOPES, GRAPH_SCOPES, tokenScopes, tokenTenant, type Tokens } from './tokens.ts';
 import type { SessionUser } from './session.ts';
 
@@ -386,6 +387,13 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   // ---------- licenze e tenant ----------
   const runningTenant = new Map<string, AbortController>();
 
+  /** Modifiche appena fatte che Microsoft non mostra ancora: si vedono subito, a tutti gli operatori. */
+  const pending = new PendingChanges();
+  function justDone(ctx: Ctx, clientId: string, change: Omit<PendingChange, 'id' | 'at' | 'by' | 'late'>): void {
+    pending.add(clientId, { ...change, by: ctx.user.upn });
+    changed('client', clientId);
+  }
+
   function tenantData(clientId: string): TenantData | null {
     const snap = data.latestSnapshot<TenantSnapshot>(clientId, 'tenant');
     if (!snap) return null;
@@ -396,6 +404,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
       accepted: data.accepted(clientId),
       previous: data.baselineSnapshot<TenantSnapshot>(clientId, 'tenant', { id: snap.id, takenAt: snap.data.takenAt }),
       ownAppId: data.getSetting('clientId'),
+      pending: pending.list(clientId),
     });
   }
 
@@ -517,6 +526,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           (x) => `${x.alreadyAdmin ? 'Era già Amministratore globale' : 'Ruolo assegnato'} · ${x.upn ?? x.userId} · invito ${x.status}`,
         );
         ctx.log('amministratore globale invitato', `${c.name} · ${email}`);
+        justDone(ctx, c.id, { userId: r.userId, label: `${email} come Amministratore globale`, action: { kind: 'admin', name: clean.displayName ?? email, upn: r.upn ?? email, guest: true } });
         return r;
       },
       createAdmin: async (ctx: Ctx, id: string, input: CreateAdminInput) => {
@@ -552,6 +562,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           throw e;
         });
         ctx.log('amministratore globale creato', `${c.name} · ${alias}@${domain}`);
+        justDone(ctx, c.id, { userId: r.userId, label: `${r.upn} come Amministratore globale`, action: { kind: 'admin', name: displayName, upn: r.upn, guest: false } });
         return r;
       },
       // l'accesso temporaneo lo apre la pagina /accesso-cliente (index.ts); qui se c'è, e come si chiude
@@ -650,7 +661,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     },
     tenant: {
       get: (_ctx: Ctx, id: string) => tenantData(client(id).id),
-      sync: async (ctx: Ctx, id: string) => {
+      sync: async (ctx: Ctx, id: string, quick?: boolean) => {
         const c = client(id);
         if (runningTenant.has(c.id)) throw new Error('Aggiornamento già in corso per questo cliente');
         const send = (phase: TenantProgress['phase']) => emit('tenant', { clientId: c.id, phase });
@@ -663,7 +674,10 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
             const graphTok = await withAuth(c, () => graphToken(ctx, c));
             send('lettura');
             // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
-            const exoRun = existsSync(pwsh.pwsh)
+            const before = quick === true ? recentExo(data, c.id) : null;
+            const exoRun = before
+              ? Promise.resolve({ exo: before.exo, error: null })
+              : existsSync(pwsh.pwsh)
               ? tokenFor(ctx, c, EXO_SCOPES)
                   .then((token) =>
                     withFreshToken(
@@ -685,17 +699,19 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
             send('dns');
             const technical = /\.onmicrosoft\.com$/i;
             const domains = graph.domains ? graph.domains.filter((d) => d.verified && d.email).map((d) => d.name) : (exo?.acceptedDomains ?? []);
-            const dns = await checkDomains(domains.filter((d) => !technical.test(d)));
+            const dns = before?.dns ?? await checkDomains(domains.filter((d) => !technical.test(d)));
             if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
 
             send('salvataggio');
             const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
             data.addSnapshot(c.id, 'tenant', snap.takenAt, snap.durationMs, snap);
+            pending.settle(c.id, graph);
             if (c.status !== 'collegato') data.updateClient(c.id, { status: 'collegato', lastError: undefined });
-            ctx.log('aggiornamento licenze e tenant', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s${exoError ? ' · Exchange: ' + exoError.slice(0, 120) : ''}`);
+            // le riletture di conferma non vanno nel registro: la modifica c'è già
+            if (quick !== true) ctx.log('aggiornamento licenze e tenant', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s${exoError ? ' · Exchange: ' + exoError.slice(0, 120) : ''}`);
             return tenantData(c.id)!;
           } catch (e) {
-            ctx.log('aggiornamento licenze e tenant non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
+            if (quick !== true) ctx.log('aggiornamento licenze e tenant non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
             throw e;
           } finally {
             runningTenant.delete(c.id);
@@ -744,6 +760,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
           () => 'Licenze aggiornate',
         );
         ctx.log('licenze modificate', `${c.name} · ${who}: ${what}`);
+        justDone(ctx, c.id, { userId: change.userId, label: `licenze di ${who}`, action: { kind: 'licenses', add, remove } });
         return true as const;
       },
       // Casella nuova: la password torna solo a chi l'ha chiesta, mai nei registri.
@@ -752,6 +769,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const token = await writeToken(ctx, c, 'createUser');
         const r = await userCreate(data, c.id, token, input, exoUpn(ctx, c), ctx.user.upn);
         ctx.log('casella creata', `${c.name} · ${r.upn}${r.licenseError ? ' · licenze non assegnate' : ''}`);
+        justDone(ctx, c.id, createdChange(input, r));
         return r;
       },
       createShared: async (ctx: Ctx, id: string, input: CreateSharedInput): Promise<CreateSharedResult> => {
@@ -784,6 +802,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         };
         const r = await userRemove(data, c.id, token, input, exoUpn(ctx, c), toShared, ctx.user.upn);
         ctx.log(r.mode === 'cancella' ? 'utente cancellato' : 'casella resa condivisa', `${c.name} · ${input.upn}`);
+        justDone(ctx, c.id, removedChange(input, r));
         return r;
       },
       exportPdf: async (ctx: Ctx, id: string, report: TenantReportKind) => {

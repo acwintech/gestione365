@@ -272,7 +272,8 @@ export interface Api {
   tenant: {
     /** Ultimo aggiornamento salvato, valutato con le regole e i prezzi correnti. null = mai aggiornato. */
     get(id: string): Promise<Result<TenantData | null>>;
-    sync(id: string): Promise<Result<TenantData>>;
+    /** `quick`: rilettura per confermare una modifica appena fatta, senza Exchange né DNS se quelli letti sono recenti. */
+    sync(id: string, quick?: boolean): Promise<Result<TenantData>>;
     cancel(id: string): Promise<Result<true>>;
     summaries(): Promise<Result<Record<string, TenantSummary>>>;
     /** Prezzo al mese per licenza di un abbonamento (skuPartNumber), uguale per tutti i clienti. null = toglie il prezzo. */

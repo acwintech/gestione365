@@ -200,8 +200,6 @@ export function Console({ client }: { client: Client }) {
       printInfo(id, 'Rileggo le impostazioni del tenant…');
       const r = await syncTenant(id);
       printInfo(id, r.ok ? 'Tenant aggiornato: i controlli nella scheda Tenant sono quelli di adesso.' : `Aggiornamento del tenant non riuscito: ${r.error}`);
-    } else if (a.refresh === 'mailboxes') {
-      printInfo(id, 'Le caselle nella scheda Caselle sono dell’ultimo aggiornamento: rileggile con «Aggiorna caselle» qui sopra quando hai finito.');
     }
   };
 

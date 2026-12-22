@@ -606,6 +606,17 @@ lista di lavoro condivisa, perché la 2FA degli `admin@…` è in parte sua, in 
 accetta: il primo clic li assegnava e si fermava sempre, anche a distanza di ore. Ora `gdapPrepareLink` aspetta che Microsoft
 li attivi (fino a due minuti) e `firstAccess` riprova l'accesso se è rifiutato perché sono appena attivi. App Mac e portale.
 
+**Dopo una modifica non serve più «Aggiorna» (22/12/2026)**. Microsoft può metterci da pochi secondi a qualche minuto a
+mostrare un utente, un ruolo o una licenza nuovi: la rilettura immediata a volte salvava il dato vecchio. Ora:
+- la modifica riuscita si vede subito, sopra l'ultimo aggiornamento (`src/core/pending.ts`, in memoria nel server e
+  nell'app; vale per tutti gli operatori), con l'etichetta «in conferma»;
+- si rilegge in sottofondo dopo 5, 15, 30, 60… secondi (`changeDone` in `lib/tenant.ts`) finché la lettura la conferma. È la
+  rilettura veloce, `tenant.sync(id, true)`: Exchange e DNS si riprendono dall'ultimo aggiornamento se ha meno di un'ora, quindi
+  niente PowerShell. Dopo 10 minuti senza conferma: «Non risulta ancora», e i dati tornano quelli letti;
+- le caselle si rileggono da sole 15 secondi dopo l'ultima modifica dalla Console (`syncMailboxesSoon`);
+- un cliente appena collegato fa da solo la prima lettura (`firstRead`).
+Niente aggiornamento a tempo, per scelta: ogni lettura completa apre PowerShell sulla VM condivisa con Wincare.
+
 **Richieste mai accettate (22/12/2026)**. Una relazione in attesa non si può annullare né cancellare: scade da sola dopo 90
 giorni (FAQ GDAP di Microsoft). `wintechadmin1`, che comprende Amministratore globale e non risulta creata dal portale, si
 lascia scadere. La riga dice «Richiesta non ancora accettata» con le date, e il link non si propone quando la richiesta

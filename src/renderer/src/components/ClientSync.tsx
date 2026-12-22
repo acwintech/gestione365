@@ -1,6 +1,6 @@
 // L'aggiornamento di un cliente, uno solo: caselle, licenze e tenant insieme (sul server e nell'app restano due letture
 // indipendenti). Il pulsante sta nell'intestazione della scheda, l'avanzamento sotto, visibile da ogni scheda.
-import { LoaderCircle, RefreshCw, Square } from 'lucide-react';
+import { Clock, LoaderCircle, RefreshCw, Square, TriangleAlert } from 'lucide-react';
 import type { Client } from '@shared/types';
 import { duration } from '@/lib/format';
 import { cancelSync, progressText, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
@@ -85,5 +85,33 @@ export function ClientSyncStrip({ client }: { client: Client }) {
         <span style={{ width: `${pct}%` }} />
       </span>
     </section>
+  );
+}
+
+/** Modifiche appena fatte che Microsoft non mostra ancora (core/pending.ts). */
+export function PendingStrip({ client }: { client: Client }) {
+  const all = useTenant().data[client.id]?.pending ?? [];
+  const wait = all.filter((c) => !c.late);
+  const late = all.filter((c) => c.late);
+  const list = (x: typeof all) => x.map((c) => c.label).join(', ');
+  return (
+    <>
+      {wait.length > 0 && (
+        <p className="pending" role="status">
+          <Clock size={14} />
+          <span>
+            <b>In conferma:</b> {list(wait)}. {wait.length === 1 ? 'È fatta' : 'Sono fatte'}, Microsoft {wait.length === 1 ? 'la mostra' : 'le mostra'} entro qualche minuto: il controllo è automatico.
+          </span>
+        </p>
+      )}
+      {late.length > 0 && (
+        <p className="pending pending--late" role="status">
+          <TriangleAlert size={14} />
+          <span>
+            <b>Non risulta ancora:</b> {list(late)}. Dopo 10 minuti Microsoft non {late.length === 1 ? 'la mostra' : 'le mostra'}: controlla in Entra, poi «Aggiorna».
+          </span>
+        </p>
+      )}
+    </>
   );
 }
