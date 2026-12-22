@@ -351,6 +351,7 @@ function createMockApi(): Api {
       },
       // la console finta non si chiude mai da sola
       onConsoleClosed: () => () => {},
+      onRemote: () => () => {},
     },
   };
 }

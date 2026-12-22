@@ -10,10 +10,12 @@ interface State {
   data: Record<string, TenantData | null>;
   progress: Record<string, TenantProgress | undefined>;
   syncing: Record<string, boolean>;
+  /** Aggiornamenti lanciati da altri nel portale: chi (lib/remote.ts). */
+  remote: Record<string, string>;
   summaries: Record<string, TenantSummary>;
 }
 
-let state: State = { data: {}, progress: {}, syncing: {}, summaries: {} };
+let state: State = { data: {}, progress: {}, syncing: {}, remote: {}, summaries: {} };
 const subs = new Set<() => void>();
 const set = (fn: (s: State) => State) => {
   state = fn(state);
@@ -26,6 +28,16 @@ api.events.onTenantProgress((p) => set((s) => ({ ...s, progress: { ...s.progress
 export function useTenant(): State {
   return useSyncExternalStore(subscribe, () => state);
 }
+
+export const isSyncingTenant = (id: string) => !!state.syncing[id];
+export const loadedTenants = () => Object.keys(state.data);
+/** Aggiornamento di un altro operatore: `by` null = finito; `id` null = nessuno in corso. */
+export const setRemoteTenant = (id: string | null, by: string | null) =>
+  set((s) => {
+    if (id === null) return { ...s, remote: {} };
+    const { [id]: _gone, ...others } = s.remote;
+    return by === null ? { ...s, remote: others, progress: { ...s.progress, [id]: undefined } } : { ...s, remote: { ...others, [id]: by } };
+  });
 
 export async function loadTenant(id: string) {
   const wasSyncing = !!state.syncing[id];

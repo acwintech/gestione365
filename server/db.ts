@@ -86,6 +86,10 @@ export class Store {
     if (!cols.includes('ruolo')) this.db.exec("ALTER TABLE operatori ADD COLUMN ruolo TEXT NOT NULL DEFAULT 'operator'");
   }
 
+  close(): void {
+    this.db.close();
+  }
+
   operators(): Operator[] {
     return this.db
       .prepare('SELECT upn, ruolo, aggiunto_da, aggiunto_il, ultimo_accesso FROM operatori ORDER BY upn')

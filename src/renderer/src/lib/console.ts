@@ -1,8 +1,9 @@
 // Stato della console per cliente, fuori da React: righe a schermo, cronologia dei comandi, stato della
 // sessione e l'azione guidata da aprire (dal pulsante «Sistema»). Cambiando scheda o cliente resta tutto.
 import { useSyncExternalStore } from 'react';
-import type { ConsoleRunResult, ConsoleStatus, ConsoleTable } from '@shared/types';
+import type { ConsoleClosed, ConsoleRunResult, ConsoleStatus, ConsoleTable } from '@shared/types';
 import { api } from './api';
+import { isPortal } from './portal';
 
 export type LineKind = 'cmd' | 'out' | 'err' | 'info' | 'warn' | 'ok' | 'table';
 export interface Line {
@@ -155,8 +156,18 @@ export function cancelPending(id: string) {
 
 export const printInfo = (id: string, text: string) => print(id, 'info', text);
 
+const CLOSED: Record<ConsoleClosed['by'], (p: ConsoleClosed) => string> = {
+  idle: (p) => `Sessione chiusa dopo ${p.minutes ?? 30} minuti di inattività`,
+  exited: () => 'La sessione PowerShell si è chiusa da sola',
+  room: () => 'Sessione chiusa per far posto alla Console di un altro cliente',
+  stopped: (p) => `Sessione chiusa da ${p.who ?? 'un altro operatore'}`,
+};
+
 // La sessione si è chiusa senza che l'abbia chiesto la vista: si dice, perché le variabili sono perse.
-api.events.onConsoleClosed(({ clientId, by }) => {
-  setStatus(clientId, { ...get(clientId).status, state: 'off' });
-  print(clientId, 'warn', `${by === 'idle' ? 'Sessione chiusa dopo 30 minuti di inattività' : 'La sessione PowerShell si è chiusa da sola'}: le variabili ($x = …) sono perse. Si riapre al prossimo comando.`);
+// Nel portale l'avviso arriva a tutti: chi quella Console non l'ha aperta non ha nulla da sapere.
+api.events.onConsoleClosed((p) => {
+  const c = get(p.clientId);
+  if (isPortal && c.status.state === 'off') return;
+  setStatus(p.clientId, { ...c.status, state: 'off' });
+  print(p.clientId, 'warn', `${CLOSED[p.by](p)}: le variabili ($x = …) sono perse. Si riapre al prossimo comando.`);
 });

@@ -7,6 +7,7 @@ import { PHASE_LABEL, GDAP_GROUP, inviteText, relationGroups, type RelationGroup
 import { CopyTextButton, Modal, Monogram } from '@/components/ui';
 import { useToast } from '@/components/toasts';
 import { day, relative } from '@/lib/format';
+import { settleUrl } from '@/lib/route';
 import { isPortal, useCan, OPEN_ADMIN } from '@/lib/portal';
 import { connectPartner, disconnectPartner, linkRelationship, loadPartner, loadRelationships, requestRelationship, usePartner } from '@/lib/partner';
 import { Stat } from './Mailboxes';
@@ -96,7 +97,7 @@ export function Gdap({ clients, onOpen }: Props) {
       errore: ['err', 'Microsoft non ha completato l’operazione: il motivo è nel registro del portale'],
     };
     if (text[q]) toast(...text[q]);
-    window.history.replaceState(null, '', window.location.pathname);
+    settleUrl();
   }, [toast]);
 
   if (p.status === undefined) return null;

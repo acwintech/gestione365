@@ -6,7 +6,7 @@
 // Questo file importa da src/: gira solo nella build (vite.server.config.ts), non con `node index.ts`.
 
 import { existsSync } from 'node:fs';
-import type { AppInfo, Client, ClientSummary, ConsoleMode, ConsoleRunResult, ConsoleStatus, TenantReportKind, GdapMember, GdapOverview, MyPartnerAccount, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds } from '@shared/types';
+import type { AppInfo, Client, ClientSummary, ConsoleMode, ConsoleRunResult, ConsoleStatus, TenantReportKind, GdapMember, GdapOverview, MyPartnerAccount, GdapRequestResult, MailboxReport, PartnerStatus, SyncProgress, TenantData, TenantProgress, TenantSummary, Thresholds, ConsoleClosed, RemoteEvent, RemoteSync } from '@shared/types';
 import { parseTenantInput } from '@core/clients';
 import { GDAP_GROUP, GDAP_NO_GLOBAL_ADMIN, memberProblem } from '@core/gdap';
 import type { ExoRaw, ExoTenantRaw, MailboxSnapshot, TenantSnapshot } from '@core/raw';
@@ -44,8 +44,11 @@ export interface Ctx {
   log(action: string, detail?: string): void;
 }
 
-/** Avanzamento degli aggiornamenti, inviato a tutti i browser collegati (/api/eventi). */
-export type Emit = (event: 'sync' | 'tenant', data: SyncProgress | TenantProgress) => void;
+/**
+ * Eventi per i browser collegati (/api/eventi): avanzamento degli aggiornamenti, dati cambiati, Console chiusa. A tutti,
+ * o solo a un utente (`to`), o a tutti tranne uno (`except`).
+ */
+export type Emit = (event: 'sync' | 'tenant' | 'dati' | 'console', data: SyncProgress | TenantProgress | RemoteEvent | ConsoleClosed, only?: { to?: string; except?: string }) => void;
 
 type Handler = (ctx: Ctx, ...args: never[]) => unknown;
 
@@ -136,6 +139,26 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     return c;
   }
 
+  // Quello che gli altri operatori devono sapere: aggiornamenti in corso, dati cambiati.
+  const syncs = new Map<string, RemoteSync>();
+  const changed = (what: 'client' | 'prices' | 'clients', clientId: string | null = null) => emit('dati', { kind: 'changed', what, clientId });
+  /** Un aggiornamento visto da tutti: inizio e fine, comunque finisca. */
+  async function announced<T>(ctx: Ctx, clientId: string, kind: RemoteSync['kind'], fn: () => Promise<T>): Promise<T> {
+    const sync: RemoteSync = { clientId, kind, by: ctx.user.name || ctx.user.upn };
+    const key = `${kind}|${clientId}`;
+    let ok = false;
+    syncs.set(key, sync);
+    emit('dati', { kind: 'start', sync });
+    try {
+      const r = await fn();
+      ok = true;
+      return r;
+    } finally {
+      syncs.delete(key);
+      emit('dati', { kind: 'end', sync, ok });
+    }
+  }
+
   // PowerShell pesa ~150 MB a processo: al massimo due insieme nel container.
   let pwshRunning = 0;
   const pwshQueue: (() => void)[] = [];
@@ -167,11 +190,25 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
   const consoles = new Map<string, ConsoleSession>();
   const consoleStarting = new Map<string, Promise<ConsoleSession>>();
   const consoleUsed = new Map<string, number>();
+  /** Chi vede la sessione: tutti se è dell'account di servizio, solo l'utente se è la sua. */
+  const consoleSeen = new Map<string, { clientId: string; to?: string }>();
   const editUntil = new Map<string, number>();
   /** La sessione è dell'account con cui si collega: l'account di servizio per i clienti GDAP, l'utente sul tenant WinTech. */
   const consoleKey = (ctx: Ctx, c: ClientRecord) => `${c.id}|${exoUpn(ctx, c).toLowerCase()}`;
   const editKey = (ctx: Ctx, c: ClientRecord) => `${c.id}|${ctx.user.upn.toLowerCase()}`;
   const modeOf = (ctx: Ctx, c: ClientRecord): ConsoleMode => ((editUntil.get(editKey(ctx, c)) ?? 0) > Date.now() ? 'edit' : 'read');
+
+  /** Sessione chiusa senza che chi guarda l'abbia chiesto: la vista lo dice, perché le variabili sono perse. */
+  function sayClosed(k: string, by: ConsoleClosed['by'], extra: { who?: string; except?: string } = {}) {
+    const seen = consoleSeen.get(k);
+    if (!seen) return;
+    consoleSeen.delete(k);
+    emit(
+      'console',
+      { clientId: seen.clientId, by, ...(by === 'idle' ? { minutes: CONSOLE_IDLE_MS / 60_000 } : {}), ...(extra.who ? { who: extra.who } : {}) },
+      { ...(seen.to ? { to: seen.to } : {}), ...(extra.except ? { except: extra.except } : {}) },
+    );
+  }
 
   function consoleStatus(ctx: Ctx, c: ClientRecord): ConsoleStatus {
     const k = consoleKey(ctx, c);
@@ -193,6 +230,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     const [k, s] = idle[0]!;
     s.close();
     consoles.delete(k);
+    sayClosed(k, 'room');
   }
 
   async function openConsole(ctx: Ctx, c: ClientRecord): Promise<ConsoleSession> {
@@ -208,13 +246,15 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         pwsh,
         token,
         exoAccount(ctx, c),
-        () => {
+        (by) => {
           if (consoles.get(k) === s) consoles.delete(k);
+          if (by) sayClosed(k, by);
         },
         CONSOLE_IDLE_MS,
       );
       await s.ready;
       consoles.set(k, s);
+      consoleSeen.set(k, { clientId: c.id, ...(viaService(c) ? {} : { to: ctx.user.upn }) });
       consoleUsed.set(k, Date.now());
       return s;
     })();
@@ -369,14 +409,18 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const tenantId = await tenantOf(String(tenant ?? ''));
         const c = data.addClient(clean);
         ctx.log('cliente aggiunto', `${clean} · ${tenantId}`);
-        return toPublic(data.updateClient(c.id, { tenantId }));
+        const added = toPublic(data.updateClient(c.id, { tenantId }));
+        changed('clients');
+        return added;
       },
       rename: (ctx: Ctx, id: string, name: string) => {
         const c = client(id, true);
         const clean = String(name ?? '').trim();
         if (!clean) throw new Error('Il nome del cliente è obbligatorio');
         ctx.log('cliente rinominato', `${c.name} → ${clean}`);
-        return toPublic(data.updateClient(c.id, { name: clean }));
+        const renamed = toPublic(data.updateClient(c.id, { name: clean }));
+        changed('clients');
+        return renamed;
       },
       remove: (ctx: Ctx, id: string) => {
         admin(ctx);
@@ -385,6 +429,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         data.removeClient(c.id);
         reports.delete(c.id);
         ctx.log('cliente rimosso', c.name);
+        changed('clients');
         return true as const;
       },
       login: async (ctx: Ctx, id: string) => {
@@ -410,6 +455,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const r = data.setThresholds(c.id, custom ? t : null);
         reports.delete(c.id);
         ctx.log(custom ? 'soglie modificate' : 'soglie predefinite', c.name);
+        changed('client', c.id);
         return toPublic(r);
       },
       // Un Amministratore globale nel tenant del cliente, come nell'app Mac. Con GDAP non si può: i 10 ruoli del modello
@@ -465,6 +511,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         data.accept(c.id, key, fp, text);
         reports.delete(c.id);
         ctx.log('segnalazione accettata', `${c.name} · ${key}`);
+        changed('client', c.id);
         return true as const;
       },
       unaccept: (ctx: Ctx, clientId: string, key: string) => {
@@ -472,6 +519,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         data.unaccept(c.id, String(key));
         reports.delete(c.id);
         ctx.log('accettazione tolta', `${c.name} · ${key}`);
+        changed('client', c.id);
         return true as const;
       },
     },
@@ -485,28 +533,30 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         if (running.has(c.id)) throw new Error('Aggiornamento già in corso per questo cliente');
         if (!existsSync(pwsh.pwsh)) throw new Error('PowerShell non è installato nel server');
         const send = (p: Omit<SyncProgress, 'clientId'>) => emit('sync', { ...p, clientId: c.id });
-        const ac = new AbortController();
-        running.set(c.id, ac);
-        const started = Date.now();
-        try {
-          send({ phase: 'token', done: 0, total: 0, current: '' });
-          const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokenFor(ctx, c, EXO_SCOPES), graphToken(ctx, c)]));
-          const [exo, graph] = await Promise.all([
-            withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoAccount(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
-            collectGraph(graphTok, ac.signal),
-          ]);
-          send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
-          const snap: MailboxSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, exo, graph };
-          data.addSnapshot(c.id, 'mailboxes', snap.takenAt, snap.durationMs, snap);
-          if (c.status !== 'collegato') data.updateClient(c.id, { status: 'collegato', lastError: undefined });
-          ctx.log('aggiornamento caselle', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s`);
-          return latestReport(c.id)!;
-        } catch (e) {
-          ctx.log('aggiornamento caselle non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
-          throw e;
-        } finally {
-          running.delete(c.id);
-        }
+        return announced(ctx, c.id, 'mailboxes', async () => {
+          const ac = new AbortController();
+          running.set(c.id, ac);
+          const started = Date.now();
+          try {
+            send({ phase: 'token', done: 0, total: 0, current: '' });
+            const [exoToken, graphTok] = await withAuth(c, () => Promise.all([tokenFor(ctx, c, EXO_SCOPES), graphToken(ctx, c)]));
+            const [exo, graph] = await Promise.all([
+              withPwsh(() => runScript<ExoRaw>(pwsh, 'mailboxes.ps1', exoToken, exoAccount(ctx, c), (p) => send(p as Omit<SyncProgress, 'clientId'>), ac.signal)),
+              collectGraph(graphTok, ac.signal),
+            ]);
+            send({ phase: 'salvataggio', done: 0, total: 0, current: '' });
+            const snap: MailboxSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, exo, graph };
+            data.addSnapshot(c.id, 'mailboxes', snap.takenAt, snap.durationMs, snap);
+            if (c.status !== 'collegato') data.updateClient(c.id, { status: 'collegato', lastError: undefined });
+            ctx.log('aggiornamento caselle', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s`);
+            return latestReport(c.id)!;
+          } catch (e) {
+            ctx.log('aggiornamento caselle non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
+            throw e;
+          } finally {
+            running.delete(c.id);
+          }
+        });
       },
       cancel: (_ctx: Ctx, id: string) => {
         running.get(client(id).id)?.abort();
@@ -536,44 +586,46 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const c = client(id);
         if (runningTenant.has(c.id)) throw new Error('Aggiornamento già in corso per questo cliente');
         const send = (phase: TenantProgress['phase']) => emit('tenant', { clientId: c.id, phase });
-        const ac = new AbortController();
-        runningTenant.set(c.id, ac);
-        const started = Date.now();
-        try {
-          send('token');
-          const graphTok = await withAuth(c, () => graphToken(ctx, c));
-          send('lettura');
-          // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
-          const exoRun = existsSync(pwsh.pwsh)
-            ? tokenFor(ctx, c, EXO_SCOPES)
-                .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoAccount(ctx, c), () => {}, ac.signal)))
-                .then(
-                  (exo) => ({ exo, error: null }),
-                  (e: Error) => ({ exo: null, error: e.message }),
-                )
-            : Promise.resolve({ exo: null, error: 'PowerShell non è installato nel server' });
-          const [graph, { exo, error: exoError }] = await Promise.all([collectTenantGraph(graphTok, ac.signal), exoRun]);
-          if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
-          if (!exo && !graph.org && !graph.users && !graph.skus) throw new Error(`Nessun dato letto: ${graph.errors[0]?.message ?? exoError ?? 'errore sconosciuto'}`);
+        return announced(ctx, c.id, 'tenant', async () => {
+          const ac = new AbortController();
+          runningTenant.set(c.id, ac);
+          const started = Date.now();
+          try {
+            send('token');
+            const graphTok = await withAuth(c, () => graphToken(ctx, c));
+            send('lettura');
+            // Exchange è facoltativo, come nell'app Mac: se non risponde restano Graph e DNS.
+            const exoRun = existsSync(pwsh.pwsh)
+              ? tokenFor(ctx, c, EXO_SCOPES)
+                  .then((token) => withPwsh(() => runScript<ExoTenantRaw>(pwsh, 'tenant.ps1', token, exoAccount(ctx, c), () => {}, ac.signal)))
+                  .then(
+                    (exo) => ({ exo, error: null }),
+                    (e: Error) => ({ exo: null, error: e.message }),
+                  )
+              : Promise.resolve({ exo: null, error: 'PowerShell non è installato nel server' });
+            const [graph, { exo, error: exoError }] = await Promise.all([collectTenantGraph(graphTok, ac.signal), exoRun]);
+            if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
+            if (!exo && !graph.org && !graph.users && !graph.skus) throw new Error(`Nessun dato letto: ${graph.errors[0]?.message ?? exoError ?? 'errore sconosciuto'}`);
 
-          send('dns');
-          const technical = /\.onmicrosoft\.com$/i;
-          const domains = graph.domains ? graph.domains.filter((d) => d.verified && d.email).map((d) => d.name) : (exo?.acceptedDomains ?? []);
-          const dns = await checkDomains(domains.filter((d) => !technical.test(d)));
-          if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
+            send('dns');
+            const technical = /\.onmicrosoft\.com$/i;
+            const domains = graph.domains ? graph.domains.filter((d) => d.verified && d.email).map((d) => d.name) : (exo?.acceptedDomains ?? []);
+            const dns = await checkDomains(domains.filter((d) => !technical.test(d)));
+            if (ac.signal.aborted) throw new Error('Aggiornamento annullato');
 
-          send('salvataggio');
-          const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
-          data.addSnapshot(c.id, 'tenant', snap.takenAt, snap.durationMs, snap);
-          if (c.status !== 'collegato') data.updateClient(c.id, { status: 'collegato', lastError: undefined });
-          ctx.log('aggiornamento licenze e tenant', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s${exoError ? ' · Exchange: ' + exoError.slice(0, 120) : ''}`);
-          return tenantData(c.id)!;
-        } catch (e) {
-          ctx.log('aggiornamento licenze e tenant non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
-          throw e;
-        } finally {
-          runningTenant.delete(c.id);
-        }
+            send('salvataggio');
+            const snap: TenantSnapshot = { takenAt: new Date().toISOString(), durationMs: Date.now() - started, graph, exo, exoError, dns };
+            data.addSnapshot(c.id, 'tenant', snap.takenAt, snap.durationMs, snap);
+            if (c.status !== 'collegato') data.updateClient(c.id, { status: 'collegato', lastError: undefined });
+            ctx.log('aggiornamento licenze e tenant', `${c.name} · ${Math.round((Date.now() - started) / 1000)} s${exoError ? ' · Exchange: ' + exoError.slice(0, 120) : ''}`);
+            return tenantData(c.id)!;
+          } catch (e) {
+            ctx.log('aggiornamento licenze e tenant non riuscito', `${c.name} · ${(e as Error).message.slice(0, 160)}`);
+            throw e;
+          } finally {
+            runningTenant.delete(c.id);
+          }
+        });
       },
       cancel: (_ctx: Ctx, id: string) => {
         runningTenant.get(client(id).id)?.abort();
@@ -591,6 +643,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         if (typeof part !== 'string' || !part.trim()) throw new Error('Abbonamento non valido');
         if (price !== null && !(typeof price === 'number' && Number.isFinite(price) && price >= 0)) throw new Error('Il prezzo deve essere un numero, zero o più');
         data.setPrice(part, price);
+        changed('prices');
         ctx.log(price === null ? 'prezzo tolto' : 'prezzo impostato', `${part}${price === null ? '' : ` · ${price} €`}`);
         return true as const;
       },
@@ -738,6 +791,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
         const k = consoleKey(ctx, c);
         consoles.get(k)?.close();
         consoles.delete(k);
+        sayClosed(k, 'stopped', { who: ctx.user.name || ctx.user.upn, except: ctx.user.upn });
         return consoleStatus(ctx, c);
       },
       log: (_ctx: Ctx, id: string) => data.consoleLog(client(id).id),
@@ -821,6 +875,7 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     try {
       const linked = await connectGdap(ctx, c);
       ctx.log('relazione GDAP collegata', c.name);
+      changed('clients');
       return linked;
     } catch (e) {
       ctx.log('collegamento GDAP non riuscito', `${c.name} · ${(e as Error).message.slice(0, 200)}`);
@@ -958,7 +1013,21 @@ export function createHandlers(opts: { data: DataStore; tokens: Tokens; service:
     }
   }
 
-  return { handlers, consentGiven, consentFailed };
+  return {
+    handlers,
+    consentGiven,
+    consentFailed,
+    /** Gli aggiornamenti in corso, per chi si collega adesso. */
+    running: () => [...syncs.values()],
+    /** Spegnimento: annulla gli aggiornamenti (letture, si rilanciano). */
+    stopUpdates: () => {
+      for (const ac of [...running.values(), ...runningTenant.values()]) ac.abort();
+    },
+    /** Spegnimento: chiude le sessioni della Console. */
+    closeConsoles: () => {
+      for (const s of consoles.values()) s.close();
+    },
+  };
 }
 
 export type Handlers = ReturnType<typeof createHandlers>['handlers'];

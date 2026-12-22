@@ -2,7 +2,7 @@
 // Restano nel browser solo le cose del browser: tema e dimensione del testo (localStorage), login e consenso
 // (redirect), portali Microsoft (nuova scheda), CSV (download), avanzamento degli aggiornamenti (EventSource).
 
-import type { Api, Client, MailboxReport, MyPartnerAccount, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
+import type { Api, Client, ConsoleClosed, RemoteEvent, MailboxReport, MyPartnerAccount, Portal, Result, SyncProgress, TenantProgress, Theme } from '@shared/types';
 import { mailboxesCsv } from '@core/csv';
 import { aoboUrl, isPortalUrl } from '@core/portals';
 import { NO_PARTNER_ACCOUNT } from '@core/gdap';
@@ -38,10 +38,14 @@ async function pdfDownload(group: 'mailboxes' | 'tenant', args: unknown[]): Prom
 function progressEvents() {
   const sync = new Set<(p: SyncProgress) => void>();
   const tenant = new Set<(p: TenantProgress) => void>();
+  const closed = new Set<(p: ConsoleClosed) => void>();
+  const remote = new Set<(e: RemoteEvent) => void>();
   let source: EventSource | null = null;
   const ensure = () => {
     if (source) return;
     source = new EventSource('/api/eventi');
+    source.addEventListener('console', (e) => closed.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as ConsoleClosed)));
+    source.addEventListener('dati', (e) => remote.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as RemoteEvent)));
     source.addEventListener('sync', (e) => sync.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as SyncProgress)));
     source.addEventListener('tenant', (e) => tenant.forEach((cb) => cb(JSON.parse((e as MessageEvent).data) as TenantProgress)));
   };
@@ -56,13 +60,25 @@ function progressEvents() {
       tenant.add(cb);
       return () => void tenant.delete(cb);
     },
+    onClosed(cb: (p: ConsoleClosed) => void) {
+      ensure();
+      closed.add(cb);
+      return () => void closed.delete(cb);
+    },
+    onRemote(cb: (e: RemoteEvent) => void) {
+      ensure();
+      remote.add(cb);
+      return () => void remote.delete(cb);
+    },
   };
 }
 
 export function createPortalApi(): Api {
   let theme = (stored.get('theme') as Theme | null) ?? 'system';
-  const size = Number(stored.get('textSize')) || PORTAL_DEFAULT_TEXT_SIZE;
-  let textSize = (PORTAL_TEXT_SIZES as readonly number[]).includes(size) ? size : PORTAL_DEFAULT_TEXT_SIZE;
+  // sul telefono si parte da 1: ingrandito, lo spazio non basterebbe (stessa regola in server/public/theme.js)
+  const initial = window.innerWidth < 640 ? 1 : PORTAL_DEFAULT_TEXT_SIZE;
+  const size = Number(stored.get('textSize')) || initial;
+  let textSize = (PORTAL_TEXT_SIZES as readonly number[]).includes(size) ? size : initial;
   applyZoom(textSize);
 
   const portals = new Map<string, Portal[]>(); // per aprire un portale senza aspettare la rete (blocco dei popup)
@@ -201,7 +217,8 @@ export function createPortalApi(): Api {
     events: {
       onSyncProgress: events.onSync,
       onTenantProgress: events.onTenant,
-      onConsoleClosed: () => () => {}, // la console nel portale non c'è ancora
+      onConsoleClosed: events.onClosed,
+      onRemote: events.onRemote,
     },
   };
 }

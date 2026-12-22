@@ -169,11 +169,37 @@ export interface ConsoleLogEntry {
   /** I cmdlet che modificavano; vuoto = solo lettura. null = registrato prima che il registro li tenesse. */
   writes: string[] | null;
 }
-/** La sessione di un cliente si è chiusa da sola: per inattività, o perché PowerShell è finito. */
+/**
+ * La sessione di un cliente si è chiusa senza che l'abbia chiesto chi guarda: per inattività, o perché PowerShell è
+ * finito. Nel portale anche per far posto a un'altra (`room`), o perché l'ha chiusa un altro operatore (`stopped`).
+ */
 export interface ConsoleClosed {
   clientId: string;
-  by: 'idle' | 'exited';
+  by: 'idle' | 'exited' | 'room' | 'stopped';
+  /** Per `idle`: dopo quanti minuti senza comandi. */
+  minutes?: number;
+  /** Per `stopped`: chi l'ha chiusa. */
+  who?: string;
 }
+
+/** Un aggiornamento in corso sul server del portale, e chi l'ha lanciato. */
+export interface RemoteSync {
+  clientId: string;
+  kind: 'mailboxes' | 'tenant';
+  by: string;
+}
+
+/**
+ * Solo nel portale: cosa succede ai dati per mano di chiunque sia collegato, noi compresi.
+ * - `snapshot`: gli aggiornamenti in corso, al collegamento;
+ * - `start` / `end`: un aggiornamento iniziato o finito (`ok`: ci sono dati nuovi);
+ * - `changed`: accettazioni o soglie di un cliente, prezzi (`clientId` null: tutti), elenco dei clienti.
+ */
+export type RemoteEvent =
+  | { kind: 'snapshot'; running: RemoteSync[] }
+  | { kind: 'start'; sync: RemoteSync }
+  | { kind: 'end'; sync: RemoteSync; ok: boolean }
+  | { kind: 'changed'; what: 'client' | 'prices' | 'clients'; clientId: string | null };
 
 export interface Api {
   app: {
@@ -298,5 +324,7 @@ export interface Api {
     onSyncProgress(cb: (p: SyncProgress) => void): () => void;
     onTenantProgress(cb: (p: TenantProgress) => void): () => void;
     onConsoleClosed(cb: (p: ConsoleClosed) => void): () => void;
+    /** Solo nel portale (più operatori insieme): nell'app Mac non arriva nulla. */
+    onRemote(cb: (e: RemoteEvent) => void): () => void;
   };
 }

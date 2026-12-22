@@ -89,6 +89,8 @@ const api: Api = {
       ipcRenderer.on('console:closed', fn);
       return () => ipcRenderer.removeListener('console:closed', fn);
     },
+    // un solo operatore: nessun altro cambia i dati
+    onRemote: () => () => {},
   },
 };
 

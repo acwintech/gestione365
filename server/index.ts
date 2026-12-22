@@ -10,6 +10,8 @@ import { allowed, csrfOk, csrfToken, normalizeUpn, roleOf, rpcNeeds, ROLE_LABEL,
 import { loadConfig, loadPartnerConfig } from './config.ts';
 import { PARTNER_CONSENT_SCOPES, RENEW_EVERY_MS, SERVICE_LOGIN_SCOPES, ServiceAccount } from './partner.ts';
 import { Store, USER_ROLES, type UserRole } from './db.ts';
+import { assetCache, packAssets, pickEncoding } from './assets.ts';
+import { PAGE_PATHS, returnPath } from './paths.ts';
 import { deniedPage, loginPage, type Notice } from './pages.ts';
 import { cookie, parseCookies, sign, verify, type LoginFlow, type SessionUser } from './session.ts';
 import { LOGIN_SCOPES, Tokens } from './tokens.ts';
@@ -58,16 +60,18 @@ const partnerCfg = loadPartnerConfig();
 const service = partnerCfg ? new ServiceAccount(cfg, partnerCfg, store) : null;
 const crypto = new CryptoProvider();
 
-// Avanzamento degli aggiornamenti: a tutti i browser collegati (Server-Sent Events su /api/eventi).
-const listeners = new Set<Response>();
-const emit: Emit = (event, data) => {
-  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of listeners) res.write(msg);
+// Avanzamento degli aggiornamenti e modifiche degli altri operatori: a tutti i browser collegati (Server-Sent Events
+// su /api/eventi), o solo a chi serve (`to`, `except`: upn dell'utente del portale).
+const listeners = new Map<Response, string>();
+const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const emit: Emit = (event, data, only = {}) => {
+  const msg = sse(event, data);
+  for (const [res, upn] of listeners) if ((!only.to || only.to === upn) && only.except !== upn) res.write(msg);
 };
 
 // PowerShell nel container (deploy/Dockerfile); in sviluppo quello di `npm run fetch-pwsh` (vedi .env.example).
 const data = new DataStore(cfg.dataDir);
-const { handlers, consentGiven, consentFailed } = createHandlers({
+const { handlers, consentGiven, consentFailed, running, stopUpdates, closeConsoles } = createHandlers({
   data,
   tokens,
   service,
@@ -103,7 +107,22 @@ app.use((_req, res, next) => {
   next();
 });
 
-app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: '1h', index: false }));
+// richieste in corso, tranne il flusso degli eventi: allo spegnimento si aspetta che finiscano (vedi in fondo)
+let inFlight = 0;
+let draining = false;
+app.use((req, res, next) => {
+  if (req.path !== '/api/eventi') {
+    inFlight++;
+    res.once('close', () => inFlight--);
+  }
+  next();
+});
+
+/** Il «no-store» qui sopra vale per pagine e dati: i file fissi hanno la loro durata, che express.static mette solo se manca. */
+app.use(
+  '/static',
+  express.static(path.join(ROOT, 'public'), { maxAge: '1h', index: false, setHeaders: (res) => void res.setHeader('Cache-Control', 'public, max-age=3600') }),
+);
 
 app.get('/healthz', (_req, res) => {
   res.type('text/plain').send('ok');
@@ -120,7 +139,7 @@ if (service) {
   setInterval(() => void service.renew(log), RENEW_EVERY_MS).unref();
 }
 
-const login = (notice?: Notice): string => loginPage(web.loginCss, notice);
+const login = (notice?: Notice, next?: string | null): string => loginPage(web.loginCss, notice, next);
 
 function sessionOf(req: Request): { user: SessionUser; expiresAt: Date } | null {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
@@ -145,10 +164,10 @@ function authOf(req: Request): Authed | null {
   return role ? { user: s.user, role, expiresAt: s.expiresAt } : null;
 }
 
-app.get('/', (req, res) => {
+app.get(PAGE_PATHS, (req, res) => {
   const s = sessionOf(req);
   if (!s) {
-    res.type('html').send(login(req.query.uscito ? { kind: 'ok', text: 'Sei uscito dal portale.' } : undefined));
+    res.type('html').send(login(req.query.uscito ? { kind: 'ok', text: 'Sei uscito dal portale.' } : undefined, returnPath(req.path)));
     return;
   }
   if (!authOf(req)) {
@@ -159,13 +178,23 @@ app.get('/', (req, res) => {
 });
 
 // file dell'interfaccia: script e stili solo a chi è entrato; foglio e caratteri delle pagine di accesso a tutti
+const packed = packAssets(path.join(WEB_DIR, 'assets'));
 app.use(
   '/assets',
   (req, res, next) => {
-    if (isPublicAsset(req.path.replace(/^\//, '')) || authOf(req)) return next();
-    res.status(401).type('text/plain').send('Accesso richiesto');
+    const file = req.path.replace(/^\//, '');
+    const open = isPublicAsset(file);
+    if (!open && !authOf(req)) return void res.status(401).type('text/plain').send('Accesso richiesto');
+    res.locals.cache = assetCache(open);
+    const p = packed.get(file);
+    if (p) res.vary('Accept-Encoding');
+    const enc = p && (req.method === 'GET' || req.method === 'HEAD') ? pickEncoding(req.get('accept-encoding')) : null;
+    if (!p || !enc) return next();
+    res.set({ 'Content-Type': p.type, 'Content-Encoding': enc, ETag: p.etag, 'Cache-Control': assetCache(open) });
+    res.send(p[enc]); // 304 e HEAD li gestisce Express
   },
-  express.static(path.join(WEB_DIR, 'assets'), { maxAge: '30d', immutable: true, index: false }),
+  // la durata si mette solo quando il file c'è: un 404 (file di una build di prima) resta «no-store»
+  express.static(path.join(WEB_DIR, 'assets'), { index: false, setHeaders: (res) => void res.setHeader('Cache-Control', (res as Response).locals.cache as string) }),
 );
 
 // vecchio indirizzo della pagina degli utenti: ora è una finestra dell'interfaccia
@@ -264,6 +293,8 @@ api.delete('/utenti/:upn', (req, res) => {
   res.json(usersView());
 });
 
+const RESTARTING = 'Il portale si sta riavviando: riprova tra un minuto';
+
 // L'interfaccia `Api` dell'app (handlers.ts). Tutte POST, tutte col token anti-CSRF.
 api.post('/rpc/:group/:method', async (req, res) => {
   const a = apiAuth(req, res);
@@ -281,19 +312,30 @@ api.post('/rpc/:group/:method', async (req, res) => {
     res.json({ ok: false, error: `Con il ruolo «${ROLE_LABEL[a.role]}» non puoi farlo: serve «${ROLE_LABEL[need]}». I ruoli li dà un amministratore del portale.` });
     return;
   }
+  if (draining) {
+    res.json({ ok: false, error: RESTARTING });
+    return;
+  }
   const ctx: Ctx = { user: a.user, role: a.role, log: (action, detail = '') => store.log(a.user.upn, action, detail) };
   const args = (req.body as { args?: unknown } | undefined)?.args ?? [];
-  const r = await dispatch(handlers as unknown as HandlerTable, String(req.params.group), String(req.params.method), ctx, args);
+  // contata anche da qui: chi chiude la scheda a metà di una scrittura chiude la richiesta, ma la scrittura continua
+  inFlight++;
+  const r = await dispatch(handlers as unknown as HandlerTable, String(req.params.group), String(req.params.method), ctx, args).finally(() => inFlight--);
+  // fermato dallo spegnimento, non da chi l'ha lanciato: va detto (un annullamento voluto l'interfaccia lo tace)
+  if (!r.ok && draining && r.error === 'Aggiornamento annullato') r.error = RESTARTING;
   if (!r.ok) log('rpc_error', { upn: a.user.upn, fn: `${req.params.group}.${req.params.method}`, error: r.error.slice(0, 200) });
   res.json(r);
 });
 
 api.get('/eventi', (req, res) => {
-  if (!apiAuth(req, res)) return;
+  const a = apiAuth(req, res);
+  if (!a) return;
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
   res.write(': collegato\n\n');
-  listeners.add(res);
+  // chi apre il portale a metà di un aggiornamento (o si ricollega) sa subito quali sono in corso
+  res.write(sse('dati', { kind: 'snapshot', running: running() }));
+  listeners.set(res, a.user.upn);
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
   req.on('close', () => {
     clearInterval(ping);
@@ -308,10 +350,11 @@ app.use('/api', api);
 
 // --- login con Microsoft ---
 
-app.get('/login', async (_req, res, next) => {
+app.get('/login', async (req, res, next) => {
   try {
     const { verifier, challenge } = await crypto.generatePkceCodes();
-    const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: crypto.createNewGuid(), verifier };
+    const back = returnPath(req.query.dopo);
+    const flow: LoginFlow = { state: crypto.createNewGuid(), nonce: crypto.createNewGuid(), verifier, ...(back ? { next: back } : {}) };
     const url = await tokens.client().getAuthCodeUrl({
       scopes: LOGIN_SCOPES,
       redirectUri: REDIRECT_URI,
@@ -455,7 +498,7 @@ app.get('/auth/callback', async (req, res, next) => {
       clearLogin,
       cookie(SESSION_COOKIE, sign(cfg.sessionSecret, user, SESSION_TTL), { secure, maxAgeSec: SESSION_TTL / 1000 }),
     ]);
-    res.redirect('/');
+    res.redirect(returnPath(flow.next) ?? '/');
   } catch (e) {
     next(e);
   }
@@ -553,4 +596,28 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).type('html').send(login({ kind: 'err', text: 'Errore imprevisto. Riprova tra poco.' }));
 });
 
-app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length }));
+const server = app.listen(cfg.port, () => log('start', { port: cfg.port, baseUrl: cfg.baseUrl, admins: cfg.adminUsers.size, operators: store.operators().length }));
+
+// --- spegnimento (docker stop, deploy) ---
+// Una scrittura su un tenant non si taglia a metà: si rifiutano le richieste nuove, si annullano gli aggiornamenti (sono
+// letture: si rilanciano) e si aspetta che il resto finisca. Docker aspetta `stop_grace_period` (deploy/docker-compose.yml),
+// che deve restare più lungo di DRAIN_MS.
+const DRAIN_MS = 75_000;
+async function shutdown(signal: string): Promise<void> {
+  if (draining) return;
+  draining = true;
+  const started = Date.now();
+  log('stop', { signal, inFlight });
+  stopUpdates();
+  while (inFlight > 0 && Date.now() - started < DRAIN_MS) await new Promise((r) => setTimeout(r, 100));
+  closeConsoles();
+  for (const res of listeners.keys()) res.end();
+  server.close();
+  server.closeAllConnections();
+  data.close();
+  store.close();
+  log('stopped', { ms: Date.now() - started, interrupted: inFlight });
+  process.exit(0);
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

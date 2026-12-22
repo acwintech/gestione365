@@ -4,6 +4,7 @@ import type { Accepted } from '@shared/types';
 import { NOTE_MAX } from '@core/accept';
 import { api } from '@/lib/api';
 import { onDay } from '@/lib/format';
+import { useCan } from '@/lib/portal';
 import { reloadClient } from '@/lib/tenant';
 import { Modal } from './ui';
 import { useToast } from './toasts';
@@ -27,9 +28,11 @@ export function Accept({ clientId, item, what }: Props) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // nel portale accettare è degli operatori: chi è in sola lettura vede la nota, non i tasti
+  const canWork = useCan('operator');
 
   if (!item.accepted)
-    return (
+    return !canWork ? null : (
       <>
         <button className="accept__btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
           Accetta…
@@ -50,9 +53,11 @@ export function Accept({ clientId, item, what }: Props) {
   return (
     <span className="accept">
       Accettato {onDay('il', item.accepted.at)} — {item.accepted.note}
-      <button className="accept__btn" onClick={reopen} disabled={busy}>
-        Riapri
-      </button>
+      {canWork && (
+        <button className="accept__btn" onClick={reopen} disabled={busy}>
+          Riapri
+        </button>
+      )}
     </span>
   );
 }

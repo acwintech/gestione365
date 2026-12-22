@@ -3,6 +3,7 @@ import { ChevronRight, CircleDashed, Info } from 'lucide-react';
 import type { CellStatus, Check, Client, DnsCell, DomainRow, SecureScore } from '@shared/types';
 import { CHECK_GROUPS, CHECK_STATUS_LABEL } from '@core/tenant';
 import { loadTenant, useTenant } from '@/lib/tenant';
+import { useKept } from '@/lib/view-state';
 import { Accept } from '@/components/Accept';
 import { SevIcon, Stat } from './Mailboxes';
 import { TenantNeverSynced, TenantToolbar } from './Licenses';
@@ -15,8 +16,12 @@ function StatusIcon({ status, size = 14 }: { status: CellStatus; size?: number }
   return <SevIcon sev={status} size={size} />;
 }
 
+/** Cosa si vede: ciò che è da sistemare o migliorare, i controlli non letti, o tutto. */
+type Show = 'open' | 'nd' | 'all';
+
 export function Tenant({ client }: { client: Client }) {
   const data = useTenant().data[client.id];
+  const [show, setShow] = useKept<Show>(`ten:${client.id}:show`, 'open');
   useEffect(() => {
     if (data === undefined) void loadTenant(client.id);
   }, [client.id, data]);
@@ -31,6 +36,14 @@ export function Tenant({ client }: { client: Client }) {
   const total = t.checks.length;
   // DKIM da attivare: il primo dominio di posta con la firma non in regola (il pulsante «Sistema» lo propone)
   const dkimDomain = t.domains.find((d) => d.dns && (d.dns.dkim.status === 'crit' || d.dns.dkim.status === 'warn'))?.name;
+
+  // le accettate con nota non sono più da sistemare: si ritrovano in «Tutti»
+  const isOpen = (c: Check) => (c.status === 'crit' || c.status === 'warn') && !c.accepted;
+  const open = t.checks.filter(isOpen).length;
+  // se non c'è nulla da mostrare il filtro non vale: meglio tutti i controlli che una pagina vuota
+  const view: Show = (show === 'open' && !open) || (show === 'nd' && !s.nd) ? 'all' : show;
+  const visible = (c: Check) => view === 'all' || (view === 'nd' ? c.status === 'nd' : isOpen(c));
+  const dnsOpen = t.domains.some((d) => d.dns && DNS_KEYS.some((k) => d.dns![k].status === 'crit' || d.dns![k].status === 'warn'));
 
   return (
     <>
@@ -64,9 +77,26 @@ export function Tenant({ client }: { client: Client }) {
         <Stat i={4} label="Non letti" value={String(s.nd)} empty={!s.nd} note={s.nd ? 'il motivo è accanto a ognuno' : 'tutti i controlli letti'} />
       </section>
 
+      <div className="filters">
+        <div className="segmented" role="group" aria-label="Filtra i controlli">
+          {(
+            [
+              ['open', 'Da sistemare e migliorare', open],
+              ...(s.nd ? [['nd', 'Non letti', s.nd] as [Show, string, number]] : []),
+              ['all', 'Tutti', total],
+            ] as [Show, string, number][]
+          ).map(([k, label, n]) => (
+            <button key={k} aria-pressed={view === k} onClick={() => setShow(k)} disabled={!n}>
+              {label} <span className="seg-count">{n}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {CHECK_GROUPS.map((g) => {
-        const checks = t.checks.filter((c) => c.group === g.key);
-        if (!checks.length) return null;
+        const checks = t.checks.filter((c) => c.group === g.key && visible(c));
+        const domains = g.key === 'posta' && t.domains.length > 0 && (view === 'all' || (view === 'open' && dnsOpen));
+        if (!checks.length && !domains) return null;
         // i controlli accettati con nota restano in elenco ma non contano
         const crit = checks.filter((c) => c.status === 'crit' && !c.accepted).length;
         const warn = checks.filter((c) => c.status === 'warn' && !c.accepted).length;
@@ -81,12 +111,14 @@ export function Tenant({ client }: { client: Client }) {
                 {!crit && !warn && `${checks.length} ${checks.length === 1 ? 'controllo' : 'controlli'}`}
               </span>
             </div>
-            <ul className="card checks">
-              {checks.map((c) => (
-                <CheckRow key={c.id} clientId={client.id} check={c} dkimDomain={dkimDomain} />
-              ))}
-            </ul>
-            {g.key === 'posta' && t.domains.length > 0 && <Domains domains={t.domains} />}
+            {checks.length > 0 && (
+              <ul className="card checks">
+                {checks.map((c) => (
+                  <CheckRow key={c.id} clientId={client.id} check={c} dkimDomain={dkimDomain} />
+                ))}
+              </ul>
+            )}
+            {domains && <Domains domains={t.domains} />}
           </section>
         );
       })}
@@ -187,7 +219,7 @@ function Domains({ domains }: { domains: DomainRow[] }) {
   return (
     <>
       <h3 className="eyebrow check-group__sub">Domini</h3>
-      <div className="ledger-wrap">
+      <div className="ledger-wrap ledger-wrap--scroll">
         <table className="ledger ledger--fixed dns">
           <colgroup>
             <col />

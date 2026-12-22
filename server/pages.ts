@@ -43,14 +43,15 @@ ${body}
 const noticeHtml = (n?: Notice): string =>
   n ? `<div class="login-msg${n.kind === 'ok' ? ' login-msg--ok' : ''}" role="${n.kind === 'ok' ? 'status' : 'alert'}">${esc(n.text)}</div>` : '';
 
-export function loginPage(css: string, notice?: Notice): string {
+/** `next`: la pagina chiesta prima di entrare (già controllata da returnPath), a cui si torna dopo l'accesso. */
+export function loginPage(css: string, notice?: Notice, next?: string | null): string {
   return page(
     css,
     'Accedi',
     `<h1 class="modal__title" id="t">Accedi</h1>
 <p class="modal__text">Usa il tuo account Microsoft di WinTech. La verifica in due passaggi la chiede Microsoft.</p>
 ${noticeHtml(notice)}`,
-    `<a class="btn btn--primary login-btn" href="/login">${MS_LOGO}<span>Accedi con Microsoft</span></a>`,
+    `<a class="btn btn--primary login-btn" href="/login${next ? `?dopo=${esc(encodeURIComponent(next))}` : ''}">${MS_LOGO}<span>Accedi con Microsoft</span></a>`,
   );
 }
 

@@ -177,6 +177,11 @@ export class Store {
     }
   }
 
+  /** Chiude il database (il portale allo spegnimento: il WAL confluisce nel file). */
+  close() {
+    this.db.close();
+  }
+
   listClients(): ClientRecord[] {
     const rows = this.db.prepare('SELECT * FROM clients ORDER BY name COLLATE NOCASE').all() as unknown as ClientRow[];
     return rows.map(toRecord);

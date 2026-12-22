@@ -7,6 +7,9 @@ import { LightDot, Monogram } from './ui';
 import { isPortal, useCan } from '@/lib/portal';
 import { PortalUser } from './PortalUser';
 
+/** Il tasto delle scorciatoie: ⌘ sul Mac, Ctrl altrove (nel portale si entra anche da Windows). */
+const isMac = /mac|iphone|ipad/i.test(navigator.platform);
+
 const THEME_NEXT: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
 const THEME_LABEL: Record<Theme, string> = { system: 'Tema: come il sistema', light: 'Tema: chiaro', dark: 'Tema: scuro' };
 
@@ -14,7 +17,6 @@ interface Props {
   clients: Client[];
   selected: string | null;
   onSelect: (id: string | null) => void;
-  /** La pagina GDAP è aperta. */
   /** la pagina aperta al posto di un cliente (null: c'è un cliente aperto) */
   page: 'tutti' | 'gdap' | 'admin' | null;
   onGdap: () => void;
@@ -22,11 +24,13 @@ interface Props {
   onAdmin?: () => void;
   onNew: () => void;
   onSettings: () => void;
+  /** La scorciatoia di ricerca: con poco spazio la barra va prima aperta. */
+  onSearch: () => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
 }
 
-export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, onNew, onSettings, theme, onTheme }: Props) {
+export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, onNew, onSettings, onSearch, theme, onTheme }: Props) {
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const lights = useClientLights(clients);
@@ -36,15 +40,16 @@ export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, on
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key.toLowerCase() === 'k') {
+      if ((isMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        onSearch();
+        // dopo il disegno: una barra ancora nascosta non prende il fuoco
+        requestAnimationFrame(() => searchRef.current?.select());
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [onSearch]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -62,7 +67,7 @@ export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, on
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" id="barra">
       <div className="sidebar__top drag">
         <button className="btn btn--ghost btn--icon no-drag" onClick={() => onTheme(THEME_NEXT[theme])} title={THEME_LABEL[theme]} aria-label={THEME_LABEL[theme]}>
           <ThemeIcon size={17} />
@@ -79,8 +84,8 @@ export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, on
 
       <div className="search">
         <Search size={14} />
-        <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca cliente o dominio" aria-label="Cerca cliente" onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
-        <span className="kbd">⌘K</span>
+        <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca cliente" title="Per nome o dominio" aria-label="Cerca cliente per nome o dominio" onKeyDown={(e) => e.key === 'Escape' && setQ('')} />
+        <span className="kbd">{isMac ? '⌘K' : 'Ctrl K'}</span>
       </div>
 
       <nav className="nav" aria-label="Clienti">
@@ -119,7 +124,7 @@ export function Sidebar({ clients, selected, onSelect, page, onGdap, onAdmin, on
             </span>
             <span style={{ minWidth: 0 }}>
               <div className="nav-item__name">Amministrazione</div>
-              <div className="nav-item__sub ellipsis">utenti, partner, registro</div>
+              <div className="nav-item__sub ellipsis">utenti e registro</div>
             </span>
           </button>
         )}

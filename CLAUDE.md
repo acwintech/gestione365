@@ -44,6 +44,11 @@ npx vite build -c vite.server.config.ts   # dalla radice: server in server/dist/
 🛑 **L'interfaccia è una sola.** Il portale non ha una grafica sua: ogni modifica a `src/renderer` vale per l'app Mac
 e per il portale. Una differenza del portale si scrive con `isPortal` (`lib/portal.ts`), mai copiando un componente.
 Attenzione ai nomi di classe: `.portal` è già delle schede Portali (per questo la pagina usa `.web-portal`).
+🛑 **Niente media query di larghezza**: nel portale il testo ingrandito (zoom CSS) riduce lo spazio e le media query non lo
+vedono. Le soglie stanno in `lib/room.ts` (classi `r-*` sull'`<html>`, `useRoom()` per scegliere le colonne).
+Una pagina o scheda nuova ha il suo indirizzo in `lib/route.ts` **e** in `server/paths.ts`.
+🛑 **Dopo una modifica all'interfaccia si aprono le schede nel browser**: un hook dopo un `return` lascia la pagina vuota e né
+`tsc` né i test se ne accorgono.
 
 ---
 

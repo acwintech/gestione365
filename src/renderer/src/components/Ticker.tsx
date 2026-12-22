@@ -1,35 +1,64 @@
-import type { Client, ClientStatus } from '@shared/types';
-import { StatusDot } from './ui';
-import { relative } from '@/lib/format';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { Client } from '@shared/types';
+import { useClientLights } from '@/lib/lights';
+import { LightDot } from './ui';
 
-const CODE: Record<ClientStatus, string> = { collegato: 'online', 'da-ricollegare': 'ricollega', nuovo: 'nuovo' };
-
-/** Nastro scorrevole con lo stato di tutti i clienti, come le quotazioni. Si ferma al passaggio del mouse. */
+/**
+ * Nastro in alto: solo i clienti che chiedono qualcosa, cioè accesso da rinnovare o semaforo rosso, col primo motivo.
+ * Sta fermo finché ci sta; scorre solo se sono troppi, e si ferma col mouse o col fuoco da tastiera.
+ */
 export function Ticker({ clients, onOpen }: { clients: Client[]; onOpen: (id: string) => void }) {
-  if (!clients.length) return <div className="ticker" />;
-  // chi va sistemato per primo
-  const order = { 'da-ricollegare': 0, nuovo: 1, collegato: 2 } as const;
-  const items = [...clients].sort((a, b) => order[a.status] - order[b.status]);
-  const dur = Math.max(28, items.length * 7);
+  const lights = useClientLights(clients);
+  const box = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLSpanElement>(null);
+  const [moving, setMoving] = useState(false);
+  const relink = (c: Client) => c.status === 'da-ricollegare';
+  // prima chi non è più raggiungibile
+  const items = clients.filter((c) => relink(c) || lights.get(c.id)?.light === 'crit').sort((a, b) => Number(relink(b)) - Number(relink(a)));
+  const key = items.map((c) => c.id + (lights.get(c.id)?.reasons[0] ?? '')).join();
 
-  const row = (key: string) =>
-    items.map((c) => (
-      <span key={`${key}-${c.id}`} className="ticker__item no-drag" role="button" style={{ cursor: 'pointer' }} onClick={() => onOpen(c.id)}>
-        <StatusDot status={c.status} />
-        <span>{c.name}</span>
-        <span className={`ticker__code ticker__code--${c.status}`}>{CODE[c.status]}</span>
-        {c.loggedAt && <span className="ticker__time">{relative(c.loggedAt)}</span>}
-      </span>
-    ));
+  useLayoutEffect(() => {
+    const b = box.current;
+    const r = row.current;
+    if (!b || !r) return;
+    const measure = () => setMoving(r.scrollWidth > b.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(b);
+    return () => ro.disconnect();
+  }, [key]);
+
+  if (!items.length)
+    return (
+      <div className="ticker">
+        <span className="ticker__calm">{clients.some((c) => c.status === 'collegato') ? 'Nessun cliente da sistemare' : ''}</span>
+      </div>
+    );
+
+  const list = (copy: boolean) =>
+    items.map((c) => {
+      const light = lights.get(c.id)!;
+      return (
+        <button key={c.id} className="ticker__item no-drag" tabIndex={copy ? -1 : undefined} onClick={() => onOpen(c.id)} title={light.reasons.join('\n')}>
+          <LightDot light={light} status={c.status} />
+          <span>{c.name}</span>
+          <span className={`ticker__code ticker__code--${relink(c) ? 'da-ricollegare' : 'crit'}`}>{relink(c) ? 'da ricollegare' : light.reasons[0]}</span>
+        </button>
+      );
+    });
 
   return (
-    <div className="ticker" aria-label="Stato dei clienti">
-      {/* due copie identiche: l'animazione scorre di metà larghezza e riparte senza salti */}
-      <div className="ticker__track" style={{ '--ticker-dur': `${dur}s` } as React.CSSProperties}>
-        {row('a')}
-        <span aria-hidden style={{ display: 'contents' }}>
-          {row('b')}
+    <div className={`ticker${moving ? ' ticker--moving' : ''}`} ref={box} aria-label="Clienti da sistemare">
+      <div className="ticker__track" style={{ '--ticker-dur': `${Math.max(28, items.length * 9)}s` } as React.CSSProperties}>
+        <span className="ticker__row" ref={row}>
+          {list(false)}
         </span>
+        {/* seconda copia identica: l'animazione scorre di metà larghezza e riparte senza salti */}
+        {moving && (
+          <span className="ticker__row" aria-hidden>
+            {list(true)}
+          </span>
+        )}
       </div>
     </div>
   );

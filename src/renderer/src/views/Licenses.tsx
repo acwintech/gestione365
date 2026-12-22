@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, Info, KeyRound, LoaderCircle, PencilLine, RefreshCw, Search, Square, UserPlus } from 'lucide-react';
+import { FileText, Info, KeyRound, LoaderCircle, PencilLine, Search, UserPlus } from 'lucide-react';
 import type { Client, SkuRow, SubscriptionView, TenantData, TenantReportKind } from '@shared/types';
 import { api } from '@/lib/api';
-import { cancelTenantSync, loadTenant, setSkuPrice, syncTenant, TENANT_PHASES, tenantProgressText, useTenant } from '@/lib/tenant';
+import { loadTenant, setSkuPrice, useTenant } from '@/lib/tenant';
+import { useRoom } from '@/lib/room';
+import { useKept } from '@/lib/view-state';
 import { duration, euro, relative, shortDate } from '@/lib/format';
 import { useToast } from '@/components/toasts';
+import { ClientSyncButton } from '@/components/ClientSync';
 import { Accept, AcceptedCount } from '@/components/Accept';
 import { Meter, SEV_LABEL, SevIcon, Stat } from './Mailboxes';
 import { FixButtons } from '@/components/Fix';
@@ -14,35 +17,10 @@ import { NewUserDialog } from './UserDialogs';
 import { useCan } from '@/lib/portal';
 import { LIST_PRICES_NOTE } from '@core/list-prices';
 
-/** Pulsante «Aggiorna» di Licenze e Tenant: è un solo aggiornamento per le due sezioni. */
-export function TenantSyncButton({ client }: { client: Client }) {
-  const toast = useToast();
-  const { syncing } = useTenant();
-  const disabled = client.status !== 'collegato';
-  const run = async () => {
-    const r = await syncTenant(client.id);
-    if (r.ok) toast('ok', `Licenze e tenant aggiornati in ${duration(r.data.durationMs)}`);
-    else if (r.error !== 'Aggiornamento annullato') toast('err', r.error);
-  };
-  if (syncing[client.id])
-    return (
-      <button className="btn" onClick={() => void cancelTenantSync(client.id)} title="Annulla l’aggiornamento">
-        <LoaderCircle size={14} className="spin" />
-        Annulla
-        <Square size={11} style={{ opacity: 0.6 }} />
-      </button>
-    );
-  return (
-    <button className="btn btn--primary" onClick={run} disabled={disabled} title={disabled ? 'Collega prima il cliente' : 'Legge licenze, impostazioni e DNS del tenant'}>
-      <RefreshCw size={14} /> Aggiorna
-    </button>
-  );
-}
-
-/** Riga «aggiornato X fa» o avanzamento, con il pulsante; condivisa con la scheda Tenant. */
+/** Riga «aggiornato X fa» con il report; condivisa con la scheda Tenant. */
 export function TenantToolbar({ client, data, accepted, report }: { client: Client; data: TenantData; accepted: number; report: TenantReportKind }) {
-  const { syncing, progress } = useTenant();
-  const p = progress[client.id];
+  const t = useTenant();
+  const busy = !!t.syncing[client.id] || !!t.remote[client.id];
   const toast = useToast();
   const [exporting, setExporting] = useState(false);
   const exportPdf = async () => {
@@ -55,27 +33,15 @@ export function TenantToolbar({ client, data, accepted, report }: { client: Clie
   return (
     <div className="toolbar">
       <div className="toolbar__info">
-        {syncing[client.id] ? (
-          <>
-            <span className="term">
-              <span className="term__caret">&gt;</span> {tenantProgressText(p)}
-            </span>
-            <span className="progress" aria-hidden>
-              <span style={{ width: `${p ? ((TENANT_PHASES.indexOf(p.phase) + 1) / (TENANT_PHASES.length + 1)) * 100 : 0}%` }} />
-            </span>
-          </>
-        ) : (
-          <span className="muted">
-            Aggiornato <b className="toolbar__strong">{relative(data.takenAt)}</b> · {shortDate(data.takenAt)} · in {duration(data.durationMs)}
-            <AcceptedCount n={accepted} />
-          </span>
-        )}
+        <span className="muted">
+          Aggiornato <b className="toolbar__strong">{relative(data.takenAt)}</b> · {shortDate(data.takenAt)} · in {duration(data.durationMs)}
+          <AcceptedCount n={accepted} />
+        </span>
       </div>
       <div className="toolbar__actions">
-        <button className="btn" onClick={exportPdf} disabled={!!syncing[client.id] || exporting} title="Report da consegnare al cliente">
+        <button className="btn" onClick={exportPdf} disabled={busy || exporting} title="Report da consegnare al cliente">
           {exporting ? <LoaderCircle size={14} className="spin" /> : <FileText size={14} />} Report PDF
         </button>
-        <TenantSyncButton client={client} />
       </div>
     </div>
   );
@@ -83,7 +49,6 @@ export function TenantToolbar({ client, data, accepted, report }: { client: Clie
 
 /** Stato vuoto di Licenze e Tenant: nessun aggiornamento salvato. */
 export function TenantNeverSynced({ client }: { client: Client }) {
-  const { syncing, progress } = useTenant();
   return (
     <div className="upcoming">
       <div>
@@ -95,13 +60,12 @@ export function TenantNeverSynced({ client }: { client: Client }) {
         </h2>
         <p>
           L’aggiornamento legge in sola lettura abbonamenti, utenti e impostazioni da Graph, la configurazione della
-          posta da Exchange e i record DNS dei domini. È uno solo per Licenze e Tenant, separato da quello delle caselle.
+          posta da Exchange e i record DNS dei domini. Insieme rilegge anche le caselle.
         </p>
         <div className="panel__actions">
-          <TenantSyncButton client={client} />
+          <ClientSyncButton client={client} />
         </div>
         {client.status !== 'collegato' && <p className="muted" style={{ marginTop: 14 }}>Collega prima il cliente dalla Panoramica.</p>}
-        {syncing[client.id] && <p className="mono muted" style={{ marginTop: 14 }}>&gt; {tenantProgressText(progress[client.id])}</p>}
       </div>
       <ul className="feature-list">
         {[
@@ -126,6 +90,8 @@ export function TenantNeverSynced({ client }: { client: Client }) {
 export function Licenses({ client }: { client: Client }) {
   const data = useTenant().data[client.id];
   // a ogni apertura: i conti dipendono dai prezzi (comuni a tutti i clienti) e dall'ultimo aggiornamento delle caselle
+  // con meno spazio lo spreco sta sotto la spesa, invece che in una colonna sua
+  const wide = useRoom().content >= 860;
   useEffect(() => {
     void loadTenant(client.id);
   }, [client.id]);
@@ -138,6 +104,7 @@ export function Licenses({ client }: { client: Client }) {
   const paid = lic.skus.filter((k) => !k.free);
   const free = lic.skus.filter((k) => k.free);
   const critical = paid.filter((k) => k.status === 'crit').length;
+  const span = wide ? 8 : 7;
   const priceNote = s.monthly == null ? 'prezzi da inserire, colonna «Prezzo» sotto' : s.unpriced > 0 ? `${s.unpriced} ${s.unpriced === 1 ? 'abbonamento' : 'abbonamenti'} senza prezzo` : null;
 
   return (
@@ -170,12 +137,12 @@ export function Licenses({ client }: { client: Client }) {
           <colgroup>
             <col style={{ width: 42 }} />
             <col />
-            <col style={{ width: 128 }} />
-            <col style={{ width: 60 }} />
-            <col style={{ width: 148 }} />
+            <col style={{ width: wide ? 128 : 108 }} />
+            <col style={{ width: 66 }} />
+            <col style={{ width: wide ? 148 : 128 }} />
             <col style={{ width: 104 }} />
             <col style={{ width: 106 }} />
-            <col style={{ width: 106 }} />
+            {wide && <col style={{ width: 106 }} />}
           </colgroup>
           <thead>
             <tr>
@@ -190,26 +157,28 @@ export function Licenses({ client }: { client: Client }) {
               <th className="num" title="Spesa al mese">
                 Spesa
               </th>
-              <th className="num" title="Costo al mese di libere e sprecate">
-                Spreco
-              </th>
+              {wide && (
+                <th className="num" title="Costo al mese di libere e sprecate">
+                  Spreco
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
             {paid.map((k) => (
-              <SkuRows key={k.skuId} clientId={client.id} sku={k} />
+              <SkuRows key={k.skuId} clientId={client.id} sku={k} wide={wide} />
             ))}
             {free.length > 0 && (
               <tr className="ledger__group">
-                <td colSpan={8}>Gratuiti e di prova</td>
+                <td colSpan={span}>Gratuiti e di prova</td>
               </tr>
             )}
             {free.map((k) => (
-              <SkuRows key={k.skuId} clientId={client.id} sku={k} />
+              <SkuRows key={k.skuId} clientId={client.id} sku={k} wide={wide} />
             ))}
             {!lic.skus.length && (
               <tr>
-                <td colSpan={8} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={span} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nessun abbonamento letto.
                 </td>
               </tr>
@@ -287,7 +256,7 @@ function IssueLines({ clientId, owner, issues, userId }: { clientId: string; own
 }
 
 /** Un abbonamento: la riga dei numeri e, sotto, quello che non va. */
-function SkuRows({ clientId, sku: k }: { clientId: string; sku: SkuRow }) {
+function SkuRows({ clientId, sku: k, wide }: { clientId: string; sku: SkuRow; wide: boolean }) {
   // pieno non è un problema: la barra si accende solo se le assegnate superano le disponibili
   const alarm = k.assigned > k.total ? 0 : Infinity;
   return (
@@ -317,21 +286,28 @@ function SkuRows({ clientId, sku: k }: { clientId: string; sku: SkuRow }) {
           <Renewal subs={k.subscriptions} />
         </td>
         {k.free ? (
-          <td colSpan={3} />
+          <td colSpan={wide ? 3 : 2} />
         ) : (
           <>
             <td>
               <PriceInput clientId={clientId} sku={k} />
             </td>
-            <td className={`num${k.monthly == null ? ' placeholder-dash' : ''}`}>{euro(k.monthly)}</td>
-            <td className={`num${k.monthlyWaste ? ' num--warn' : ' placeholder-dash'}`}>{euro(k.monthlyWaste)}</td>
+            <td className={`num${k.monthly == null ? ' placeholder-dash' : ''}`}>
+              {euro(k.monthly)}
+              {!wide && !!k.monthlyWaste && (
+                <div className="who__sub txt-warn" title="Costo al mese di libere e sprecate">
+                  spreco {euro(k.monthlyWaste)}
+                </div>
+              )}
+            </td>
+            {wide && <td className={`num${k.monthlyWaste ? ' num--warn' : ' placeholder-dash'}`}>{euro(k.monthlyWaste)}</td>}
           </>
         )}
       </tr>
       {k.issues.length > 0 && (
         <tr className="issues-row">
           <td />
-          <td colSpan={7}>
+          <td colSpan={wide ? 7 : 6}>
             <IssueLines clientId={clientId} owner={k.name} issues={k.issues} />
           </td>
         </tr>
@@ -363,6 +339,7 @@ function PriceInput({ clientId, sku }: { clientId: string; sku: SkuRow }) {
   const shown = sku.price == null ? '' : sku.price.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
   const [text, setText] = useState(shown);
   const [saving, setSaving] = useState(false);
+  const canWork = useCan('operator');
   useEffect(() => setText(shown), [shown]);
 
   const save = async () => {
@@ -392,8 +369,9 @@ function PriceInput({ clientId, sku }: { clientId: string; sku: SkuRow }) {
         placeholder="—"
         aria-label={`Prezzo al mese per licenza di ${sku.name}, in euro`}
         disabled={saving}
+        readOnly={!canWork}
         onChange={(e) => setText(e.target.value)}
-        onBlur={save}
+        onBlur={canWork ? save : undefined}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
           else if (e.key === 'Escape') setText(shown);
@@ -415,8 +393,9 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
   const canEdit = client.status === 'collegato' && !!data.people;
   const editTitle = !data.people ? 'Aggiorna il tenant per avere l’elenco degli utenti' : client.status !== 'collegato' ? 'Prima ricollega il cliente' : undefined;
   const flagged = useMemo(() => report.users.filter((u) => u.status !== 'ok'), [report]);
-  const [onlyFlagged, setOnlyFlagged] = useState(flagged.length > 0);
-  const [q, setQ] = useState('');
+  const [onlyFlagged, setOnlyFlagged] = useKept(`lic:${clientId}:flagged`, true);
+  const [q, setQ] = useKept(`lic:${clientId}:q`, '');
+  const wide = useRoom().content >= 780;
   const showFlagged = onlyFlagged && flagged.length > 0;
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -463,9 +442,9 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
             <col style={{ width: 42 }} />
             <col style={{ width: '24%' }} />
             <col style={{ width: '19%' }} />
-            {seen && <col style={{ width: 130 }} />}
+            {seen && <col style={{ width: wide ? 130 : 112 }} />}
             <col />
-            <col style={{ width: 100 }} />
+            {wide && <col style={{ width: 100 }} />}
             <col style={{ width: 52 }} />
           </colgroup>
           <thead>
@@ -475,9 +454,11 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
               <th>Licenze</th>
               {seen && <th className="th-wrap">{report.activity === 'signin' ? 'Ultimo accesso' : 'Ultima attività casella'}</th>}
               <th>Cosa non va</th>
-              <th className="num" title="Costo al mese delle licenze con un prezzo">
-                Al mese
-              </th>
+              {wide && (
+                <th className="num" title="Costo al mese delle licenze con un prezzo">
+                  Al mese
+                </th>
+              )}
               <th>
                 <span className="sr-only">Modifica</span>
               </th>
@@ -523,7 +504,7 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
                     </td>
                   )}
                   <td>{u.issues.length ? <IssueLines clientId={clientId} owner={u.name} issues={u.issues} userId={u.id} /> : <span className="muted">—</span>}</td>
-                  <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>
+                  {wide && <td className={`num${u.monthly == null ? ' placeholder-dash' : ''}`}>{euro(u.monthly)}</td>}
                   <td className="row-edit">
                     {canWork && (
                       <button className="btn btn--ghost btn--sm btn--icon" disabled={!canEdit} title={editTitle ?? `Licenze di ${u.name}`} aria-label={`Licenze di ${u.name}`} onClick={() => setEditing(u.id)}>
@@ -536,7 +517,7 @@ function Users({ client, data }: { client: Client; data: TenantData }) {
             })}
             {!rows.length && (
               <tr>
-                <td colSpan={seen ? 7 : 6} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={(seen ? 6 : 5) + (wide ? 1 : 0)} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   {report.users.length ? 'Nessun utente con questi filtri.' : 'Nessun utente con licenza.'}
                 </td>
               </tr>

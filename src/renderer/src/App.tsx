@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Menu as MenuIcon } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
 import { useAppState, useThemeAttr } from '@/lib/store';
 import { api, isMock } from '@/lib/api';
@@ -9,7 +10,10 @@ import { Gdap, RequestDialog } from '@/views/Gdap';
 import { useToast } from '@/components/toasts';
 import { AdminPage } from '@/views/PortalUsers';
 import { loadPartner } from '@/lib/partner';
-import { ClientView, type TabKey } from '@/views/ClientView';
+import { ClientView } from '@/views/ClientView';
+import { navigate, settleUrl, useRoute, type TabKey } from '@/lib/route';
+import { useRoom } from '@/lib/room';
+import { listenRemote } from '@/lib/remote';
 import { NameDialog, RemoveDialog, SettingsDialog, ThresholdsDialog } from '@/views/Dialogs';
 import { Setup } from '@/views/Setup';
 import { forgetClient, refreshSummaries } from '@/lib/mailboxes';
@@ -20,13 +24,14 @@ type Dialog = { kind: 'new' } | { kind: 'gdap'; id: string } | { kind: 'rename';
 
 export function App() {
   const state = useAppState();
-  // nel portale, al ritorno dal consenso Microsoft (?cliente=…&consenso=…) si riapre la scheda del cliente
-  const [selected, setSelected] = useState<string | null>(() => (isPortal ? new URLSearchParams(window.location.search).get('cliente') : null));
-  const [tab, setTab] = useState<TabKey>('panoramica');
+  // pagina, cliente e scheda: nel portale sono l'indirizzo, compresi i ritorni da Microsoft (lib/route.ts)
+  const route = useRoute();
+  const selected = route.page === 'cliente' ? route.id : null;
+  // con poco spazio la barra laterale è fuori dallo schermo e si apre col pulsante
+  const { nav } = useRoom();
+  const [navOpen, setNavOpen] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
-  /** La pagina al posto di «Tutti i clienti»: accesso partner (GDAP) o, nel portale, Amministrazione. Un cliente selezionato ha la precedenza. */
-  // nel portale, al ritorno dalle pagine Microsoft dell'accesso partner (?partner=…) si riapre la pagina GDAP
-  const [page, setPage] = useState<'tutti' | 'gdap' | 'admin'>(() => (isPortal && new URLSearchParams(window.location.search).has('partner') ? 'gdap' : 'tutti'));
   const me = usePortalUser();
   const toast = useToast();
   useThemeAttr(state.theme);
@@ -36,13 +41,14 @@ export function App() {
     // l'esito dell'accesso sta sulla scheda: qui solo quello del consenso
     if (outcome === 'ok') toast('ok', 'Consenso amministratore concesso');
     else toast('err', 'Microsoft non ha dato il consenso: il motivo è nel registro del portale');
-    window.history.replaceState(null, '', window.location.pathname);
+    settleUrl();
   }, [toast]);
   useEffect(() => {
     void refreshSummaries();
     void refreshTenantSummaries();
     // relazioni GDAP all'avvio: la barra laterale dice subito se ci sono clienti nuovi o relazioni da sistemare
     void loadPartner();
+    return listenRemote();
   }, []);
 
   useEffect(() => {
@@ -60,8 +66,7 @@ export function App() {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const { clientId, tab: t } = (e as CustomEvent<{ clientId: string; tab: TabKey }>).detail;
-      setSelected(clientId);
-      setTab(t);
+      navigate({ page: 'cliente', id: clientId, tab: t });
     };
     window.addEventListener(OPEN_TAB, onOpen);
     return () => window.removeEventListener(OPEN_TAB, onOpen);
@@ -69,13 +74,41 @@ export function App() {
 
   // lo scudo in basso nel portale: pagina Amministrazione
   useEffect(() => {
-    const onAdmin = () => {
-      setSelected(null);
-      setPage('admin');
-    };
+    const onAdmin = () => navigate({ page: 'admin' });
     window.addEventListener(OPEN_ADMIN, onAdmin);
     return () => window.removeEventListener(OPEN_ADMIN, onAdmin);
   }, []);
+
+  // cambiando cliente o pagina (anche con Indietro): si riparte dall'alto, la barra si richiude, e la modalità modifica
+  // della Console non resta accesa sul cliente di prima
+  const page = route.page;
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+    setNavOpen(false);
+    if (selected) return () => void api.console.setMode(selected, 'read');
+  }, [selected, page]);
+
+  const name = state.clients?.find((c) => c.id === selected)?.name;
+  const tab = route.page === 'cliente' ? route.tab : 'panoramica';
+  useEffect(() => {
+    if (!isPortal) return;
+    const where = name ? `${name}${tab === 'panoramica' ? '' : ` · ${tab[0]!.toUpperCase()}${tab.slice(1)}`}` : page === 'gdap' ? 'Accesso partner' : page === 'admin' ? 'Amministrazione' : null;
+    document.title = where ? `${where} — Gestione 365` : 'Gestione 365';
+  }, [name, tab, page]);
+
+  // un indirizzo che non vale (cliente tolto, Amministrazione senza esserlo): si va al registro
+  const gone = !!state.clients && ((!!selected && !name) || (page === 'admin' && !!me && me.role !== 'admin'));
+  useEffect(() => {
+    if (gone) navigate({ page: 'tutti' }, true);
+  }, [gone]);
+
+  const search = useCallback(() => setNavOpen(nav), [nav]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
 
   if (!state.info || !state.clients) return null; // caricamento: pochi ms, niente spinner
   if (!state.info.clientId) return <Setup onSave={state.setClientId} />;
@@ -84,40 +117,45 @@ export function App() {
   const client = clients.find((c) => c.id === selected) ?? null;
   const dialogClient = dialog && 'id' in dialog ? clients.find((c) => c.id === dialog.id) : undefined;
   const open = (id: string | null) => {
-    // la modalità modifica della console non sopravvive al cambio di cliente
-    if (selected && selected !== id) void api.console.setMode(selected, 'read');
-    setSelected(id);
-    setTab('panoramica');
-    setPage('tutti');
+    setNavOpen(false);
+    navigate(id ? { page: 'cliente', id, tab: 'panoramica' } : { page: 'tutti' });
   };
 
   return (
-    <div className="app">
+    <div className={`app${nav && navOpen ? ' app--nav' : ''}`}>
       <Sidebar
         clients={clients}
         selected={client?.id ?? null}
         onSelect={open}
-        page={client ? null : page}
-        onGdap={() => (open(null), setPage('gdap'))}
-        onAdmin={isPortal && me?.role === 'admin' ? () => (open(null), setPage('admin')) : undefined}
+        page={page === 'cliente' ? null : page}
+        onGdap={() => (setNavOpen(false), navigate({ page: 'gdap' }))}
+        onAdmin={isPortal && me?.role === 'admin' ? () => (setNavOpen(false), navigate({ page: 'admin' })) : undefined}
         onNew={() => setDialog({ kind: 'new' })}
         onSettings={() => setDialog({ kind: 'settings' })}
+        onSearch={search}
         theme={state.theme}
         onTheme={state.setTheme}
       />
 
-      <main className="main">
+      {nav && navOpen && <div className="nav-veil" onClick={() => setNavOpen(false)} aria-hidden />}
+
+      <main className="main" inert={nav && navOpen}>
         <div className="main__bar drag">
+          {nav && (
+            <button className="btn btn--ghost btn--icon no-drag nav-open" onClick={() => setNavOpen(true)} aria-label="Apri l’elenco dei clienti" aria-expanded={navOpen} aria-controls="barra">
+              <MenuIcon size={18} />
+            </button>
+          )}
           <Ticker clients={clients} onOpen={open} />
           {isMock && <span className="badge bar-badge no-drag">Anteprima · dati di esempio</span>}
         </div>
-        <div className="main__scroll">
+        <div className="main__scroll" ref={scroll}>
           {client ? (
             <ClientView
               client={client}
               state={state}
               tab={tab}
-              onTab={setTab}
+              onTab={(t) => navigate({ page: 'cliente', id: client.id, tab: t })}
               onRename={() => setDialog({ kind: 'rename', id: client.id })}
               onRemove={() => setDialog({ kind: 'remove', id: client.id })}
               onThresholds={() => setDialog({ kind: 'thresholds', id: client.id })}

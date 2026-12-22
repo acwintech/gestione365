@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy } from 'lucide-react';
 import type { ClientLight, ClientStatus } from '@shared/types';
+import { useFocusTrap } from '@/lib/focus';
 import { initials, LIGHT_LABEL, STATUS_LABEL } from '@/lib/format';
 
 /** Tonalità fredda stabile per cliente (180–260): stesso nome, stesso colore ovunque. */
@@ -84,8 +85,7 @@ export function CopyTextButton({ value, label }: { value: string; label: string 
 /** Dialogo modale, fuori dal flusso della pagina: può aprirsi anche da dentro un pannello o una tabella. */
 export function Modal({ children, onClose, footer, className }: { children: ReactNode; onClose: () => void; footer: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
-  // chi aveva il fuoco prima dell'apertura: lo riprende alla chiusura
-  const opener = useRef(document.activeElement);
+  useFocusTrap(box);
   useEffect(() => {
     // in cattura e senza propagare: Esc chiude solo il dialogo, non il pannello che gli sta sotto
     const onKey = (e: KeyboardEvent) => {
@@ -96,16 +96,9 @@ export function Modal({ children, onClose, footer, className }: { children: Reac
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
-  useEffect(() => {
-    const el = box.current;
-    return () => {
-      // solo a dialogo davvero rimosso (StrictMode ripete gli effetti con il dialogo ancora aperto)
-      if (!el?.isConnected && opener.current instanceof HTMLElement) opener.current.focus();
-    };
-  }, []);
   return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" ref={box}>
+      <div className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" tabIndex={-1} ref={box}>
         <div className="modal__body">{children}</div>
         <div className="modal__foot">{footer}</div>
       </div>
@@ -117,6 +110,14 @@ export function Modal({ children, onClose, footer, className }: { children: Reac
 export function Menu({ trigger, children }: { trigger: (open: () => void) => ReactNode; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // allineato a destra del pulsante; se così esce a sinistra (telefono), si sposta di quanto manca
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!open || !el) return;
+    const r = el.getBoundingClientRect();
+    if (r.left < 8) el.style.right = `${((r.left - 8) * el.offsetWidth) / r.width}px`;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
@@ -131,7 +132,7 @@ export function Menu({ trigger, children }: { trigger: (open: () => void) => Rea
   return (
     <div className="menu-wrap" ref={ref}>
       {trigger(() => setOpen((o) => !o))}
-      {open && <div className="menu" role="menu">{children(() => setOpen(false))}</div>}
+      {open && <div className="menu" role="menu" ref={list}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }

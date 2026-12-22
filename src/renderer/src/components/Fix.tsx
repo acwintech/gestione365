@@ -5,15 +5,17 @@ import type { Fix } from '@core/fixes';
 import { actionById } from '@core/actions';
 import { api } from '@/lib/api';
 import { openConsoleAction } from '@/lib/console';
+import { useCan } from '@/lib/portal';
 import { useToast } from './toasts';
 
 export function FixButtons({ clientId, fix }: { clientId: string; fix: Fix | null }) {
   const toast = useToast();
+  const canWork = useCan('operator'); // «Sistema» finisce in un comando della Console
   if (!fix) return null;
   const action = fix.action ? actionById(fix.action.id) : undefined;
   return (
     <>
-      {action && fix.action && (
+      {canWork && action && fix.action && (
         <button className="fix__btn" title={`Console: ${action.title}`} onClick={() => openConsoleAction(clientId, fix.action!.id, fix.action!.params)}>
           <Wrench size={11} /> Sistema
         </button>

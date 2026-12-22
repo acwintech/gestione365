@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Ellipsis, Handshake, Info, KeyRound, LoaderCircle, LogIn, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import type { ChangeSet, Client, GdapRow, Portal } from '@shared/types';
 import { api } from '@/lib/api';
@@ -7,7 +7,10 @@ import type { AppState, Busy } from '@/lib/store';
 import { bytes, dateTime, day, growth, onDay, relative } from '@/lib/format';
 import { loadReport, useMailboxes } from '@/lib/mailboxes';
 import { loadTenant, refreshTenantSummaries, useTenant } from '@/lib/tenant';
-import { Mailboxes, SEV_LABEL, SevIcon, SyncButton } from './Mailboxes';
+import type { TabKey } from '@/lib/route';
+import { askMailbox } from '@/lib/view-state';
+import { Mailboxes, SEV_LABEL, SevIcon } from './Mailboxes';
+import { ClientSyncButton, ClientSyncStrip } from '@/components/ClientSync';
 import { Licenses } from './Licenses';
 import { Tenant } from './Tenant';
 import { Console } from './Console';
@@ -18,15 +21,14 @@ import { inviteText, PHASE_LABEL } from '@core/gdap';
 import { useToast } from '@/components/toasts';
 import { MyPartnerNotice } from '@/components/MyPartnerAccount';
 
-const TABS = [
+const TABS: { key: TabKey; label: string }[] = [
   { key: 'panoramica', label: 'Panoramica' },
   { key: 'caselle', label: 'Caselle' },
   { key: 'licenze', label: 'Licenze' },
   { key: 'tenant', label: 'Tenant' },
   { key: 'console', label: 'Console' },
   { key: 'portali', label: 'Portali' },
-] as const;
-export type TabKey = (typeof TABS)[number]['key'];
+];
 
 interface Props {
   client: Client;
@@ -47,6 +49,12 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
   const gdapRow = usePartner().overview?.rows.find((r) => r.id === client.gdapId);
   const gdapPhase = gdapRow?.phase;
   const canRemove = useCan('admin');
+  // con poco spazio le schede scorrono: quella aperta si porta in vista
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = tabs.current?.querySelector<HTMLElement>('[aria-selected=true]');
+    if (tabs.current && on) tabs.current.scrollLeft = on.offsetLeft - (tabs.current.clientWidth - on.offsetWidth) / 2;
+  }, [tab]);
   const linked = client.status === 'collegato';
 
   return (
@@ -75,11 +83,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
           </div>
         </div>
         <div className="page-actions">
-          {linked && (
-            <button className="btn" onClick={() => state.verify(client.id)} disabled={!!busy}>
-              <RefreshCw size={14} className={busy === 'verify' ? 'spin' : undefined} /> Verifica
-            </button>
-          )}
+          {linked && <ClientSyncButton client={client} />}
           {/* cliente GDAP in attesa: il collegamento sta nella guida, che sa se la relazione è già accettata */}
           {!linked && !(client.gdapId && client.status === 'nuovo') && <ConnectButton client={client} busy={busy} state={state} />}
           <Menu
@@ -91,21 +95,34 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
           >
             {(close) => (
               <>
-                <button onClick={() => (close(), state.login(client.id))} disabled={!!busy}>
-                  <LogIn size={14} /> Accedi di nuovo
-                </button>
-                <button onClick={() => (close(), state.consent(client.id))} disabled={!!busy}>
-                  <ShieldCheck size={14} /> Ripeti consenso admin
-                </button>
+                {linked && (
+                  <button onClick={() => (close(), state.verify(client.id))} disabled={!!busy}>
+                    <RefreshCw size={14} /> Verifica connessione
+                  </button>
+                )}
+                {canWork && (
+                  <>
+                    <button onClick={() => (close(), state.login(client.id))} disabled={!!busy}>
+                      <LogIn size={14} /> Accedi di nuovo
+                    </button>
+                    <button onClick={() => (close(), state.consent(client.id))} disabled={!!busy}>
+                      <ShieldCheck size={14} /> Ripeti consenso admin
+                    </button>
+                  </>
+                )}
                 {canWork && (!client.gdapId || gdapPhase === 'chiusa' || gdapPhase === 'bozza') && (
                   <button onClick={() => (close(), onGdapRequest())} title="Crea la relazione GDAP e il link da mandare al cliente">
                     <Handshake size={14} /> Richiedi relazione GDAP…
                   </button>
                 )}
-                <hr />
-                <button onClick={() => (close(), onThresholds())}>
-                  <SlidersHorizontal size={14} /> Soglie…
-                </button>
+                {canWork && (
+                  <>
+                    <hr />
+                    <button onClick={() => (close(), onThresholds())}>
+                      <SlidersHorizontal size={14} /> Soglie…
+                    </button>
+                  </>
+                )}
                 {/* nel portale: rinomina per gli operatori, rimuovi per gli amministratori (il server lo ricontrolla) */}
                 {canWork && (
                   <button onClick={() => (close(), onRename())}>
@@ -123,7 +140,7 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
         </div>
       </header>
 
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" ref={tabs}>
         {TABS.map((t, i) => (
           <button key={t.key} role="tab" className="tab" aria-selected={tab === t.key} onClick={() => onTab(t.key)}>
             <span className="tab__num">0{i + 1}</span>
@@ -131,6 +148,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
           </button>
         ))}
       </div>
+
+      <ClientSyncStrip client={client} />
 
       <div key={tab} style={{ animation: 'fade .3s var(--ease) both' }}>
         {tab === 'panoramica' && <Summary client={client} busy={busy} state={state} onTab={onTab} />}
@@ -148,6 +167,8 @@ export function ClientView({ client, state, tab, onTab, onRename, onRemove, onTh
 const needsConsent = (c: Client) => isPortal && !c.consentAt;
 
 function ConnectButton({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
+  const canWork = useCan('operator');
+  if (!canWork) return <span className="muted">Lo collega un operatore del portale</span>;
   const isNew = client.status === 'nuovo';
   // un cliente GDAP si collega con l'account partner (login silenzioso, ed eventuale consenso, li fa il main/server)
   const consent = !client.gdapId && (isNew || needsConsent(client));
@@ -181,7 +202,9 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
   }, [client.id, client.status, reportAt]);
   if (client.status === 'nuovo') return client.gdapId ? <GdapGuide client={client} busy={busy} state={state} /> : <ConnectGuide client={client} busy={busy} state={state} />;
   const s = report?.summary;
-  const attention = s ? s.crit + s.warn : 0;
+  // tutto ciò che è da guardare, come il semaforo: caselle, controlli del tenant, licenze
+  const crit = (s?.crit ?? 0) + (tenant?.crit ?? 0) + (tenant?.licenseCrit ?? 0);
+  const warn = (s?.warn ?? 0) + (tenant?.warn ?? 0) + (tenant?.licenseWarn ?? 0);
   const wasted = tenant?.wastedLicenses ?? 0;
   const stats: [string, string | null, string, string?][] = [
     ['Caselle', s ? String(s.total) : null, s ? `${s.users} utente · ${s.shared} condivise` : 'utente e condivise'],
@@ -193,7 +216,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
       !tenant ? 'licenze mai lette' : wasted > 0 ? `${wasted} ${wasted === 1 ? 'assegnata' : 'assegnate'} a utenti inattivi` : 'pagate e non assegnate',
       wasted > 0 ? 'warn' : undefined,
     ],
-    ['Da guardare', s ? String(attention) : null, s ? `${s.crit} critiche · ${s.warn} attenzione` : 'critici e avvisi', s?.crit ? 'crit' : attention ? 'warn' : undefined],
+    ['Da guardare', s || tenant ? String(crit + warn) : null, s || tenant ? `${crit} da sistemare · ${warn} da migliorare` : 'caselle, tenant e licenze', crit ? 'crit' : warn ? 'warn' : undefined],
   ];
 
   return (
@@ -267,9 +290,11 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
             <button className="btn btn--sm" onClick={() => state.verify(client.id)} disabled={!!busy}>
               <RefreshCw size={13} className={busy === 'verify' ? 'spin' : undefined} /> Verifica connessione
             </button>
-            <button className="btn btn--sm" onClick={() => state.login(client.id)} disabled={!!busy}>
-              <LogIn size={13} /> Accedi di nuovo
-            </button>
+            {canWork && (
+              <button className="btn btn--sm" onClick={() => state.login(client.id)} disabled={!!busy}>
+                <LogIn size={13} /> Accedi di nuovo
+              </button>
+            )}
           </div>
         </section>
       </div>
@@ -277,7 +302,7 @@ function Summary({ client, busy, state, onTab }: { client: Client; busy?: Busy; 
   );
 }
 
-/** Pannello «Da guardare»: le caselle critiche e in attenzione dell'ultimo aggiornamento. */
+/** Pannello «Da guardare»: licenze e controlli del tenant in una riga, poi le caselle critiche e in attenzione. */
 function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => void }) {
   const { reports } = useMailboxes();
   const report = reports[client.id];
@@ -291,8 +316,13 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
           <span className="panel__tag">{report ? `caselle / ${relative(report.takenAt)}` : 'caselle / mai lette'}</span>
           <h2 className="section-title">Da guardare</h2>
         </div>
-        {report && <SyncButton client={client} compact />}
       </div>
+      {tenant && (
+        <div className="tenant-lines">
+          <AreaLine label="Licenze" crit={tenant.licenseCrit} warn={tenant.licenseWarn} onClick={() => onTab('licenze')} />
+          <AreaLine label="Tenant" crit={tenant.crit} warn={tenant.warn} onClick={() => onTab('tenant')} />
+        </div>
+      )}
       {report === undefined && <p className="muted">Caricamento…</p>}
       {report === null && (
         <>
@@ -300,7 +330,7 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
             Le caselle di questo cliente non sono ancora state lette. Il primo aggiornamento dice cosa va bene, cosa va
             guardato e cosa sta per riempirsi.
           </p>
-          <SyncButton client={client} />
+          <ClientSyncButton client={client} />
         </>
       )}
       {report && !flagged.length && (
@@ -312,7 +342,7 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
         <ul className="flagged">
           {flagged.slice(0, 6).map((r) => (
             <li key={r.id}>
-              <button onClick={() => onTab('caselle')}>
+              <button onClick={() => (askMailbox(client.id, r.id), onTab('caselle'))} title={`Apri ${r.name}`}>
                 <SevIcon sev={r.status} />
                 <span className="flagged__name ellipsis">{r.name}</span>
                 <span className="flagged__why ellipsis" title={r.issues[0]?.text}>
@@ -326,20 +356,24 @@ function Attention({ client, onTab }: { client: Client; onTab: (t: TabKey) => vo
       {report && (
         <div className="panel__actions">
           <button className="btn btn--sm" onClick={() => onTab('caselle')}>
-            {flagged.length > 6 ? `Tutte le ${flagged.length} da guardare` : 'Tutte le caselle'} <ArrowRight size={13} />
+            {flagged.length > 6 ? `Altre ${flagged.length - 6} caselle da guardare` : 'Tutte le caselle'} <ArrowRight size={13} />
           </button>
         </div>
       )}
-      {tenant && (
-        <button className="tenant-line" onClick={() => onTab('tenant')}>
-          <SevIcon sev={tenant.crit ? 'crit' : tenant.warn ? 'warn' : 'ok'} />
-          <span>
-            Tenant: <b>{tenant.crit} da sistemare</b> · {tenant.warn} da migliorare
-          </span>
-          <ArrowRight size={13} />
-        </button>
-      )}
     </section>
+  );
+}
+
+/** Licenze o Tenant in una riga, con i numeri del semaforo: porta alla scheda. */
+function AreaLine({ label, crit, warn, onClick }: { label: string; crit: number; warn: number; onClick: () => void }) {
+  return (
+    <button className="tenant-line" onClick={onClick}>
+      <SevIcon sev={crit ? 'crit' : warn ? 'warn' : 'ok'} />
+      <span>
+        {label}: {crit || warn ? [crit > 0 && <b key="c">{crit} da sistemare</b>, crit > 0 && warn > 0 && ' · ', warn > 0 && `${warn} da migliorare`] : 'in regola'}
+      </span>
+      <ArrowRight size={13} />
+    </button>
   );
 }
 
@@ -412,6 +446,7 @@ function Changes({ mailboxes, tenant }: { mailboxes: ChangeSet | null | undefine
 
 function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
   const working = busy === 'consent' || busy === 'login';
+  const canWork = useCan('operator');
   return (
     <div className="grid-2">
       <section>
@@ -439,11 +474,11 @@ function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; st
           </li>
         </ol>
         <div className="panel__actions">
-          <button className="btn btn--primary" onClick={() => state.consent(client.id)} disabled={!!busy}>
+          <button className="btn btn--primary" onClick={() => state.consent(client.id)} disabled={!!busy || !canWork}>
             {working ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}
             {working ? 'In attesa dell’accesso…' : 'Collega con consenso amministratore'}
           </button>
-          <button className="btn" onClick={() => state.login(client.id)} disabled={!!busy}>
+          <button className="btn" onClick={() => state.login(client.id)} disabled={!!busy || !canWork}>
             <LogIn size={15} /> Consenso già dato: accedi
           </button>
         </div>
@@ -474,6 +509,7 @@ function ConnectGuide({ client, busy, state }: { client: Client; busy?: Busy; st
 function GdapGuide({ client, busy, state }: { client: Client; busy?: Busy; state: AppState }) {
   const partner = usePartner();
   const row = partner.overview?.rows.find((r) => r.id === client.gdapId);
+  const canWork = useCan('operator');
   const ready = row?.phase === 'attiva' || row?.phase === 'in-scadenza';
   const working = busy === 'consent' || busy === 'login';
   useEffect(() => {
@@ -507,7 +543,7 @@ function GdapGuide({ client, busy, state }: { client: Client; busy?: Busy; state
           </li>
         </ol>
         <div className="panel__actions">
-          <button className="btn btn--primary" onClick={() => state.login(client.id)} disabled={!!busy || (!!row && !ready)}>
+          <button className="btn btn--primary" onClick={() => state.login(client.id)} disabled={!!busy || !canWork || (!!row && !ready)}>
             {working ? <LoaderCircle size={15} className="spin" /> : <Handshake size={15} />}
             {working ? 'Collegamento…' : 'Collega via GDAP'}
           </button>

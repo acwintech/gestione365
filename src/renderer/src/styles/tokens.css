@@ -27,6 +27,8 @@
   --accent: #0b63f6;
   --accent-2: #0891b2;
   --accent-hover: #0950c8;
+  /* accento per i testi piccoli, anche su fondo tinto (contrasto ≥ 4,5:1) */
+  --accent-text: #0950c8;
   --accent-ink: #ffffff;
   --accent-soft: #e1ebff;
   --focus: rgba(11, 99, 246, 0.32);
@@ -54,7 +56,7 @@
 
   /* monogrammi */
   --mono-sat: 80%;
-  --mono-fg-l: 34%;
+  --mono-fg-l: 28%;
   --mono-bg-a: 0.13;
   --mono-bd-a: 0.3;
 
@@ -89,6 +91,7 @@
   --rule-2: #121b2a;
 
   --accent: #22e1ff;
+  --accent-text: #22e1ff;
   --accent-2: #4f7dff;
   --accent-hover: #6cecff;
   --accent-ink: #021018;

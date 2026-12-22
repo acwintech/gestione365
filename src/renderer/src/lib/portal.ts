@@ -3,6 +3,7 @@
 // L'interfaccia `Api` servita dal server è in portal-api.ts.
 
 import { useEffect, useState } from 'react';
+import { ZOOM_CHANGED } from './room';
 
 export const isPortal = import.meta.env.VITE_PORTAL === '1';
 
@@ -58,16 +59,20 @@ export const LOG_PAGE = 200;
 export const OPEN_ADMIN = 'g365:open-admin';
 
 let me: Promise<PortalUser | null> | null = null;
+/** Lo stesso, quando la risposta è arrivata: chi compare dopo non parte da «non so chi sei» (i bottoni lampeggerebbero). */
+let known: PortalUser | null = null;
+/** Ricarica la pagina dov'è: senza sessione il server mostra l'accesso, e dopo riporta qui. */
+const backToLogin = () => window.location.reload();
 
 /** Chi è entrato. Sessione scaduta o tolta: si torna alla pagina di accesso. */
 export function fetchMe(): Promise<PortalUser | null> {
   me ??= fetch('/api/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     .then(async (r) => {
       if (r.status === 401 || r.status === 403) {
-        window.location.href = '/';
+        backToLogin();
         return null;
       }
-      return r.ok ? ((await r.json()) as PortalUser) : null;
+      return r.ok ? (known = (await r.json()) as PortalUser) : null;
     })
     .catch(() => null);
   return me;
@@ -88,7 +93,7 @@ async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, body?: un
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (r.status === 401) {
-      window.location.href = '/';
+      backToLogin();
       return { ok: false, error: 'Sessione scaduta' };
     }
     const json = (await r.json().catch(() => ({}))) as T & { error?: string };
@@ -114,9 +119,9 @@ export const portalUsers = {
 };
 
 export function usePortalUser(): PortalUser | null {
-  const [user, setUser] = useState<PortalUser | null>(null);
+  const [user, setUser] = useState<PortalUser | null>(known);
   useEffect(() => {
-    void fetchMe().then(setUser);
+    if (isPortal) void fetchMe().then(setUser);
   }, []);
   return user;
 }
@@ -140,6 +145,8 @@ export function applyZoom(factor: number): void {
   // lo zoom sta sul body (vedi .web-portal body in app.css), non sulla radice: Firefox sulla radice lo applica
   // in modo diverso e l'app usciva dalla finestra. Le finestre (createPortal nel body) lo ereditano.
   document.documentElement.style.setProperty('--zoom', String(factor));
+  // l'impaginazione guarda lo spazio che resta a questa dimensione (lib/room.ts)
+  window.dispatchEvent(new Event(ZOOM_CHANGED));
 }
 
 const KEY = 'g365.portal.';

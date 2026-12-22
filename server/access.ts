@@ -3,7 +3,7 @@
 //   nessuno può chiudersi fuori.
 // - Gli altri utenti: nel database, ciascuno con il suo ruolo (sola lettura, operatore, amministratore), dati da un
 //   amministratore nella pagina Amministrazione.
-// In più, in Entra, l'app ha l'assegnazione obbligatoria: chi non è assegnato non arriva nemmeno qui.
+// È l'unico controllo: in Entra l'assegnazione obbligatoria è stata tolta (21/12/2026, bloccava GDAP su WinTech).
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Store, UserRole } from './db.ts';

@@ -9,10 +9,12 @@ interface State {
   reports: Record<string, MailboxReport | null>;
   progress: Record<string, SyncProgress | undefined>;
   syncing: Record<string, boolean>;
+  /** Aggiornamenti lanciati da altri nel portale: chi (lib/remote.ts). */
+  remote: Record<string, string>;
   summaries: Record<string, ClientSummary>;
 }
 
-let state: State = { reports: {}, progress: {}, syncing: {}, summaries: {} };
+let state: State = { reports: {}, progress: {}, syncing: {}, remote: {}, summaries: {} };
 const subs = new Set<() => void>();
 const set = (fn: (s: State) => State) => {
   state = fn(state);
@@ -25,6 +27,16 @@ api.events.onSyncProgress((p) => set((s) => ({ ...s, progress: { ...s.progress, 
 export function useMailboxes(): State {
   return useSyncExternalStore(subscribe, () => state);
 }
+
+export const isSyncingMailboxes = (id: string) => !!state.syncing[id];
+export const loadedReports = () => Object.keys(state.reports);
+/** Aggiornamento di un altro operatore: `by` null = finito; `id` null = nessuno in corso. */
+export const setRemoteMailboxes = (id: string | null, by: string | null) =>
+  set((s) => {
+    if (id === null) return { ...s, remote: {} };
+    const { [id]: _gone, ...others } = s.remote;
+    return by === null ? { ...s, remote: others, progress: { ...s.progress, [id]: undefined } } : { ...s, remote: { ...others, [id]: by } };
+  });
 
 export const CLIENTS_CHANGED = 'g365:clients-changed';
 

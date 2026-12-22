@@ -775,8 +775,36 @@ backup; filtro IP alla fine; sessioni con scadenza breve e cookie httpOnly/secur
 - **Memoria del container** (1 GB): fino a 2 PowerShell per gli aggiornamenti, 2 Console, 1 Chromium. Da misurare in
   uso reale; se stretto, alzare `mem_limit` in `deploy/docker-compose.yml` (sulla VM il 18/12 erano liberi ~5,9 GB).
 
+### Portale e interfaccia più comodi (22/12/2026, dopo un giro su codice e portale; richiesta di Andrea)
+Vale per l'app Mac e per il portale (l'interfaccia è una), salvo dove è scritto. Nel portale dal deploy del 22/12/2026;
+nell'app Mac con la prossima release.
+- **Indirizzi veri** (solo portale): `/clienti/<id>/<scheda>`, `/accesso-partner`, `/amministrazione` (`lib/route.ts`; gli
+  stessi in `server/paths.ts`, da tenere allineati: c'è un test). F5, Indietro e i link a un collega funzionano; chi
+  non è entrato, dopo l'accesso torna alla pagina chiesta (solo indirizzi dell'elenco, mai verso altri siti).
+- **Un solo «Aggiorna» per cliente**, nell'intestazione: caselle, licenze e tenant insieme (`components/ClientSync.tsx`).
+  «Verifica connessione» è nel menu ⋯. Nella Console resta «Aggiorna caselle».
+- **«Da guardare»** conta anche licenze e tenant, come il semaforo, e una casella si apre direttamente nel dettaglio.
+  I filtri restano cambiando scheda (`lib/view-state.ts`, finché la pagina è aperta).
+- **Registro**: riquadri come filtri, colonne ordinabili. **Tenant**: si parte da «Da sistemare e migliorare».
+- **Più operatori insieme** (portale): il server annuncia su `/api/eventi` aggiornamenti in corso (con chi li ha
+  lanciati), dati cambiati e Console chiuse; l'interfaccia rilegge da sola (`lib/remote.ts`).
+- **Spazio reale, non media query**: con la dimensione del testo il portale ha meno spazio di quanto dica la finestra.
+  Le soglie stanno in `lib/room.ts` (classi `r-mid`, `r-tight`, `r-nav`, `r-phone` sull'`<html>`, `useRoom()` per le colonne).
+  Le tabelle tolgono colonne invece di finire tagliate; sul telefono la barra laterale è a scomparsa e il testo parte da 1.
+- **Sola lettura**: non vede più i comandi che il server rifiuterebbe (soglie, accettazioni, «Sistema», accessi, prezzi).
+- **Server**: file con impronta tenuti dal browser 30 giorni e compressi (script da 473 a 126 KB), pagine e dati sempre
+  `no-store`. Allo spegnimento finisce le richieste in corso, annulla gli aggiornamenti e rifiuta le nuove
+  (`shutdown` in `server/index.ts`, fino a 75 s; `stop_grace_period: 90s` nel compose).
+- Tastiera: fuoco dentro finestre e dettaglio (`lib/focus.ts`), Ctrl+K oltre a ⌘K. Testi mai sotto 11 px. Nastro in alto
+  solo con chi ha bisogno di qualcosa, fermo se ci sta.
+
+**Aggiornamento notturno: per ora no** (Andrea, 22/12/2026: a regime più di 100 clienti, meglio a mano sui singoli).
+Misure dal registro: caselle 15 s di mediana (8–266 s), licenze e tenant 9 s (7–34 s), ~150 MB a PowerShell. Se un domani
+servisse, la forma prudente è a rotazione: spento di base, un cliente alla volta, di notte, solo chi ha dati più vecchi di
+una settimana e al massimo 25 per notte (stima ~10 minuti, 100 clienti in 4 notti), fermo se un operatore sta lavorando.
+
 ### Più avanti (non in v1)
-- aggiornamento automatico notturno (accesso app-only con certificato, per i clienti che lo consentono)
+- aggiornamento automatico notturno: vedi la valutazione qui sopra
 - `RestProvider` per Exchange, se PowerShell risulta troppo lento
 - altri controlli: regole di posta in arrivo con inoltro esterno, dispositivi Intune, utenti a rischio,
   condivisioni esterne di OneDrive/SharePoint

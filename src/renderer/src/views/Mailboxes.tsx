@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Archive,
@@ -10,17 +10,19 @@ import {
   FileText,
   Info,
   LoaderCircle,
-  RefreshCw,
   Search,
-  Square,
   TriangleAlert,
   X,
 } from 'lucide-react';
 import type { Client, MailboxReport, MailboxRow, PolicyView, Severity, Thresholds, Trend } from '@shared/types';
 import { api } from '@/lib/api';
-import { cancelSync, loadReport, progressText, syncMailboxes, useMailboxes } from '@/lib/mailboxes';
+import { loadReport, useMailboxes } from '@/lib/mailboxes';
+import { useFocusTrap } from '@/lib/focus';
+import { useRoom } from '@/lib/room';
+import { askedMailbox, mailboxOpened, useKept } from '@/lib/view-state';
 import { bytes, day, duration, growth, inDays, onDay, openOnKey, percent, relative, shortDate } from '@/lib/format';
 import { CopyButton } from '@/components/ui';
+import { ClientSyncButton } from '@/components/ClientSync';
 import { Accept, AcceptedCount } from '@/components/Accept';
 import { useToast } from '@/components/toasts';
 import { FixButtons } from '@/components/Fix';
@@ -47,48 +49,22 @@ export function Meter({ pct, warn, crit }: { pct: number | null; warn: number; c
   );
 }
 
-/** Pulsante «Aggiorna» con avanzamento; condiviso con la Panoramica. */
-export function SyncButton({ client, compact }: { client: Client; compact?: boolean }) {
-  const toast = useToast();
-  const { syncing } = useMailboxes();
-  const busy = !!syncing[client.id];
-  const disabled = client.status !== 'collegato';
-  const run = async () => {
-    const r = await syncMailboxes(client.id);
-    if (r.ok) toast('ok', `Caselle aggiornate: ${r.data.summary.total} lette in ${duration(r.data.durationMs)}`);
-    else if (r.error !== 'Aggiornamento annullato') toast('err', r.error);
-  };
-  if (busy)
-    return (
-      <button className="btn" onClick={() => void cancelSync(client.id)} title="Annulla l’aggiornamento">
-        <LoaderCircle size={14} className="spin" />
-        Annulla
-        {!compact && <Square size={11} style={{ opacity: 0.6 }} />}
-      </button>
-    );
-  return (
-    <button className="btn btn--primary" onClick={run} disabled={disabled} title={disabled ? 'Collega prima il cliente' : 'Legge caselle e licenze dal tenant'}>
-      <RefreshCw size={14} /> Aggiorna caselle
-    </button>
-  );
-}
-
 type SortKey = 'status' | 'name' | 'primary' | 'archive' | 'policy' | 'growth' | 'elc';
 type Filter = 'all' | Exclude<Severity, 'ok'> | 'ok';
 
 export function Mailboxes({ client }: { client: Client }) {
-  const { reports, syncing, progress } = useMailboxes();
+  const { reports } = useMailboxes();
   const report = reports[client.id];
   useEffect(() => {
     if (report === undefined) void loadReport(client.id);
   }, [client.id, report]);
 
   if (report === undefined) return <div className="muted" style={{ padding: 40 }}>Caricamento…</div>;
-  if (report === null) return <NeverSynced client={client} syncing={!!syncing[client.id]} progressLabel={progressText(progress[client.id])} />;
+  if (report === null) return <NeverSynced client={client} />;
   return <ReportView client={client} report={report} />;
 }
 
-function NeverSynced({ client, syncing, progressLabel }: { client: Client; syncing: boolean; progressLabel: string }) {
+function NeverSynced({ client }: { client: Client }) {
   return (
     <div className="upcoming">
       <div>
@@ -99,14 +75,13 @@ function NeverSynced({ client, syncing, progressLabel }: { client: Client; synci
           Nessun dato, <em>ancora</em>.
         </h2>
         <p>
-          L’aggiornamento legge in sola lettura caselle, archivi e policy da Exchange, e utenti e licenze da Graph. Dura
-          da qualche secondo a qualche minuto, secondo il numero di caselle.
+          L’aggiornamento legge in sola lettura caselle, archivi e policy da Exchange, e insieme licenze e impostazioni
+          del tenant. Dura da qualche secondo a qualche minuto, secondo il numero di caselle.
         </p>
         <div className="panel__actions">
-          <SyncButton client={client} />
+          <ClientSyncButton client={client} />
         </div>
         {client.status !== 'collegato' && <p className="muted" style={{ marginTop: 14 }}>Collega prima il cliente dalla Panoramica.</p>}
-        {syncing && <p className="mono muted" style={{ marginTop: 14 }}>&gt; {progressLabel}</p>}
       </div>
       <ul className="feature-list">
         {[
@@ -130,19 +105,23 @@ function NeverSynced({ client, syncing, progressLabel }: { client: Client; synci
 
 function ReportView({ client, report }: { client: Client; report: MailboxReport }) {
   const toast = useToast();
-  const { syncing, progress } = useMailboxes();
-  const busy = !!syncing[client.id];
-  const p = progress[client.id];
+  const m = useMailboxes();
+  const busy = !!m.syncing[client.id] || !!m.remote[client.id];
   const s = report.summary;
   const t = report.thresholds;
 
-  const [filter, setFilter] = useState<Filter>('all');
-  const [kind, setKind] = useState<'all' | 'user' | 'shared'>('all');
-  const [q, setQ] = useState('');
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'status', dir: -1 });
-  const [open, setOpen] = useState<string | null>(null);
-  // finestra stretta: «Elaborato» lascia spazio alla policy (resta nel dettaglio della casella)
-  const wide = useMedia('(min-width: 1400px)');
+  // i filtri restano passando a un'altra scheda e tornando
+  const k = `mbx:${client.id}:`;
+  const [filter, setFilter] = useKept<Filter>(`${k}filter`, 'all');
+  const [kind, setKind] = useKept<'all' | 'user' | 'shared'>(`${k}kind`, 'all');
+  const [q, setQ] = useKept(`${k}q`, '');
+  const [sort, setSort] = useKept<{ key: SortKey; dir: 1 | -1 }>(`${k}sort`, { key: 'status', dir: -1 });
+  // arrivando da «Da guardare» si apre subito quella casella
+  const [open, setOpen] = useState<string | null>(() => askedMailbox(client.id));
+  useEffect(mailboxOpened, []);
+  // con meno spazio le colonne si tolgono, dalla meno urgente: ciò che dicono resta nel dettaglio della casella
+  const { content } = useRoom();
+  const cols = { elc: content >= 1028, policy: content >= 940, growth: content >= 760, archive: content >= 560, issues: content >= 560 };
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -203,7 +182,7 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
     <th className={cls} title={TH_TITLE[key]}>
       <button
         className={`th-sort${sort.key === key ? ' th-sort--on' : ''}`}
-        onClick={() => setSort((x) => ({ key, dir: x.key === key ? ((-x.dir) as 1 | -1) : key === 'name' || key === 'policy' ? 1 : -1 }))}
+        onClick={() => setSort({ key, dir: sort.key === key ? ((-sort.dir) as 1 | -1) : key === 'name' || key === 'policy' ? 1 : -1 })}
       >
         {label}
         {sort.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
@@ -215,22 +194,10 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
     <>
       <div className="toolbar">
         <div className="toolbar__info">
-          {busy ? (
-            <span className="term">
-              <span className="term__caret">&gt;</span> {progressText(p)}
-              {p?.phase === 'caselle' && p.current && <span className="muted"> · {p.current}</span>}
-            </span>
-          ) : (
-            <span className="muted">
-              Aggiornato <b className="toolbar__strong">{relative(report.takenAt)}</b> · {shortDate(report.takenAt)} · in {duration(report.durationMs)}
-              <AcceptedCount n={s.accepted} />
-            </span>
-          )}
-          {busy && p?.phase === 'caselle' && p.total > 0 && (
-            <span className="progress" aria-hidden>
-              <span style={{ width: `${(p.done / p.total) * 100}%` }} />
-            </span>
-          )}
+          <span className="muted">
+            Aggiornato <b className="toolbar__strong">{relative(report.takenAt)}</b> · {shortDate(report.takenAt)} · in {duration(report.durationMs)}
+            <AcceptedCount n={s.accepted} />
+          </span>
         </div>
         <div className="toolbar__actions">
           <NewMailboxButton client={client} />
@@ -240,7 +207,6 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
           <button className="btn" onClick={() => exportAs('csv')} disabled={busy || !!exporting} title="Tutte le colonne, per Excel">
             {exporting === 'csv' ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />} CSV
           </button>
-          <SyncButton client={client} />
         </div>
       </div>
 
@@ -302,25 +268,25 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
       <div className="ledger-wrap ledger-wrap--scroll">
         <table className="ledger ledger--fixed mbx mbx--trend">
           <colgroup>
-            <col style={{ width: 46 }} />
+            <col style={{ width: 42 }} />
             <col />
-            <col style={{ width: '13%' }} />
-            <col style={{ width: '13%' }} />
-            <col style={{ width: '14%' }} />
-            <col style={{ width: 140 }} />
-            {wide && <col style={{ width: 92 }} />}
-            <col style={{ width: '15%' }} />
+            <col style={{ width: 152 }} />
+            {cols.archive && <col style={{ width: 152 }} />}
+            {cols.policy && <col style={{ width: '14%' }} />}
+            {cols.growth && <col style={{ width: 132 }} />}
+            {cols.elc && <col style={{ width: 100 }} />}
+            {cols.issues && <col style={{ width: content >= 760 ? '19%' : '27%' }} />}
           </colgroup>
           <thead>
             <tr>
               {th('status', '!')}
               {th('name', 'Casella')}
               {th('primary', 'Principale')}
-              {th('archive', 'Archivio')}
-              {th('policy', 'Policy')}
-              {th('growth', 'Crescita')}
-              {wide && th('elc', 'Elaborato')}
-              <th>Da guardare</th>
+              {cols.archive && th('archive', 'Archivio')}
+              {cols.policy && th('policy', 'Policy')}
+              {cols.growth && th('growth', 'Crescita')}
+              {cols.elc && th('elc', 'Elaborato')}
+              {cols.issues && <th>Da guardare</th>}
             </tr>
           </thead>
           <tbody>
@@ -344,57 +310,66 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
                     <div className="who__sub ellipsis" title={r.address}>
                       {r.address}
                     </div>
+                    {!cols.issues && pending[0] && <div className={`mbx__why txt-${r.status === 'crit' ? 'crit' : 'warn'}`}>{pending[0].text}</div>}
                   </td>
                   <td>
                     <UsageCell bytes={r.primary.bytes} quota={r.primary.quota} pct={r.primary.pct} t={t} />
                   </td>
-                  <td>
-                    {r.archive ? (
-                      <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} t={t} auto={r.archive.autoExpanding} />
-                    ) : (
-                      <span className="muted cell-small">non attivo</span>
-                    )}
-                  </td>
-                  <td>
-                    <PolicyCell row={r} />
-                  </td>
-                  <td>
-                    {g ? (
-                      <>
-                        <div className={`growth${g.perMonth > 0 ? '' : ' muted'}`}>{growth(g.perMonth)}</div>
-                        {g.daysToFull != null && <div className={`who__sub growth__full${g.daysToFull <= t.fillDays ? ' txt-warn' : ''}`}>piena {inDays(g.daysToFull)}</div>}
-                      </>
-                    ) : (
-                      <span className="muted" title="Serve almeno una settimana di aggiornamenti">
-                        —
-                      </span>
-                    )}
-                  </td>
-                  {wide && (
+                  {cols.archive && (
+                    <td>
+                      {r.archive ? (
+                        <UsageCell bytes={r.archive.bytes} quota={r.archive.quota} pct={r.archive.pct} t={t} auto={r.archive.autoExpanding} />
+                      ) : (
+                        <span className="muted cell-small">non attivo</span>
+                      )}
+                    </td>
+                  )}
+                  {cols.policy && (
+                    <td>
+                      <PolicyCell row={r} />
+                    </td>
+                  )}
+                  {cols.growth && (
+                    <td>
+                      {g ? (
+                        <>
+                          <div className={`growth${g.perMonth > 0 ? '' : ' muted'}`}>{growth(g.perMonth)}</div>
+                          {g.daysToFull != null && <div className={`who__sub growth__full${g.daysToFull <= t.fillDays ? ' txt-warn' : ''}`}>piena {inDays(g.daysToFull)}</div>}
+                        </>
+                      ) : (
+                        <span className="muted" title="Serve almeno una settimana di aggiornamenti">
+                          —
+                        </span>
+                      )}
+                    </td>
+                  )}
+                  {cols.elc && (
                     <td className="cell-small">
                       <ElcText row={r} />
                     </td>
                   )}
-                  <td className="cell-small">
-                    {pending.length ? (
-                      <span className="issue-line" title={pending.map((x) => x.text).join('\n')}>
-                        <span className="clamp2">{pending[0].text}</span>
-                        {pending.length > 1 && <span className="more">+{pending.length - 1}</span>}
-                      </span>
-                    ) : r.issues.length ? (
-                      <span className="muted" title={r.issues.map((x) => `${x.text} — ${x.accepted?.note}`).join('\n')}>
-                        {r.issues.length === 1 ? '1 accettata' : `${r.issues.length} accettate`} con nota
-                      </span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
+                  {cols.issues && (
+                    <td className="cell-small">
+                      {pending.length ? (
+                        <span className="issue-line" title={pending.map((x) => x.text).join('\n')}>
+                          <span className="clamp2">{pending[0].text}</span>
+                          {pending.length > 1 && <span className="more">+{pending.length - 1}</span>}
+                        </span>
+                      ) : r.issues.length ? (
+                        <span className="muted" title={r.issues.map((x) => `${x.text} — ${x.accepted?.note}`).join('\n')}>
+                          {r.issues.length === 1 ? '1 accettata' : `${r.issues.length} accettate`} con nota
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
             {!rows.length && (
               <tr>
-                <td colSpan={wide ? 8 : 7} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={3 + Object.values(cols).filter(Boolean).length} className="muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nessuna casella con questi filtri.
                 </td>
               </tr>
@@ -411,13 +386,27 @@ function ReportView({ client, report }: { client: Client; report: MailboxReport 
 }
 
 /** Indicatore del riepilogo; condiviso con Licenze e Tenant. */
-export function Stat({ i, label, value, note, tone, empty }: { i: number; label: string; value: string; note?: React.ReactNode; tone?: 'crit' | 'warn' | 'ok'; empty?: boolean }) {
+export function Stat({ i, label, value, note, tone, empty, pressed, onClick }: { i: number; label: string; value: string; note?: React.ReactNode; tone?: 'crit' | 'warn' | 'ok'; empty?: boolean; /** il riquadro è anche un filtro */ pressed?: boolean; onClick?: () => void }) {
+  const cls = `stat${tone ? ` stat--${tone}` : ''}`;
+  const style = { '--i': i } as React.CSSProperties;
+  // span: dentro un pulsante non ci stanno blocchi (in app.css sono blocchi lo stesso)
+  const body = (
+    <>
+      <span className="eyebrow">{label}</span>
+      <span className={`stat__value${empty ? ' stat__value--empty' : ''}`}>{value}</span>
+      {note != null && <span className="stat__note">{note}</span>}
+    </>
+  );
+  if (!onClick)
+    return (
+      <div className={cls} style={style}>
+        {body}
+      </div>
+    );
   return (
-    <div className={`stat${tone ? ` stat--${tone}` : ''}`} style={{ '--i': i } as React.CSSProperties}>
-      <div className="eyebrow">{label}</div>
-      <div className={`stat__value${empty ? ' stat__value--empty' : ''}`}>{value}</div>
-      {note != null && <div className="stat__note">{note}</div>}
-    </div>
+    <button className={`${cls} stat--btn`} style={style} aria-pressed={!!pressed} onClick={onClick} disabled={empty && !pressed}>
+      {body}
+    </button>
   );
 }
 
@@ -531,17 +520,6 @@ function Policies({ policies, autoExpand, threshold }: { policies: PolicyView[];
 }
 
 // ───────────── andamento ─────────────
-function useMedia(query: string): boolean {
-  const [on, setOn] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const f = () => setOn(mq.matches);
-    mq.addEventListener('change', f);
-    return () => mq.removeEventListener('change', f);
-  }, [query]);
-  return on;
-}
-
 /** Nome della policy; se è assegnata ma non letta dal tenant resta il nome assegnato. */
 const policyName = (r: MailboxRow): string | null => r.policy.name ?? (r.policy.label !== 'nessuna' ? r.policy.label : null);
 
@@ -630,10 +608,13 @@ function Drawer({ clientId, row: r, thresholds: t, onClose }: { clientId: string
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
 
+  const box = useRef<HTMLElement>(null);
+  useFocusTrap(box);
+
   const yes = (v: boolean) => (v ? 'Sì' : 'No');
   return createPortal(
     <div className="drawer-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="drawer" role="dialog" aria-label={`Dettaglio ${r.name}`}>
+      <aside className="drawer" role="dialog" aria-modal="true" tabIndex={-1} ref={box} aria-label={`Dettaglio ${r.name}`}>
         <header className="drawer__head">
           <div style={{ minWidth: 0 }}>
             <span className="panel__tag">{r.type === 'shared' ? 'casella condivisa' : 'casella utente'}</span>

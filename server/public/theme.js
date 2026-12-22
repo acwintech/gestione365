@@ -8,7 +8,7 @@
     z = Number(localStorage.getItem('g365.portal.textSize'));
   } catch (e) {}
   if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  if ([1, 1.1, 1.2, 1.35, 1.5].indexOf(z) < 0) z = 1.2;
+  if ([1, 1.1, 1.2, 1.35, 1.5].indexOf(z) < 0) z = window.innerWidth < 640 ? 1 : 1.2;
   var root = document.documentElement;
   root.setAttribute('data-theme', t);
   root.style.setProperty('--zoom', String(z));

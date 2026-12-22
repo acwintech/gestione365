@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GDAP_ROLES } from '@core/gdap';
 import { Store as DataStore } from '../src/main/db';
-import { CONSENT_PARTIAL, createHandlers, type Ctx } from './handlers';
+import { CONSENT_PARTIAL, createHandlers, type Ctx, type Emit } from './handlers';
 import type { ServiceAccount } from './partner';
 import { AuthError, type Tokens } from './tokens';
 
@@ -53,7 +53,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function portal(pwsh = '/nessuno') {
+function portal(pwsh = '/nessuno', emit: Emit = () => {}) {
   const service = {
     tenantId: CSP,
     status: () => ({ upn: 'servizio@csp.test', tenantId: CSP, linkedBy: '', linkedAt: '', renewedAt: '' }),
@@ -69,7 +69,7 @@ function portal(pwsh = '/nessuno') {
     },
   } as unknown as ServiceAccount;
   const tokens = { token: async () => jwt(FULL) } as unknown as Tokens;
-  return createHandlers({ data, tokens, service, tenantId: HOME, clientId: 'app', pwsh: { pwsh, modules: '', scripts: '' }, emit: () => {}, pdf: {} as never });
+  return createHandlers({ data, tokens, service, tenantId: HOME, clientId: 'app', pwsh: { pwsh, modules: '', scripts: '' }, emit, pdf: {} as never });
 }
 const home = () => data.listClients().find((c) => c.tenantId === HOME)!;
 
@@ -150,4 +150,26 @@ test('Exchange su WinTech via GDAP: la sessione va sul tenant del cliente, non s
   await expect(handlers.mailboxes.sync(ctx, home().id)).rejects.toThrow();
   await vi.waitFor(() => expect(existsSync(out)).toBe(true), 3000);
   expect(readFileSync(out, 'utf8')).toBe('wintech.onmicrosoft.com');
+});
+
+test('un aggiornamento si annuncia a tutti, all’inizio e alla fine, e lo spegnimento lo annulla', async () => {
+  const sent: [string, unknown][] = [];
+  const { handlers, running, stopUpdates } = portal('/nessuno', (event, d) => void sent.push([event, d]));
+  const c = data.updateClient(data.addClient('Prova').id, { tenantId: HOME, status: 'collegato' });
+  // Microsoft non risponde: l'aggiornamento resta in corso finché non lo si ferma
+  vi.stubGlobal('fetch', (_: unknown, { signal }: RequestInit = {}) => new Promise((_ok, no) => {
+    const stop = () => no(new DOMException('fermato', 'AbortError'));
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop);
+  }));
+  const sync = Promise.resolve(handlers.tenant.sync(ctx, c.id)).catch((e: Error) => e);
+  const mine = { clientId: c.id, kind: 'tenant', by: 'Op' };
+  await vi.waitFor(() => expect(running()).toEqual([mine]));
+  stopUpdates();
+  expect(await sync).toBeInstanceOf(Error);
+  expect(running()).toEqual([]);
+  expect(sent.filter(([e]) => e === 'dati').map(([, d]) => d)).toEqual([
+    { kind: 'start', sync: mine },
+    { kind: 'end', sync: mine, ok: false },
+  ]);
 });
